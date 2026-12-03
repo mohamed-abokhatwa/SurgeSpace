@@ -7,6 +7,8 @@ import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
 import { calibrate, type CalParam } from './app/calibrate';
 import type { Series, TagMap } from './app/scada';
+import { standardScenarios } from './app/autopilot/scenarios';
+import { designProtection, type Rates } from './app/autopilot/protect';
 import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePlanOptions } from './app/airValvePlan';
 
 export type JobRequest =
@@ -17,6 +19,7 @@ export type JobRequest =
   | { id: number; type: 'avPlan'; net: Network; options?: AirValvePlanOptions; plan?: AirValvePlanItem[]; test?: boolean }
   | { id: number; type: 'eps'; net: Network }
   | { id: number; type: 'calibrate'; net: Network; data: Series; maps: TagMap[]; params: CalParam[] }
+  | { id: number; type: 'autopilot'; net: Network; rates?: Partial<Rates> }
   | { id: number; type: 'optimise'; net: Network; vars?: OptVar[]; generations?: number; population?: number; pipes?: 'class' | 'diameter' };
 
 export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) => void) {
@@ -46,6 +49,11 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       const vars = req.vars ?? [...candidates(req.net), ...(req.pipes ? pipeCandidates(req.net, req.pipes) : [])];
       const r = optimiseProtection(req.net, { vars, generations: req.generations, population: req.population, onProgress: (m, f) => post({ id: req.id, type: 'progress', message: `Optimising · ${m} · ${Math.round(f * 100)} %` }) });
       post({ id: req.id, type: 'done', optimise: { best: r.best, evaluations: r.evaluations, history: r.history, vars } });
+    } else if (req.type === 'autopilot') {
+      post({ id: req.id, type: 'progress', message: 'Choosing the cases…' });
+      const scenarios = standardScenarios(req.net);
+      const study = designProtection(req.net, scenarios, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }) });
+      post({ id: req.id, type: 'done', scenarios, study });
     } else if (req.type === 'airValves') {
       const base = runTransient(req.net, { envelopeOnly: true });
       post({ id: req.id, type: 'done', airValves: suggestAirValves(req.net, base, (m) => post({ id: req.id, type: 'progress', message: m })) });

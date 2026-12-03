@@ -6,6 +6,10 @@ import { standardScenarios } from '../src/app/autopilot/scenarios';
 import { designProtection } from '../src/app/autopilot/protect';
 import { autopilotReport, toWordDoc } from '../src/report/autopilotReport';
 import type { Evidence, IntakeDoc } from '../src/app/intake';
+import { parseBrief } from '../src/ai/intakeAI';
+import { autopilotProject } from '../src/app/autopilot/project';
+import { governingRun } from '../src/app/autopilot/protect';
+import { resolveCases } from '../src/app/cases';
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ` (${info})` : ''}`); ok ? pass++ : fail++; };
@@ -75,6 +79,22 @@ t('Word edition opens in print layout', doc.includes('urn:schemas-microsoft-com:
 {
   const s = await runAutopilot({ name: 'x', narrative: '', docs: [] }, { ask: async () => ({}), study: async () => { throw new Error('no'); }, report: async () => '' }, () => {});
   t('without the essential data it stops and says what is missing', !!s.error && /long section|diameter/i.test(s.error) && !s.built, s.error?.slice(0, 120));
+}
+
+// the AI brief tool's arguments
+{
+  const b = parseBrief({ language: 'AR', system_kind: 'pumped', summary: 'A rising main.', operations: ['Power failure'], min_pressure_m: -5, class_bar: 16, items: [{ type: 'pipe', fields: [{ name: 'diameter_mm', value: '600' }, { name: 'material', value: 'Ductile iron' }], confidence: 0.9 }, { type: 'nonsense', fields: [] }] });
+  t('AI brief parsed: language, kind, limits; facts from the description accepted; the class kept as a fact', b.language === 'ar' && b.systemKind === 'pumped' && b.minPressure === -5 && b.items.length === 2 && b.items.every((e) => e.status === 'accepted' && e.source.doc === 'description') && b.items.some((e) => e.values.class_bar === 16) && b.items.some((e) => e.values.diameter_mm === 600));
+}
+
+// the result opened as a project: the recommended design with every case
+{
+  const p = autopilotProject(final.built!.net, final.scenarios!, final.study!, 'Rising main');
+  const cs = resolveCases(p.cases!);
+  t('project opens on the recommended design and its governing case, with a case for every other case and one without protection', p.activeCase === 'ap-root' && cs.length === final.scenarios!.length + 1 && p.nodes.some((n) => n.vessel) && cs.some((c) => /^Without new protection/.test(c.name) && !c.model.nodes.some((n) => n.vessel)), cs.map((c) => c.name).join(' | '));
+  t('child cases differ only in the operation', cs.filter((c) => c.parent).every((c) => c.model.nodes.some((n) => n.vessel) && !c.diff?.nodes && !c.diff?.pipes));
+  const g = governingRun(final.study!, final.scenarios!);
+  t('the governing case of the recommended design is ready for the detailed run', !!g && g.nodes.some((n) => n.vessel) && g.event.kind !== 'none');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

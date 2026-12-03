@@ -270,3 +270,14 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
   return { base, options: ranked, best, robustness, log };
 }
+
+/** The recommended design set up for its governing case (with the option's own operation, e.g. a slower closure),
+ *  ready for a full run and the detailed report. */
+export function governingRun(study: ProtectionStudy, scenarios: Scenario[]): Network | null {
+  const best = study.best;
+  if (!best) return null;
+  const gov = scenarios.find((s) => s.governing) ?? scenarios[0];
+  if (!gov) return best.net;
+  const ev = best.events?.[gov.id];
+  return scenarioNet(best.net, ev ? { ...gov, events: ev } : gov);
+}
