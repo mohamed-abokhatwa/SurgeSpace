@@ -1,0 +1,295 @@
+// Autopilot: the user drops the documents and describes the system in any language; SurgeSpace reads, asks only
+// what blocks it, builds and verifies the model, runs every credible case, designs and compares the protection and
+// writes the report. The heavy steps (AI reading, surge runs) come in as dependencies, so the same conductor runs
+// in the app (AI provider + engine worker + question cards) and in the tests (stand-ins).
+import { buildBasis, buildFromBasis, findGaps, materialId, sheetEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
+import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../planNetwork';
+import { healthCheck } from '../health';
+import type { Network } from '../../engine/types';
+import type { Scenario } from './scenarios';
+import type { ProtectionStudy, Rates } from './protect';
+
+export type Stage = 'brief' | 'read' | 'ask' | 'build' | 'cases' | 'protect' | 'report' | 'done';
+export const STAGES: [Stage, string][] = [['brief', 'Brief'], ['read', 'Read'], ['ask', 'Ask'], ['build', 'Build and verify'], ['cases', 'Cases'], ['protect', 'Protect'], ['report', 'Report']];
+
+export interface Brief {
+  /** ISO 639-1 code of the description (the report's language). */
+  language: string;
+  systemKind?: 'pumped' | 'gravity' | 'network' | 'hydro' | 'mixed';
+  /** One paragraph in English. */
+  summary: string;
+  operations: string[];
+  minPressure?: number;
+  classBar?: number;
+  /** Facts the description states (e.g. "two duty pumps of 250 L/s"), as evidence from the description. */
+  items: Evidence[];
+}
+
+export interface Question {
+  id: string;
+  text: string;
+  why: string;
+  /** Choices (e.g. conflicting values with their sources); empty = a value to type. */
+  options: { label: string; value: string | number }[];
+  suggested?: string | number;
+  unit?: string;
+  /** The gap or the conflicting quantity this answers. */
+  ref: { gap?: string; conflict?: { type: EvType; field: string } };
+}
+export interface Assumption { what: string; value: string; why: string; confidence: 'low' | 'medium' | 'high' }
+export interface LogLine { t: number; stage: Stage; text: string; kind: 'do' | 'decide' | 'warn' | 'ok' }
+
+export interface AutopilotState {
+  stage: Stage;
+  name: string;
+  narrative: string;
+  brief?: Brief;
+  docs: IntakeDoc[];
+  evidence: Evidence[];
+  gaps: Gap[];
+  summaries: Record<string, string>;
+  questions: Question[];
+  answers: Record<string, string | number>;
+  assumptions: Assumption[];
+  built?: { net: Network; notes: string[]; verify: { what: string; ok: boolean; detail: string }[]; mode: 'line' | 'network' | 'items'; basis: BuildBasis };
+  scenarios?: Scenario[];
+  study?: ProtectionStudy;
+  report?: { html: string; language: string };
+  log: LogLine[];
+  error?: string;
+}
+
+export interface AutopilotDeps {
+  /** AI reading (absent = no AI account: spreadsheets and DXF by rules only). */
+  ai?: {
+    brief: (narrative: string) => Promise<Omit<Brief, 'items'> & { items: Evidence[] }>;
+    extract: (doc: IntakeDoc, context: string, onPage: (msg: string) => void) => Promise<{ summary: string; items: Evidence[] }>;
+  };
+  /** Ask the engineer (only blocking questions); resolves with the answers by question id. */
+  ask: (qs: Question[]) => Promise<Record<string, string | number>>;
+  /** Cases and protection (in the app: the engine worker). */
+  study: (net: Network, rates: Partial<Rates> | undefined, onProgress: (m: string) => void) => Promise<{ scenarios: Scenario[]; study: ProtectionStudy }>;
+  /** The report (HTML) in the language of the description. */
+  report: (s: AutopilotState) => Promise<string>;
+  signal?: AbortSignal;
+}
+
+/** The script of the description decides the report language when no AI says otherwise. */
+export function detectLanguage(text: string): string {
+  const t = text.replace(/[\s\d\p{P}]/gu, '');
+  if (!t) return 'en';
+  const share = (re: RegExp) => (t.match(re)?.length ?? 0) / t.length;
+  if (share(/\p{Script=Arabic}/gu) > 0.3) return 'ar';
+  if (share(/\p{Script=Cyrillic}/gu) > 0.3) return 'ru';
+  if (share(/\p{Script=Han}/gu) > 0.3) return 'zh';
+  if (/[àâçéèêëîïôûùüÿœæ]/i.test(t) && /\b(le|la|les|des|une|pompe)\b/i.test(text)) return 'fr';
+  if (/[äöüß]/i.test(t) && /\b(die|der|das|und|Pumpe)\b/i.test(text)) return 'de';
+  if (/[ñáéíóú]/i.test(t) && /\b(el|la|los|las|bomba|tubería)\b/i.test(text)) return 'es';
+  return 'en';
+}
+
+/** The brief without AI: the language, and numbers the rules can read from the description (DN, flow, levels). */
+export function briefByRules(narrative: string): Brief {
+  const items: Evidence[] = [];
+  const add = (type: EvType, values: Record<string, number | string>, label: string) => items.push({ id: `nb${items.length}`, type, label, values, source: { doc: 'description', how: 'user' }, confidence: 0.7, status: 'accepted' });
+  const n = narrative.replace(/٫/g, '.').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const dn = /\bDN\s?(\d{2,4})\b/i.exec(n) ?? /(\d{2,4})\s?mm\b/i.exec(n);
+  if (dn) add('pipe', { diameter_mm: Number(dn[1]) }, `DN${dn[1]} (description)`);
+  const q = /(\d+(?:\.\d+)?)\s?(l\/s|lps|لتر\/ث)/i.exec(n) ?? /(\d+(?:\.\d+)?)\s?(m3\/h|m³\/h|م3\/س)/i.exec(n);
+  if (q) add('design', { design_flow_lps: /m/i.test(q[2]) || /م/.test(q[2]) ? Number(q[1]) / 3.6 : Number(q[1]) }, 'Design flow (description)');
+  const mats: [RegExp, string][] = [[/ductile|DI\b|حديد مرن|دكتايل/i, 'Ductile iron'], [/steel|فولاذ|حديد صلب/i, 'Carbon steel'], [/\bHDPE|PE100|بولي ?إيثيلين/i, 'PE100'], [/\bPVC|بي في سي/i, 'PVC-U'], [/\bGRP|فايبر/i, 'GRP']];
+  for (const [re, m] of mats) if (re.test(n)) { add('pipe', { material: m }, `${m} (description)`); break; }
+  const pn = /\bPN\s?(\d{1,2})\b/i.exec(n);
+  if (pn) add('pipe', { class_bar: Number(pn[1]) }, `PN${pn[1]} (description)`);
+  const pumps = /(\d+)\s*(?:duty\s*)?pumps?|(\d+)\s*مضخ/i.exec(n);
+  if (pumps) add('pump', { count: Number(pumps[1] ?? pumps[2]) }, 'Duty pumps (description)');
+  const kind: Brief['systemKind'] = /turbine|hydro|توربين/i.test(n) ? 'hydro' : /pump|مضخ/i.test(n) ? 'pumped' : /gravity|انحدار|بالجاذبية/i.test(n) ? 'gravity' : undefined;
+  return { language: detectLanguage(narrative), systemKind: kind, summary: narrative.slice(0, 600), operations: [], items };
+}
+
+/** Conflicting values of one quantity (more than 5 % apart, or different text) among the accepted evidence. */
+const KEY_FIELDS: [EvType, string, string][] = [['pipe', 'diameter_mm', 'Internal diameter of the main (mm)'], ['pipe', 'material', 'Pipe material'], ['design', 'design_flow_lps', 'Design flow (L/s)'], ['pump', 'duty_flow_lps', 'Pump duty flow (L/s)'], ['pump', 'duty_head_m', 'Pump duty head (m)'], ['pump', 'count', 'Number of duty pumps'], ['pump', 'speed_rpm', 'Pump speed (rpm)']];
+export function conflicts(ev: Evidence[], docName: (id: string) => string): Question[] {
+  const out: Question[] = [];
+  for (const [type, field, label] of KEY_FIELDS) {
+    const vals = ev.filter((e) => e.status !== 'rejected' && e.type === type && e.values[field] !== undefined && e.values[field] !== '');
+    const groups: { value: string | number; items: Evidence[] }[] = [];
+    for (const e of vals) {
+      const v = e.values[field];
+      const g = groups.find((x) => (typeof v === 'number' && typeof x.value === 'number' ? Math.abs(v - x.value) <= 0.05 * Math.max(Math.abs(v), Math.abs(x.value), 1e-9) : String(v).toLowerCase() === String(x.value).toLowerCase()));
+      if (g) g.items.push(e); else groups.push({ value: v, items: [e] });
+    }
+    if (groups.length < 2) continue;
+    // the suggestion: the value with the most support (confidence-weighted), the description counting as strong
+    const score = (g: (typeof groups)[number]) => g.items.reduce((s, e) => s + e.confidence * (e.source.doc === 'description' ? 1.5 : 1), 0);
+    groups.sort((a, b) => score(b) - score(a));
+    out.push({
+      id: `conflict:${type}:${field}`, text: `The documents disagree on: ${label}`, why: 'Two sources give different values; the model can only use one.',
+      options: groups.map((g) => ({ label: `${g.value} — ${[...new Set(g.items.map((e) => `${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''}`))].join(', ')}`, value: g.value })),
+      suggested: groups[0].value, ref: { conflict: { type, field } },
+    });
+  }
+  return out;
+}
+
+/** Blocking questions from the gaps (critical, no typical value); everything else becomes an assumption. */
+export function triageGaps(gaps: Gap[]): { questions: Question[]; assume: Gap[] } {
+  const questions: Question[] = [], assume: Gap[] = [];
+  for (const g of gaps) {
+    if (g.status !== 'open') continue;
+    if (g.critical && g.typical === undefined) questions.push({ id: `gap:${g.id}`, text: g.question, why: g.why, options: (g.options ?? []).map((o) => ({ label: o, value: o })), unit: g.unit, ref: { gap: g.id } });
+    else assume.push(g);
+  }
+  return { questions, assume };
+}
+
+const now = () => Date.now();
+
+/** Run the whole study. `onUpdate` receives every change of state (for the screen). */
+export async function runAutopilot(input: { name: string; narrative: string; docs: IntakeDoc[]; rates?: Partial<Rates> }, deps: AutopilotDeps, onUpdate: (s: AutopilotState) => void): Promise<AutopilotState> {
+  let S: AutopilotState = { stage: 'brief', name: input.name, narrative: input.narrative, docs: input.docs, evidence: [], gaps: [], summaries: {}, questions: [], answers: {}, assumptions: [], log: [] };
+  const set = (p: Partial<AutopilotState>) => { S = { ...S, ...p }; onUpdate(S); };
+  const log = (text: string, kind: LogLine['kind'] = 'do') => set({ log: [...S.log, { t: now(), stage: S.stage, text, kind }] });
+  const stop = () => { if (deps.signal?.aborted) throw new Error('Stopped by the user.'); };
+  const docName = (id: string) => (id === 'description' ? 'your description' : S.docs.find((d) => d.id === id)?.name ?? id);
+  try {
+    // ── 1 · brief ──
+    log('Reading your description of the system…');
+    let brief: Brief;
+    if (deps.ai && input.narrative.trim()) {
+      try { const b = await deps.ai.brief(input.narrative); brief = { ...b, items: b.items.map((e) => ({ ...e, source: { ...e.source, doc: 'description' }, status: 'accepted' as const })) }; }
+      catch (e) { log(`The AI could not read the description (${(e as Error).message}); reading it by rules.`, 'warn'); brief = briefByRules(input.narrative); }
+    } else brief = briefByRules(input.narrative);
+    set({ brief, evidence: [...brief.items] });
+    log(`Language: ${brief.language}. ${brief.systemKind ? `System: ${brief.systemKind}. ` : ''}${brief.items.length} fact${brief.items.length === 1 ? '' : 's'} taken from the description.`, 'decide');
+    stop();
+
+    // ── 2 · read ──
+    set({ stage: 'read' });
+    for (const d of S.docs) {
+      stop();
+      const rules = d.kind === 'sheet' ? sheetEvidence(d) : [];
+      if (rules.length) { set({ evidence: [...S.evidence, ...rules.map((e) => ({ ...e, status: 'accepted' as const }))], summaries: { ...S.summaries, [d.id]: `${rules.length} items from the table headers` } }); log(`${d.name}: ${rules.length} items read from the table headers (no AI needed).`, 'ok'); continue; }
+      if (!deps.ai) { if (d.kind !== 'dxf') log(`${d.name}: needs an AI account to be read; skipped.`, 'warn'); continue; }
+      log(`Reading ${d.name}…`);
+      const r = await deps.ai.extract(d, input.narrative, (m) => log(m));
+      // full auto: what the AI read is accepted; low confidence is kept but listed as an assumption to check
+      const items = r.items.map((e) => ({ ...e, status: 'accepted' as const }));
+      set({ evidence: [...S.evidence, ...items], summaries: { ...S.summaries, [d.id]: r.summary } });
+      for (const e of items.filter((x) => x.confidence < 0.6)) S.assumptions.push({ what: `${e.label ?? e.type} (${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''})`, value: Object.entries(e.values).map(([k, v]) => `${k} ${v}`).join(', '), why: 'Read with low confidence; check it on the page.', confidence: 'low' });
+      log(`${d.name}: ${items.length} item${items.length === 1 ? '' : 's'}. ${r.summary}`, 'ok');
+    }
+
+    // ── 3 · ask ──
+    set({ stage: 'ask' });
+    const hasPlan = S.docs.some((d) => d.kind === 'dxf' && (d.dxf?.layers.length ?? 0) > 0);
+    const hasItems = S.evidence.some((e) => e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
+    let gaps = findGaps(S.evidence, [], hasPlan || hasItems);
+    const tri = triageGaps(gaps);
+    const qs = [...conflicts(S.evidence, docName), ...tri.questions];
+    if (qs.length) {
+      log(`${qs.length} question${qs.length > 1 ? 's' : ''} only you can answer; the rest is assumed and listed.`, 'decide');
+      set({ questions: qs });
+      const ans = await deps.ask(qs);
+      stop();
+      set({ answers: { ...S.answers, ...ans } });
+      // answers: a conflict keeps the chosen value (others rejected); a gap is answered
+      let ev = S.evidence;
+      for (const q of qs) {
+        const a = ans[q.id] ?? q.suggested;
+        if (a === undefined || a === '') continue;
+        if (q.ref.conflict) {
+          const { type, field } = q.ref.conflict;
+          ev = ev.map((e) => (e.type === type && e.values[field] !== undefined && String(e.values[field]).toLowerCase() !== String(a).toLowerCase() && !(typeof a === 'number' && typeof e.values[field] === 'number' && Math.abs((e.values[field] as number) - a) <= 0.05 * Math.abs(a)) ? { ...e, status: 'rejected' as const } : e));
+          log(`${q.text.replace('The documents disagree on: ', '')}: ${a}.`, 'decide');
+        }
+        if (q.ref.gap === 'profile' && typeof a === 'string') {
+          // a long section typed as lines "chainage, level"
+          a.split(/\n+/).map((l) => l.split(/[,;\t ]+/).map(Number)).filter((p) => p.length >= 2 && p.every(Number.isFinite)).forEach((p, i) => ev.push({ id: `ans-p${i}`, type: 'profilePoint', values: { chainage_m: p[0], level_m: p[1] }, source: { doc: 'description', how: 'user' }, confidence: 1, status: 'accepted' }));
+        }
+      }
+      gaps = findGaps(ev, gaps.map((g) => { const a = ans[`gap:${g.id}`]; return a !== undefined && a !== '' && g.id !== 'profile' ? { ...g, status: 'answered' as const, answer: a } : g; }), hasPlan || hasItems);
+      set({ evidence: ev });
+    } else log('Nothing blocks the model: no questions needed.', 'ok');
+    // everything still open with a typical value is assumed
+    gaps = gaps.map((g) => (g.status === 'open' && g.typical !== undefined ? { ...g, status: 'assumed' as const } : g));
+    for (const g of gaps.filter((x) => x.status === 'assumed')) S.assumptions.push({ what: g.question, value: `${g.typical}${g.unit && typeof g.typical === 'number' ? ` ${g.unit}` : ''}`, why: `Not in the documents: a typical value. ${g.why}`, confidence: 'medium' });
+    set({ gaps, assumptions: [...S.assumptions] });
+    const still = gaps.filter((g) => g.critical && g.status === 'open');
+    if (still.length) throw new Error(`The model cannot be built yet: ${still.map((g) => g.question.toLowerCase()).join('; ')}. Add the document that shows it, or answer the question.`);
+
+    // ── 4 · build and verify ──
+    set({ stage: 'build' });
+    const basis = buildBasis(S.evidence, gaps, S.docs);
+    const fewProfile = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
+    const mode: 'line' | 'network' | 'items' = hasPlan && fewProfile ? 'network' : hasItems && fewProfile ? 'items' : 'line';
+    log(mode === 'line' ? 'Building a single main from the long section…' : mode === 'network' ? 'Building the network from the plan drawing…' : 'Building the network from the schedules…');
+    let net: Network, notes: string[], verify: { what: string; ok: boolean; detail: string }[];
+    if (mode === 'line') {
+      const b = await buildFromBasis(basis, S.name);
+      net = { ...b.net, sources: basis.trace };
+      notes = b.notes;
+      verify = await verifyModel(net, basis);
+    } else {
+      const opts = { diameterMm: basis.diameterMm, material: materialId(basis.material), classM: basis.classM };
+      let r;
+      if (mode === 'items') r = networkFromItems(S.evidence, opts, S.name);
+      else {
+        const d = S.docs.find((x) => x.kind === 'dxf' && x.dxf?.layers.length)!;
+        const aiSym: Record<string, SymbolKind> = {}, aiLayers: string[] = [];
+        for (const e of S.evidence) if (e.status !== 'rejected' && e.type === 'note' && e.source.doc === d.id) {
+          if (e.values.block && SYMBOL_KINDS.includes(String(e.values.kind) as SymbolKind)) aiSym[String(e.values.block)] = String(e.values.kind) as SymbolKind;
+          if (e.values.layer && String(e.values.kind) === 'pipe') aiLayers.push(String(e.values.layer));
+        }
+        const layers = aiLayers.filter((l) => d.dxf!.layers.some((x) => x.name === l));
+        r = planToNetwork(d.dxf!, { layers: layers.length ? layers : guessPipeLayers(d.dxf!), units: guessUnits(d.dxf!), symbols: Object.fromEntries(d.dxf!.blocks.map((b) => [b.name, aiSym[b.name] ?? guessSymbol(b.name)])), ...opts }, S.name);
+      }
+      const roles: Record<string, EndRole> = {};
+      for (const id of r.ends) { const n = r.net.nodes.find((x) => x.id === id)!; roles[id] = n.kind === 'reservoir' ? { role: 'source', level: n.head ?? n.elev } : { role: 'closed' }; }
+      for (const n of r.net.nodes) if (n.kind === 'reservoir' && !roles[n.id]) roles[n.id] = { role: 'source', level: n.head ?? n.elev };
+      const f = finishPlanNetwork(r.net, roles, { totalDemandLps: basis.flowLps || undefined });
+      net = f.net;
+      if (basis.curve && net.pumps.length) net = { ...net, pumps: net.pumps.map((p) => ({ ...p, curve: basis.curve!.map(([q, h]) => [q / 1000, h] as [number, number]), ...(basis.inertia ? { inertia: basis.inertia } : {}) })) };
+      net = { ...net, sources: [{ what: 'Network', value: `${net.nodes.length} nodes, ${net.pipes.length} pipes`, from: mode === 'items' ? 'schedules and plans read' : 'plan drawing' }, ...basis.trace] };
+      notes = [...r.notes, ...f.notes];
+      verify = await verifyNetwork(net);
+    }
+    if (brief.minPressure !== undefined) net = { ...net, settings: { ...net.settings, minPressure: brief.minPressure } };
+    // the health check fixes what it can by itself
+    for (let k = 0; k < 3; k++) {
+      const errs = healthCheck(net).filter((i) => i.level === 'error');
+      if (!errs.length) break;
+      const fixable = errs.filter((i) => i.fix);
+      if (!fixable.length) throw new Error(`The model has errors that need you: ${errs.map((i) => i.title).join('; ')}.`);
+      for (const i of fixable) { net = i.fix!.apply(net); log(`Fixed: ${i.title} (${i.fix!.label.toLowerCase()}).`, 'decide'); }
+    }
+    set({ built: { net, notes, verify, mode, basis } });
+    const bad = verify.filter((v) => !v.ok);
+    log(`Model: ${net.nodes.length} nodes, ${net.pipes.length} pipes, ${net.pumps.length} pumps. Checks against the documents: ${verify.length - bad.length} of ${verify.length} agree.`, bad.length ? 'warn' : 'ok');
+    for (const v of bad) log(`${v.what}: ${v.detail}`, 'warn');
+    stop();
+
+    // ── 5 · cases and 6 · protection (the engine worker) ──
+    set({ stage: 'cases' });
+    log('Listing the credible surge events and running each one…');
+    const st = await deps.study(net, input.rates, (m) => { if (/^Testing|^Sizing|^Air valve plan|^Recommended|holds|No single/.test(m) && S.stage !== 'protect') set({ stage: 'protect' }); log(m); });
+    set({ scenarios: st.scenarios, study: st.study, stage: 'protect' });
+    const fails = st.study.base.filter((r) => !r.pass).length;
+    log(`${st.scenarios.length} cases; ${fails ? `${fails} fail without protection` : 'all pass as built'}.`, fails ? 'warn' : 'ok');
+    log(st.study.best ? `Recommended: ${st.study.best.name}${st.study.best.cost ? `, about ${Math.round(st.study.best.cost).toLocaleString()} ${input.rates?.currency ?? 'USD'}` : ''}.` : 'No option passes every case on its own: the engineer must decide (see the comparison).', st.study.best ? 'decide' : 'warn');
+    stop();
+
+    // ── 7 · report ──
+    set({ stage: 'report' });
+    log(`Writing the report (${brief.language === 'ar' ? 'Arabic' : brief.language === 'en' ? 'English' : brief.language})…`);
+    const html = await deps.report(S);
+    set({ report: { html, language: brief.language }, stage: 'done' });
+    log('Done. Review the results and judge the recommendation.', 'ok');
+  } catch (e) {
+    set({ error: (e as Error).message });
+    log((e as Error).message, 'warn');
+  }
+  return S;
+}
+
+export { EV_TYPES };
