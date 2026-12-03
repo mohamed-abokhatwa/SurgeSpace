@@ -30,6 +30,34 @@ US customary; the model is always stored in SI). Every change can be undone (Ctr
   (chainage, level), give the water levels, pipe size and material, the flow and the pumps or the valve. The wizard
   sets the wave speed from the material, the pump duty from the lift and friction, air valves at high points and a
   run length from the wave period, then (optionally) runs it and sizes an air vessel. Undo removes it.
+- **Autopilot (the full surge study):** start page → Autopilot, or AI → Autopilot. Write how the system works in
+  your own words, in any language (which line, which pumps run, levels, how it is operated, limits such as the
+  minimum pressure or the pipe class), drop the drawings, long sections, pump data sheets and spreadsheets, and
+  press **Start the Autopilot**. It then works on its own through seven stages, shown as a timeline with a
+  plain-language log of everything it does and decides:
+  1. *Brief*: your description is read (by your AI account, or by rules without one) for the language, the kind of
+     system, the operations and the facts it states.
+  2. *Read*: spreadsheets are read by their headers; drawings and data sheets by your AI, with your description
+     given as context so it knows which line or station a page shows.
+  3. *Ask*: values that disagree between documents (beyond 5 %) and data the model cannot be built without are
+     asked in one short form, each with the reason and a suggested answer. Everything else takes a typical value and
+     is listed as an assumption. This is the only time it stops.
+  4. *Build and verify*: the model is built (a single main, a network from a DXF plan, or from schedules), the
+     health check fixes what it can, and the model is checked against the documents.
+  5. *Cases*: the credible cases for the system: power failure of all running pumps and of one pump, a controlled
+     stop, a pump start, closure and opening of the main valves, turbine load rejection; each runs for at least ten
+     wave round trips.
+  6. *Protect*: air valves, an air vessel (sized and grown until it passes), flywheels, a feed tank, slower
+     closures, a stronger pipe class, and combinations when nothing passes alone, each tested against every case,
+     costed from the unit rates (editable before the start, or afterwards to rank again) and ranked by cost, then
+     margin. The choice is checked with uncertain inputs (wave speed, friction, inertia).
+  7. *Report*: written in the language of your description (Arabic right to left): summary, the system as
+     described, sources, questions and assumptions, the model checks, the cases, the options compared, the
+     recommendation with its results and robustness, and the detailed report of the governing case as an appendix.
+     Print it or save it as PDF, or download the Word edition.
+  The result screen shows the recommendation, every case with and without it, the options compared, the
+  assumptions and the checks. **Open the recommended model** opens it with every case in the Cases tab, to run,
+  play and check yourself. The Autopilot proposes; the engineer decides. It needs SurgeSpace Pro or the evaluation.
 - **Model from documents (AI):** start page → Build from drawings with AI, or AI → Model from documents. Five
   steps:
   1. *Documents*: drop the drawings (PDF or images), long sections, pump data sheets, spreadsheets (Excel/CSV) and

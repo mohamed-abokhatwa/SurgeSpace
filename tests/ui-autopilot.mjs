@@ -32,7 +32,7 @@ const sheet = { summary: 'Pump data sheet: duty 250 L/s at 74 m, 1480 rpm', item
 try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: 1440, height: 920 }, acceptDownloads: true });
+  const ctx = await b.newContext({ viewport: { width: 1600, height: 900 }, acceptDownloads: true });
   const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));

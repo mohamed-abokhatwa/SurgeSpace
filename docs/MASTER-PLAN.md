@@ -59,11 +59,11 @@ protection, and writes the full report. The user watches and judges the result.
 
 - [x] S7.1 Standard cases from the system (power failure all / one pump, starts, stops, valve closures, turbine load rejection, worst operating states) and a case × result matrix
 - [x] S7.2 Protection options generated and tested against every case (air valves, vessel, feed / surge tank, inertia, slower closure, anti-slam, pipe class), cost model with default rates, ranking by cost then margin, uncertainty check of the choice
-- [ ] S7.3 Autopilot orchestrator: stages Brief → Read → Ask → Build and verify → Cases → Protect → Report, with a plain-language decision log, pause and stop
-- [ ] S7.4 Brief from the user's description in any language (AI), used as context for every page read; documents cross-checked against it; conflicts flagged
-- [ ] S7.5 Questions only when blocking, grouped, each with a suggested answer; other gaps become assumptions with a confidence
-- [ ] S7.6 Report: brief, sources, assumptions, cases, before/after, options, recommendation; PDF and Word; language of the description
-- [ ] S7.7 Autopilot screen: drop zone and description, live stage timeline and log, judgement screen (accept, change, re-run)
+- [x] S7.3 Autopilot orchestrator: stages Brief → Read → Ask → Build and verify → Cases → Protect → Report, with a plain-language decision log, pause and stop
+- [x] S7.4 Brief from the user's description in any language (AI), used as context for every page read; documents cross-checked against it; conflicts flagged
+- [x] S7.5 Questions only when blocking, grouped, each with a suggested answer; other gaps become assumptions with a confidence
+- [x] S7.6 Report: brief, sources, assumptions, cases, before/after, options, recommendation; PDF and Word; language of the description
+- [x] S7.7 Autopilot screen: drop zone and description, live stage timeline and log, judgement screen (accept, change, re-run)
 - [ ] S7.8 Trial on real projects with a live AI account; tune the reading
 
 ### Phase 1 — Engines to professional grade

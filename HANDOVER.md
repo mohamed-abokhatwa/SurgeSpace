@@ -116,6 +116,29 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Store package with these fixes: Desktop builds run 14 → `SurgeSpace_3.0.14.0.msix` (store-builds branch). Upload
   that one instead of 3.0.12.0 in the draft submission (run 13 was cancelled).
 
+## 1f. Autopilot (Phase 7, agreed 3 Dec 2026)
+The engineer describes the system (any language) and drops the documents; the app reads, asks only what blocks the
+model, builds and verifies it, runs every credible case, designs and ranks the protection and writes the report in
+the language of the description. Decisions: full auto, stopping only to ask; the full standard case set; ranking by
+cost then margin with editable default rates; PDF (print) and Word reports.
+- `src/app/autopilot/scenarios.ts`: `standardScenarios` (power failure all / one pump, controlled stop, pump start,
+  closure and opening of the 3 largest valves, turbine load rejection; ≥ 10 wave round trips, ≤ 300 s),
+  `runScenarios`, `summarise`.
+- `src/app/autopilot/protect.ts` (+ `rates.ts`): `designProtection` tries air valves, vessel per station (sized on
+  the governing case, grown ×1.5), vessel + air valves, flywheels 2/3/5×, feed tank, slower closures, vessel +
+  flywheels, stronger class; ranks by cost, margin within 10 %; uncertainty check of the choice; `governingRun`.
+- `src/app/autopilot/pipeline.ts`: `runAutopilot` conductor (brief → read → ask → build → cases → protect → report),
+  deps injected (ai, ask, study, report, signal) so tests run it headless; `briefByRules`, `detectLanguage`,
+  `conflicts` (5 %), triage of gaps into questions or assumptions.
+- `src/app/autopilot/project.ts`: `autopilotProject` (recommended design on its governing case; every other case as
+  a child case; the system without new protection for comparison).
+- `src/ai/intakeAI.ts`: `briefAI` (record_brief tool), `extractDoc`, and the description as context in every
+  extract call. `src/report/autopilotReport.ts`: English / Arabic (RTL) report, `toWordDoc`.
+- `src/jobs.ts`: worker job `autopilot`. UI: `src/ui/AutopilotWorkspace.tsx` (start page card, File and AI menus;
+  Pro / evaluation). Tests: `tests/autopilot.test.ts`, `tests/autopilot-pipeline.test.ts`, `tests/ui-autopilot.mjs`.
+- Left: S7.8, trial on real projects with a live AI account and tuning of the reading.
+- Type-check with `npx tsc -b` (the root tsconfig has references only, so `tsc -p .` checks nothing).
+
 ## 1d. Website (surgespace.engspace.app)
 - Source in `website/` (see `website/README.md`): same design concept as engspace.app (Cormorant Garamond + Jost,
   champagne-gold foil, diamond ornaments) on SurgeSpace navy with the orange surge accent. Pages: home (live
