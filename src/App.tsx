@@ -34,6 +34,8 @@ import { initAITransport } from './ai/transport';
 import { useAI } from './ai/accounts';
 import { StartPage } from './ui/StartPage';
 import type { IntakeSession } from './ui/IntakeWorkspace';
+import type { AutopilotSetup } from './ui/AutopilotWorkspace';
+import { DEFAULT_RATES } from './app/autopilot/rates';
 import { RunScreen, type RunProg } from './ui/RunScreen';
 import { Tour, TourInvite } from './ui/Tour';
 import { Palette } from './ui/Palette';
@@ -59,6 +61,7 @@ const LibraryPanel = lazyNamed(() => import('./ui/LibraryPanel'), 'LibraryPanel'
 const ScriptDialog = lazyNamed(() => import('./ui/ScriptDialog'), 'ScriptDialog');
 const WizardDialog = lazyNamed(() => import('./ui/WizardDialog'), 'WizardDialog');
 const IntakeWorkspace = lazyNamed(() => import('./ui/IntakeWorkspace'), 'IntakeWorkspace');
+const AutopilotWorkspace = lazyNamed(() => import('./ui/AutopilotWorkspace'), 'AutopilotWorkspace');
 const EPSPanel = lazyNamed(() => import('./ui/EPSPanel'), 'EPSPanel');
 const BackgroundDialog = lazyNamed(() => import('./ui/Dialogs'), 'BackgroundDialog');
 const CataloguesDialog = lazyNamed(() => import('./ui/Dialogs'), 'CataloguesDialog');
@@ -72,7 +75,7 @@ const CopilotPanel = lazyNamed(() => import('./ui/AIPanel'), 'CopilotPanel');
 
 // after start-up, fetch the panel and dialog code in the background so they open at once
 if (typeof window !== 'undefined') {
-  const warm = () => { for (const f of [() => import('./ui/Dialogs'), () => import('./ui/AIPanel'), () => import('./ui/DataSheets'), () => import('./ui/EPSPanel'), () => import('./ui/ReportDialog'), () => import('./ui/ImportDialog'), () => import('./ui/LivePanel'), () => import('./ui/MapDialog'), () => import('./ui/WizardDialog'), () => import('./ui/IntakeWorkspace'), () => import('./ui/ScriptDialog'), () => import('./ui/LibraryPanel')]) void f().catch(() => {}); };
+  const warm = () => { for (const f of [() => import('./ui/Dialogs'), () => import('./ui/AIPanel'), () => import('./ui/DataSheets'), () => import('./ui/EPSPanel'), () => import('./ui/ReportDialog'), () => import('./ui/ImportDialog'), () => import('./ui/LivePanel'), () => import('./ui/MapDialog'), () => import('./ui/WizardDialog'), () => import('./ui/IntakeWorkspace'), () => import('./ui/AutopilotWorkspace'), () => import('./ui/ScriptDialog'), () => import('./ui/LibraryPanel')]) void f().catch(() => {}); };
   const ric = (window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
   window.addEventListener('load', () => (ric ? ric(warm, { timeout: 4000 }) : setTimeout(warm, 1500)));
 }
@@ -489,7 +492,7 @@ export default function App() {
         setProject(n, label);
         setHome(false); void addRecent(n, 'built');
         setRoute(defaultRoute(n)); setFitKey((k) => k + 1); setMode('plain'); setTool('select');
-        setToast([`${label === 'New model wizard' ? 'Model built by the wizard' : 'Model built from the documents'} (Undo removes it):`, ...notes]);
+        setToast([`${label === 'New model wizard' ? 'Model built by the wizard' : label === 'Autopilot' ? 'The Autopilot study, with every case' : 'Model built from the documents'} (Undo removes it):`, ...notes]);
         if (!go) return;
         await run(n);
         if (n.pumps.length && n.nodes.some((x) => x.id === 'PS-D') && lic.features.protectionSizing && vessel) {
@@ -503,6 +506,11 @@ export default function App() {
   const [intakeOpen, setIntakeOpen] = useState(false);
   const newIntake = (): IntakeSession => ({ docs: [], evidence: [], gaps: [], summaries: {}, read: {}, name: 'Model from documents' });
   const startFromDocuments = () => { setIntake((s) => s ?? newIntake()); setIntakeOpen(true); };
+  // Autopilot: the description, documents and rates stay while the app is open
+  const [autopilot, setAutopilot] = useState<AutopilotSetup | null>(null);
+  const [autopilotOpen, setAutopilotOpen] = useState(false);
+  const startAutopilot = () => { if (!allowed(lic.features.protectionSizing, 'The Autopilot designs and tests the protection, which is part of SurgeSpace Pro and the 14-day evaluation.')) return; setAutopilot((s) => s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...DEFAULT_RATES } }); setAutopilotOpen(true); };
+  const setAutopilotF = useCallback((f: (s: AutopilotSetup) => AutopilotSetup) => setAutopilot((s) => f(s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...DEFAULT_RATES } })), []);
   const setIntakeF = useCallback((f: (s: IntakeSession) => IntakeSession) => setIntake((s) => f(s ?? { docs: [], evidence: [], gaps: [], summaries: {}, read: {}, name: 'Model from documents' })), []);
   const [tourOn, setTourOn] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -612,6 +620,7 @@ export default function App() {
       { label: 'New model', shortcut: 'Ctrl+N', action: newProject },
       { label: 'Open project…', shortcut: 'Ctrl+O', action: openProject },
       { label: 'New model wizard…', action: () => setDialog('wizard') },
+      { label: 'Autopilot: full surge study…', action: startAutopilot },
       { label: 'Model from documents (AI)…', action: startFromDocuments },
       { label: 'Open example', sub: exItems },
       { label: 'Recover autosaved model', action: recover },
@@ -719,6 +728,7 @@ export default function App() {
     ] },
     { label: 'AI', items: [
       { label: 'Copilot', action: openCopilot },
+      { label: 'Autopilot: full surge study…', action: startAutopilot },
       { label: 'Model from documents…', action: startFromDocuments },
       'sep',
       ...AI_TASKS.map((t): MenuItem => ({ label: `${t.label}${t.needsResults && !result ? ' (run first)' : ''}`, disabled: t.needsResults && !result, action: () => aiTask(t) })),
@@ -833,6 +843,7 @@ export default function App() {
           blank: () => { setHome(false); newProject(); },
           wizard: () => setDialog('wizard'),
           aiDrawings: () => { setHome(false); startFromDocuments(); },
+          autopilot: () => { setHome(false); startAutopilot(); },
           importFile: () => setDialog('import'),
           open: openProject,
           recent: (e) => { try { load(upgradeProject(e.net), [`Opened “${e.name}” from the copy kept on this device (${new Date(e.when).toLocaleString()}).`]); } catch (err) { setToast([(err as Error).message]); } },
@@ -1085,7 +1096,7 @@ export default function App() {
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctxItems()} onClose={() => setCtx(null)} />}
       {palette && <Palette menus={menus} net={net} onGo={(r) => { setHome(false); goTo(r); }} onClose={() => setPalette(false)} />}
       {tourOn && <Tour onClose={endTour} />}
-      {!home && !tourOn && !intakeOpen && tourInvite && <TourInvite onStart={() => { setTourInvite(false); setTourOn(true); }} onDismiss={endTour} />}
+      {!home && !tourOn && !intakeOpen && !autopilotOpen && tourInvite && <TourInvite onStart={() => { setTourInvite(false); setTourOn(true); }} onDismiss={endTour} />}
       {dialog === 'tellus' && <TellUsDialog where={`${left} · ${bottom} · ${net.name}`} onClose={() => setDialog(null)} />}
       {licReason !== undefined && <LicenceDialog reason={licReason ?? undefined} onClose={() => setLicReason(undefined)} />}
       <Suspense fallback={null}>
@@ -1093,6 +1104,8 @@ export default function App() {
         onSaveInfo={(info) => setNetRaw((n) => ({ ...n, report: info }))} onClose={() => setDialog(null)} onDraftAI={() => { setDialog(null); aiTask(AI_TASKS.find((t) => t.id === 'report')!); }} />}
       {dialog === 'ai' && <AIAccountsDialog onClose={() => setDialog(null)} />}
       {dialog === 'script' && <ScriptDialog ctx={aiCtx} onClose={() => setDialog(null)} />}
+      {autopilotOpen && autopilot && <AutopilotWorkspace setup={autopilot} setSetup={setAutopilotF} onClose={() => setAutopilotOpen(false)} onOpenAccounts={() => setDialog('ai')}
+        onOpen={(n, notes) => { setAutopilotOpen(false); openBuilt(n, notes, true, false, 'Autopilot'); }} />}
       {intakeOpen && intake && <IntakeWorkspace canSize={lic.features.protectionSizing} session={intake} setSession={setIntakeF} onClose={() => setIntakeOpen(false)} onOpenAccounts={() => setDialog('ai')}
         onOpen={(n, notes, vessel) => { setIntakeOpen(false); openBuilt(n, notes, true, vessel, 'Model from documents'); }} />}
       {dialog === 'wizard' && <WizardDialog onClose={() => setDialog(null)} onBuilt={(n, notes, go) => openBuilt(n, notes, go, go, 'New model wizard')} />}

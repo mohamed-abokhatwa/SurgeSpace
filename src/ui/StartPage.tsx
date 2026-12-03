@@ -12,6 +12,7 @@ export interface StartActions {
   blank: () => void;
   wizard: () => void;
   aiDrawings: () => void;
+  autopilot: () => void;
   importFile: () => void;
   open: () => void;
   recent: (e: RecentEntry) => void;
@@ -41,7 +42,7 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
     <button className={`start-card ${cls}`} onClick={onClick}>
       <span className="start-ic"><Ic name={icon} size={22} /></span>
       <span className="start-tx"><b>{tr(title)}</b><span>{tr(sub)}</span></span>
-      {cls === 'feature' && <span className="feature-flow"><i>{tr('Drawings')}</i><s>→</s><i>{tr('Review')}</i><s>→</s><i>{tr('Missing data')}</i><s>→</s><i>{tr('Model')}</i><s>→</s><i>{tr('Protection')}</i></span>}
+      {cls === 'feature' && <span className="feature-flow"><i>{tr('Documents')}</i><s>→</s><i>{tr('Model')}</i><s>→</s><i>{tr('Cases')}</i><s>→</s><i>{tr('Protection')}</i><s>→</s><i>{tr('Report')}</i></span>}
     </button>
   );
   return (
@@ -60,7 +61,8 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
           <section>
             <h2>{tr('Start a project')}</h2>
             <div className="start-grid">
-              {card('ai', 'Build from drawings with AI', 'Plans, long sections, data sheets, DXF or Excel: the copilot reads them, asks for what is missing, builds and tests the model.', act.aiDrawings, 'feature')}
+              {card('ai', 'Autopilot: the full surge study', 'Drop the documents and describe the system in any language. It builds the model, runs every case, designs the protection and writes the report.', act.autopilot, 'feature')}
+              {card('import', 'Build from drawings with AI', 'Plans, long sections, data sheets, DXF or Excel: the copilot reads them, you review each item, it builds and tests the model.', act.aiDrawings)}
               {card('wave', 'New model wizard', 'A pumped or gravity main from its long section in four short steps.', act.wizard)}
               {card('new', 'Blank model', 'Draw the network yourself.', act.blank)}
               {card('import', 'Import', 'EPANET .inp, spreadsheet, long section, DXF or GIS layer.', act.importFile)}

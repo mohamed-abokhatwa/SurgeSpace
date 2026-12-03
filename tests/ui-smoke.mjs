@@ -19,7 +19,7 @@ try {
   await p.waitForFunction(() => document.querySelector('.statusbar')?.textContent?.includes('Run OK'), null, { timeout: 30000 });
   t('example runs on start', true);
   // start page: start cards and examples, then into the workspace
-  t('start page opens with the examples', (await p.locator('.start .thumb-card').count()) >= 8 && (await p.locator('.start-card').count()) === 5);
+  t('start page opens with the examples', (await p.locator('.start .thumb-card').count()) >= 8 && (await p.locator('.start-card').count()) === 6);
   await p.locator('.start-go').click();
   await p.waitForTimeout(300);
   t('start page closes into the workspace', (await p.locator('.start').count()) === 0);
