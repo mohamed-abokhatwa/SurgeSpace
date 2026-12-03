@@ -45,6 +45,27 @@ Legend: [x] done and tested · [~] partly done, or written but not yet tested in
 - [x] S6.6 Plan reading made robust and checked on a real network (KY4: spatial index, bends kept in pipes, junctions where lines end, drawings in feet, TWL texts, pump orientation, network demand); networks from schedules and scanned plans (Net3 exact); pump curves digitised by hand on any graph (checked on a published curve); faster vessel sizing
 - [x] S6.5 Networks from plan drawings (DXF pipe layers, symbols to devices, texts to levels and sizes, ends as sources or demands); pump curves from data sheets (tables or graphs, fitted and checked against the duty point); air vessel sized inside the documents workflow with the air valve plan in place
 
+### Phase 7 — Autopilot (agreed 3 Dec 2026)
+The user drops the drawings, profiles, spreadsheets and pump data sheets and writes a description of the system in any
+language; SurgeSpace builds the model, asks only what blocks it, runs every credible surge case, designs and compares the
+protection, and writes the full report. The user watches and judges the result.
+
+| Decision | Agreed |
+|---|---|
+| Autonomy | Full auto; it stops only for blocking questions (each with a suggested answer); everything is reviewed at the end on the judgement screen |
+| Cases | The full standard set for the system type, created and run automatically |
+| Ranking of protection | Cost and robustness, with editable default unit rates |
+| Report | PDF and Word, in the language of the description (the other language on request) |
+
+- [x] S7.1 Standard cases from the system (power failure all / one pump, starts, stops, valve closures, turbine load rejection, worst operating states) and a case × result matrix
+- [x] S7.2 Protection options generated and tested against every case (air valves, vessel, feed / surge tank, inertia, slower closure, anti-slam, pipe class), cost model with default rates, ranking by cost then margin, uncertainty check of the choice
+- [ ] S7.3 Autopilot orchestrator: stages Brief → Read → Ask → Build and verify → Cases → Protect → Report, with a plain-language decision log, pause and stop
+- [ ] S7.4 Brief from the user's description in any language (AI), used as context for every page read; documents cross-checked against it; conflicts flagged
+- [ ] S7.5 Questions only when blocking, grouped, each with a suggested answer; other gaps become assumptions with a confidence
+- [ ] S7.6 Report: brief, sources, assumptions, cases, before/after, options, recommendation; PDF and Word; language of the description
+- [ ] S7.7 Autopilot screen: drop zone and description, live stage timeline and log, judgement screen (accept, change, re-run)
+- [ ] S7.8 Trial on real projects with a live AI account; tune the reading
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation
