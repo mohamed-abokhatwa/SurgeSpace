@@ -44,7 +44,7 @@ try {
   await p.waitForFunction((np) => document.querySelector('.statusbar')?.textContent?.includes(`${np} pipes`), pipes.length, { timeout: 60000 });
   const tOpen = ms(t0);
   t(`opens and draws ${pipes.length.toLocaleString('en')} pipes`, tOpen < 15000, `${tOpen} ms`);
-  const canvas = p.locator('svg.canvas, .canvas svg, svg').first();
+  const canvas = p.locator('.canvas-wrap canvas').first();
   const box = await canvas.boundingBox();
   t0 = performance.now();
   for (let i = 0; i < 10; i++) { await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await p.mouse.wheel(0, i % 2 ? 300 : -300); await p.waitForTimeout(16); }
@@ -73,7 +73,7 @@ try {
   t('undo history memory stays modest', h2 - h1 < 400, `heap ${h0.toFixed(0)} → ${h1.toFixed(0)} MB after opening → ${h2.toFixed(0)} MB after 10 edits + undos`);
   // data sheet of every pipe
   t0 = performance.now();
-  await p.locator('.dtab', { hasText: 'Data sheets' }).first().click();
+  await p.locator('.dtab', { hasText: /Data sheets|Tables/ }).first().click();
   await p.waitForTimeout(500);
   const tSheet = ms(t0);
   t('data sheets open', tSheet < 8000, `${tSheet} ms`);

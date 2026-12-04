@@ -116,6 +116,29 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Store package with these fixes: Desktop builds run 14 → `SurgeSpace_3.0.14.0.msix` (store-builds branch). Upload
   that one instead of 3.0.12.0 in the draft submission (run 13 was cancelled).
 
+## 1g. Interface redesign (4 Dec 2026)
+Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
+first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:
+- Tokens at the top of `src/index.css` (neutral surfaces, `--accent` orange only for Run and the brand, `--select`
+  blue for selection and focus, green/amber/red for status) and the "SurgeSpace 4" sections at its end (title bar,
+  stage row, ribbon, KPI strip, File screen, overview, start page). Fonts: Inter and IBM Plex Sans Arabic bundled
+  (`@fontsource/inter`, `@fontsource/ibm-plex-sans-arabic`); IBM Plex Mono only for code.
+- `App.tsx`: `Stage` ('build' | 'operate' | 'results' | 'protect' | 'report'), `DOCK_TABS` per stage, `goStage`,
+  `openTab` (moves to the stage holding a tab), `nextStep` (the button in the stage row), a ribbon per stage with
+  `RG` (group), `RS` (small stacked button) and `RibbonDrop` (`MenuBar.tsx`, a button with a short list), the KPI
+  strip (`src/app/kpis.ts`), the File screen (`src/ui/Backstage.tsx`, items rendered as `.menu-item` so scripts and
+  tests that click File menu items still work), the run log from the status bar, the tour invitation in the status bar.
+- Drawing (`Canvas.tsx`): blue selection (`theme.sel`), wider pipes, labels with a halo that avoid each other,
+  pressure scale `pressureColor(p, cls, dark)` in `ui/util.ts` (sequential blue to 90 % of class, amber, red; grey,
+  amber, red below zero), change-from-steady blue–grey–orange, legend in the tool row, transport bar docked at the
+  bottom, fit leaves room for the tool rows.
+- Properties with nothing selected: `ModelSummary` is now the project overview with the five steps as links.
+- Start page: greeting, Autopilot as the main card, five other starts, examples, licence/learn/tip.
+- Tests: `tests/ui-visual.mjs` (every stage in light, dark, Arabic and at 1280 px: no sideways scroll, no overflow
+  in the title bar or stage row, no overlays covering each other, contrast of the text colours, orange only on Run and
+  the active stage; screenshots kept by CI as the artifact "interface-screenshots"); smoke test updated for stages.
+- Version unchanged (3.0.x); the next Store package carries the new interface.
+
 ## 1f. Autopilot (Phase 7, agreed 3 Dec 2026)
 The engineer describes the system (any language) and drops the documents; the app reads, asks only what blocks the
 model, builds and verifies it, runs every credible case, designs and ranks the protection and writes the report in

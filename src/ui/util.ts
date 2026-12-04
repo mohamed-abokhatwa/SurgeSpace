@@ -3,16 +3,21 @@ import type { Network } from '../engine/types';
 export const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
 
 /** Pressure head colour: vapour/negative red → amber at 0 → teal → blue → violet near class. */
-export function pressureColor(p: number, cls = 100): string {
+/** Pressure head colour: a single-hue scale from 0 to 90 % of the pipe class (light to dark blue, the other way
+ *  round on a dark background), amber from 90 % to the class, red over the class; below zero grey-blue to the
+ *  usual −5 m limit, amber below it, red where the water would boil (vapour, about −9.5 m at sea level). */
+export const VAPOUR_P = -9.5;
+export function pressureColor(p: number, cls = 100, dark = false): string {
   if (!Number.isFinite(p)) return '#888';
-  if (p < -5) return '#dc2626';
-  if (p < 0) return mix('#dc2626', '#f59e0b', (p + 5) / 5);
-  if (p < 10) return mix('#f59e0b', '#14b8a6', p / 10);
-  const r = Math.min(1, (p - 10) / Math.max(cls - 10, 1));
-  if (r < 0.7) return mix('#14b8a6', '#3b82f6', r / 0.7);
-  if (r < 1) return mix('#3b82f6', '#a855f7', (r - 0.7) / 0.3);
-  return '#e11d48';
+  if (p <= VAPOUR_P) return dark ? '#f87171' : '#dc2626';
+  if (p < -5) return dark ? '#fbbf24' : '#f59e0b';
+  if (p < 0) return dark ? '#64748b' : '#a3b1c2';
+  const r = p / Math.max(cls, 1);
+  if (r > 1) return dark ? '#f87171' : '#dc2626';
+  if (r > 0.9) return dark ? '#fbbf24' : '#f59e0b';
+  return dark ? mix('#1e4e8c', '#93c5fd', r / 0.9) : mix('#a9cbea', '#173f75', r / 0.9);
 }
+export const PRESSURE_STOPS = (dark: boolean) => (dark ? ['#1e4e8c', '#93c5fd'] : ['#a9cbea', '#173f75']);
 
 function mix(a: string, b: string, t: number) {
   const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));

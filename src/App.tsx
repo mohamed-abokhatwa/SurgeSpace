@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis';
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
@@ -10,8 +10,10 @@ import { ChecksView, ProtectionPanel } from './ui/panels';
 import { ProfileView } from './ui/ProfileView';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
 import { initLicence, planLabel } from './license/licence';
-import { defaultRoute, download, findPath, pressureColor } from './ui/util';
-import { MenuBar, ContextMenu, type Menu, type MenuItem } from './ui/MenuBar';
+import { defaultRoute, download, findPath, pressureColor, PRESSURE_STOPS } from './ui/util';
+import { MenuBar, ContextMenu, RibbonDrop, type Menu, type MenuItem } from './ui/MenuBar';
+import { Backstage } from './ui/Backstage';
+import { resultKpis } from './app/kpis';
 import { ElIcon, Ic, type ActionIcon } from './ui/Icons';
 import { ELEMENTS, EL, deviceDefaults, nodeDevices, removeDevice, type ElementKind } from './app/elements';
 import { DEFAULTS, deleteElements, duplicateNodes, insertOnPipe, lengthsFromDrawing, reversePipe, splitPipe, addNode, type ElRef, type ElementDefaults } from './app/edit';
@@ -37,14 +39,26 @@ import type { IntakeSession } from './ui/IntakeWorkspace';
 import type { AutopilotSetup } from './ui/AutopilotWorkspace';
 import { DEFAULT_RATES } from './app/autopilot/rates';
 import { RunScreen, type RunProg } from './ui/RunScreen';
-import { Tour, TourInvite } from './ui/Tour';
+import { Tour } from './ui/Tour';
 import { Palette } from './ui/Palette';
 import { Waterfall } from './ui/Waterfall';
 import { addRecent, type RecentEntry } from './app/recent';
 import { bootDone, bootStep } from './app/boot';
 
 type LeftTab = 'explorer' | 'operations' | 'library';
+/** The workflow stages: each shows its own tools, panels and results. */
+export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
+const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
 type BottomTab = 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
+/** The results-dock tabs of each stage (Charts holds the long section, the waterfall and the time histories). */
+const DOCK_TABS: Record<Stage, BottomTab[]> = {
+  build: ['tables', 'profile'],
+  operate: ['cases', 'eps', 'live', 'tables'],
+  results: ['profile', 'checks', 'tables', 'cases'],
+  protect: ['protection', 'checks', 'uncertainty', 'cases'],
+  report: ['checks', 'profile', 'tables'],
+};
+const LEFT_OF: Partial<Record<Stage, LeftTab>> = { build: 'explorer', operate: 'operations', results: 'explorer' };
 interface UncertaintyOut { runs: { label: string; maxHead: number; minPressure: number }[]; envelopes: PipeEnvelope[]; spread: { maxHead: [number, number]; minPressure: [number, number] } }
 
 // panels and dialogs load when first opened, so the app starts quickly
@@ -78,6 +92,14 @@ if (typeof window !== 'undefined') {
   const warm = () => { for (const f of [() => import('./ui/Dialogs'), () => import('./ui/AIPanel'), () => import('./ui/DataSheets'), () => import('./ui/EPSPanel'), () => import('./ui/ReportDialog'), () => import('./ui/ImportDialog'), () => import('./ui/LivePanel'), () => import('./ui/MapDialog'), () => import('./ui/WizardDialog'), () => import('./ui/IntakeWorkspace'), () => import('./ui/AutopilotWorkspace'), () => import('./ui/ScriptDialog'), () => import('./ui/LibraryPanel')]) void f().catch(() => {}); };
   const ric = (window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
   window.addEventListener('load', () => (ric ? ric(warm, { timeout: 4000 }) : setTimeout(warm, 1500)));
+}
+/** Small ribbon button, stacked three high (secondary commands). */
+function RS({ icon, label, onClick, disabled, title, on }: { icon: ActionIcon; label: string; onClick: () => void; disabled?: boolean; title?: string; on?: boolean }) {
+  return <button className={`rs ${on ? 'on' : ''}`} onClick={onClick} disabled={disabled} title={title ?? tr(label)} aria-pressed={on}><Ic name={icon} size={16} /><span>{tr(label)}</span></button>;
+}
+/** A ribbon group: its buttons and its name underneath. */
+function RG({ cap, children, cls = '' }: { cap: string; children: ReactNode; cls?: string }) {
+  return <div className={`rgroup ${cls}`}><div className="rrow">{children}</div><div className="rcap">{tr(cap)}</div></div>;
 }
 /** Ribbon button (defined once, outside the app, so buttons keep their state between renders). */
 function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: ActionIcon; el?: ElementKind; label: string; on?: boolean; onClick: () => void; disabled?: boolean; title?: string; accent?: boolean }) {
@@ -205,6 +227,8 @@ export default function App() {
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [right, setRight] = useState<'props' | 'ai'>('props');
+  const [stage, setStage] = useState<Stage>('build');
+  const [backstage, setBackstage] = useState(false);
   const [epsRes, setEpsRes] = useState<{ r: EPSResult; net: Network } | null>(null);
   const [epsK, setEpsK] = useState(0);
   const [epsColour, setEpsColour] = useState<EPSColour>('none');
@@ -280,6 +304,7 @@ export default function App() {
         return ids.map((id) => ({ ref: { type: 'node', id }, v: 'p' }));
       });
       if (out.result.warnings.length && !strict) setToast(out.result.warnings.slice(0, 6));
+      if (!strict) setStage('results');
       return out;
     } catch (e) {
       setRunProg(null);
@@ -363,7 +388,7 @@ export default function App() {
     setBusy('Uncertainty runs…');
     try {
       const out = await call<{ uncertainty: UncertaintyOut; checks: Check[] }>({ type: 'uncertainty', net }, (m) => setBusy(m));
-      setUnc(out.uncertainty); setChecks(out.checks); setBottom('uncertainty');
+      setUnc(out.uncertainty); setChecks(out.checks); openTab('uncertainty');
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   const doSize = async (node: string) => {
@@ -384,7 +409,7 @@ export default function App() {
     setBusy('Extended period…');
     try {
       const out = await call<{ eps: EPSResult }>({ type: 'eps', net: n }, (m) => setBusy(m));
-      setEpsRes({ r: out.eps, net: n }); setEpsK(0); setBottom('eps'); if (dock === 'min') setDock('normal');
+      setEpsRes({ r: out.eps, net: n }); setEpsK(0); openTab('eps');
       return out.eps;
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
@@ -420,7 +445,7 @@ export default function App() {
     const frozen = { ...at, nodes: at.nodes.map((x) => { const y = { ...x }; delete y.pattern; return y; }), patterns: undefined, controls: undefined, eps: undefined, name: `${cur.name} · surge from ${clock(t)}` };
     const withCase = addCase(cur, `Surge from ${clock(t)}`);
     setProject({ ...frozen, cases: withCase.cases, activeCase: withCase.activeCase }, 'Surge from time');
-    setBottom('profile');
+    openTab('profile');
     setToast([`New case “Surge from ${clock(t)}”: tank levels, demands and pump states of ${clock(t)}. Set the operation and press Run. The base case keeps the daily data.`]);
   };
 
@@ -496,7 +521,7 @@ export default function App() {
         if (!go) return;
         await run(n);
         if (n.pumps.length && n.nodes.some((x) => x.id === 'PS-D') && lic.features.protectionSizing && vessel) {
-          setBottom('protection'); if (dock === 'min') setDock('normal');
+          openTab('protection');
           setBusy('Sizing air vessel…');
           try { const o = await call<{ sizing: VesselSizing }>({ type: 'sizeVessel', net: n, node: 'PS-D' }, (m) => setBusy(`Sizing air vessel · ${m}`)); setSizing(o.sizing); } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
         }
@@ -607,7 +632,30 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pickTool = (k: Tool) => { setTool(k); if (k !== 'select' && k !== 'pan' && result && mode !== 'plain') { setMode('plain'); setPlaying(false); } };
+  const pickTool = (k: Tool) => { setTool(k); if (k !== 'select' && k !== 'pan') { setStage('build'); if (result && mode !== 'plain') { setMode('plain'); setPlaying(false); } } };
+  /** Show a results-dock tab, moving to the stage that holds it. */
+  const openTab = (k: BottomTab) => {
+    setStage((st) => {
+      const has = (x: Stage) => DOCK_TABS[x].includes(k === 'graphs' ? 'profile' : k);
+      return k === 'log' || has(st) ? st : (Object.keys(DOCK_TABS) as Stage[]).find(has) ?? st;
+    });
+    setBottom(k);
+    setDock((d) => (d === 'min' ? 'normal' : d));
+  };
+  useEffect(() => {
+    const tabs = DOCK_TABS[stage];
+    if (bottom !== 'log' && !tabs.includes(bottom) && !(bottom === 'graphs' && tabs.includes('profile'))) setBottom(tabs[0]);
+  }, [stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Move to a stage: its panels follow (the dock shows that stage's first tab unless the current one belongs to it). */
+  const goStage = (st: Stage) => {
+    setStage(st);
+    const tabs = DOCK_TABS[st];
+    if (!tabs.includes(bottom) && !(bottom === 'graphs' && tabs.includes('profile'))) setBottom(tabs[0]);
+    const l = LEFT_OF[st]; if (l) { setLeft(l); }
+    if (dock === 'min' && st !== 'build') setDock('normal');
+    if (st === 'build' && mode !== 'plain') { setMode('plain'); setPlaying(false); }
+    if (st !== 'build' && result && mode === 'plain') setMode('max');
+  };
 
   // ── menus ──
   const exItems: MenuItem[] = EXAMPLES.map((ex) => { const n = ex.make(); return { label: n.name, hint: n.description, action: () => load(n, [], true) }; });
@@ -615,7 +663,7 @@ export default function App() {
   const valueLabels: [ValueLabel, string][] = [['none', 'None'], ['elevation', 'Elevation'], ['demand', 'Demand'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Maximum pressure'], ['minPressure', 'Minimum pressure'], ['diameter', 'Pipe diameter'], ['length', 'Pipe length'], ['flow', 'Steady flow'], ['velocity', 'Steady velocity']];
   const colorBys: [ColorBy, string][] = [['none', 'None'], ['diameter', 'Diameter'], ['material', 'Material'], ['class', 'Pressure class'], ['wavespeed', 'Wave speed'], ['elevation', 'Elevation'], ['velocity', 'Steady velocity']];
   const menus: Menu[] = [
-    { label: 'File', items: [
+    { label: 'File', onOpen: () => setBackstage(true), items: [
       { label: 'Start page', action: () => setHome(true) },
       { label: 'New model', shortcut: 'Ctrl+N', action: newProject },
       { label: 'Open project…', shortcut: 'Ctrl+O', action: openProject },
@@ -680,8 +728,8 @@ export default function App() {
       { label: 'Protection devices', sub: (['airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
       'sep',
       { label: 'Operations…', action: () => { setLeft('operations'); setShowLeft(true); } },
-      { label: 'Cases…', action: () => { setBottom('cases'); if (dock === 'min') setDock('normal'); } },
-      { label: 'Data sheets', action: () => { setBottom('tables'); if (dock === 'min') setDock('normal'); } },
+      { label: 'Cases…', action: () => { openTab('cases'); } },
+      { label: 'Data sheets', action: () => { openTab('tables'); } },
       'sep',
       { label: 'Pipe lengths from drawing (all)', action: () => setNet((n) => lengthsFromDrawing(n), 'Lengths from drawing') },
       { label: 'Pipe lengths from drawing (selected)', action: () => setNet((n) => lengthsFromDrawing(n, selected.filter((r) => r.type === 'pipe').map((r) => r.id)), 'Lengths from drawing'), disabled: !selected.some((r) => r.type === 'pipe') },
@@ -692,7 +740,7 @@ export default function App() {
       { label: 'Run surge', shortcut: 'F5', action: () => run(undefined, false, true), disabled: !!busy },
       'sep',
       { label: 'Uncertainty (worst case)', action: doUncertainty, disabled: !!busy },
-      { label: 'Extended period (daily operation, water quality)…', action: () => { setBottom('eps'); if (dock === 'min') setDock('normal'); } },
+      { label: 'Extended period (daily operation, water quality)…', action: () => { openTab('eps'); } },
       { label: 'Run extended period', action: () => void doEPS(), disabled: !!busy },
       { label: 'Surge engine', sub: [
         { label: 'Wave (method of characteristics) — fast events', checked: (net.settings.engine ?? 'wave') === 'wave', action: () => setNet((n) => ({ ...n, settings: { ...n.settings, engine: 'wave' } }), 'Engine') },
@@ -702,9 +750,9 @@ export default function App() {
       { label: 'Optimise protection and pipe classes', action: () => void doOptimise('class'), disabled: !!busy },
       { label: 'Optimise protection and pipe diameters', action: () => void doOptimise('diameter'), disabled: !!busy },
       { label: 'Skeletonise model (new case)', action: doSkeleton },
-      { label: 'Live data and field data…', action: () => { setBottom('live'); if (dock === 'min') setDock('normal'); } },
-      { label: 'Size protection (vessel, air valves)…', action: () => { setBottom('protection'); if (dock === 'min') setDock('normal'); } },
-      { label: 'Run all cases and compare', action: () => { setBottom('cases'); if (dock === 'min') setDock('normal'); } },
+      { label: 'Live data and field data…', action: () => { openTab('live'); } },
+      { label: 'Size protection (vessel, air valves)…', action: () => { openTab('protection'); } },
+      { label: 'Run all cases and compare', action: () => { openTab('cases'); } },
     ] },
     { label: 'Results', items: [
       { label: 'Design view (no results)', checked: mode === 'plain', action: () => setMode('plain') },
@@ -714,7 +762,7 @@ export default function App() {
       { label: 'Minimum pressure', checked: mode === 'min', action: () => setMode('min'), disabled: !result },
       { label: 'Steady pressure', checked: mode === 'steady', action: () => setMode('steady'), disabled: !result },
       'sep',
-      ...([['profile', 'Long-section profile'], ['graphs', 'Graphs'], ['checks', 'Design checks'], ['tables', 'Result tables'], ['log', 'Run log']] as [BottomTab, string][]).map(([k, l]) => ({ label: l, action: () => { setBottom(k); if (dock === 'min') setDock('normal'); } })),
+      ...([['profile', 'Long-section profile'], ['graphs', 'Graphs'], ['checks', 'Design checks'], ['tables', 'Result tables'], ['log', 'Run log']] as [BottomTab, string][]).map(([k, l]) => ({ label: l, action: () => { openTab(k); } })),
       'sep',
       { label: 'Detailed report…', action: openReport, disabled: !result },
     ] },
@@ -776,9 +824,9 @@ export default function App() {
         ...(n.kind === 'junction' ? [{ label: 'Protection device', sub: devItems(r.id) } as MenuItem] : []),
         { label: n.kind === 'junction' ? 'Convert to fixed-level source' : 'Convert to junction', action: () => edit((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id !== r.id ? x : x.kind === 'junction' ? { ...x, kind: 'reservoir', head: x.head ?? x.elev + 5 } : { ...x, kind: 'junction', headSchedule: undefined, demand: 0 })) }), [r], 'Convert') },
         'sep',
-        { label: 'Profile from here', action: () => { setRoute([r.id, route[1]]); setBottom('profile'); } },
-        { label: 'Profile to here', action: () => { setRoute([route[0], r.id]); setBottom('profile'); } },
-        { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: 'p' }]); setBottom('graphs'); } },
+        { label: 'Profile from here', action: () => { setRoute([r.id, route[1]]); openTab('profile'); } },
+        { label: 'Profile to here', action: () => { setRoute([route[0], r.id]); openTab('profile'); } },
+        { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: 'p' }]); openTab('graphs'); } },
         'sep', ...common,
       ];
     }
@@ -795,13 +843,13 @@ export default function App() {
         { label: 'Length from drawing', action: () => edit((n) => lengthsFromDrawing(n, [r.id]), [r], 'Length from drawing') },
         ...(p.vertices?.length ? [{ label: 'Remove bends', action: () => edit((n) => ({ ...n, pipes: n.pipes.map((x) => (x.id === r.id ? { ...x, vertices: undefined } : x)) }), [r], 'Remove bends') } as MenuItem] : []),
         { label: p.closed ? 'Open pipe' : 'Close pipe', action: () => edit((n) => ({ ...n, pipes: n.pipes.map((x) => (x.id === r.id ? { ...x, closed: !x.closed || undefined } : x)) }), [r], 'Pipe status') },
-        { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: 'q' }]); setBottom('graphs'); } },
+        { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: 'q' }]); openTab('graphs'); } },
         'sep', ...common,
       ];
     }
     return [
       { label: 'Properties', action: () => { setSelected([r]); setShowRight(true); } },
-      { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: r.type === 'pump' ? 'spd' : 'open' }]); setBottom('graphs'); } },
+      { label: 'Add to graphs', disabled: !result, action: () => { setGraphs((g) => [...g, { ref: r, v: r.type === 'pump' ? 'spd' : 'open' }]); openTab('graphs'); } },
       { label: 'Operate in the run', action: () => { setLeft('operations'); setShowLeft(true); } },
       'sep', ...common,
     ];
@@ -814,24 +862,48 @@ export default function App() {
     if (epsCol || mode === 'plain' || !result) {
       const lg = colorBy.legend;
       if (!lg) return null;
-      return <div className="legend card"><div className="legend-title">{lg.title}</div>{lg.items.slice(0, 12).map((i) => <div key={i.label} className="row" style={{ gap: 6 }}><span className="swatch" style={{ background: i.color }} />{i.label}</div>)}</div>;
+      return <div className="legend card"><div className="legend-title">{lg.title}</div><div className="lg-keys" style={{ marginTop: 0, flexDirection: 'column', gap: 3 }}>{lg.items.slice(0, 12).map((i) => <span key={i.label}><i style={{ background: i.color }} />{i.label}</span>)}</div></div>;
     }
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark' || (theme === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    const [c0, c1] = PRESSURE_STOPS(!!dark);
+    const key = (col: string, l: string) => <span key={l}><i style={{ background: col }} />{l}</span>;
     return (
       <div className="legend card">
-        <div className="legend-title">{mode === 'surge' ? `Change from steady · ${tNow.toFixed(2)} s` : mode === 'pressure' ? `Pressure · ${tNow.toFixed(2)} s` : mode === 'max' ? 'Maximum pressure' : mode === 'min' ? 'Minimum pressure' : 'Steady pressure'}</div>
+        <div className="legend-title">{mode === 'surge' ? `${tr('Change from steady')} · ${tNow.toFixed(2)} s` : mode === 'pressure' ? `${tr('Pressure')} · ${tNow.toFixed(2)} s` : mode === 'max' ? tr('Highest pressure') : mode === 'min' ? tr('Lowest pressure') : tr('Steady pressure')}</div>
         {mode === 'surge' ? (
-          <div>
+          <>
             <div className="surge-bar" />
-            <div className="row mono" style={{ justifyContent: 'space-between', fontSize: 10.5 }}><span>−{fmtQ(sScale, 'head', 0, units)}</span><span>0</span><span>+{fmtQ(sScale, 'head', 0, units)}</span></div>
-            <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>blue = drop · red = rise</div>
-          </div>
-        ) : ([[-10, 'vapour'], [0, `0 ${uLabel('pressureHead', units)}`], [10, fmtQ(10, 'pressureHead', 0, units)], [50, fmtQ(50, 'pressureHead', 0, units)], [90, '90 % of class'], [120, 'over class']] as [number, string][]).map(([p, l]) => (
-          <div key={l} className="row" style={{ gap: 6 }}><span className="swatch" style={{ background: pressureColor(p, 100) }} />{l}</div>
-        ))}
+            <div className="lg-ticks"><span>−{fmtQ(sScale, 'head', 0, units)}</span><span>0</span><span>+{fmtQ(sScale, 'head', 0, units)}</span></div>
+            <div className="lg-keys"><span>{tr('blue = drop · orange = rise')}</span></div>
+          </>
+        ) : (
+          <>
+            <div className="lg-bar" style={{ background: `linear-gradient(90deg, ${c0}, ${c1})` }} />
+            <div className="lg-ticks"><span>0</span><span>{tr('90 % of pipe class')}</span></div>
+            <div className="lg-keys">
+              {(mode === 'max' || mode === 'pressure') && key(pressureColor(95, 100, !!dark), tr('90–100 % of class'))}
+              {(mode === 'max' || mode === 'pressure') && key(pressureColor(120, 100, !!dark), tr('over class'))}
+              {(mode === 'min' || mode === 'pressure' || mode === 'steady') && key(pressureColor(-2, 100, !!dark), tr('below zero'))}
+              {(mode === 'min' || mode === 'pressure') && key(pressureColor(-7, 100, !!dark), `${tr('below')} −5 m`)}
+              {(mode === 'min' || mode === 'pressure') && key(pressureColor(-12, 100, !!dark), tr('vapour'))}
+            </div>
+          </>
+        )}
       </div>
     );
   })();
 
+  const mItem = (m: string, l: string) => menus.find((x) => x.label === m)?.items.find((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label === l);
+  const exportItems = menus[0].items.filter((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label.startsWith('Export'));
+  const showKpis = (stage === 'results' || stage === 'protect' || stage === 'report') && !!result;
+  const kpi = useMemo(() => (result ? resultKpis(net, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** What to do next, in the title bar: run, fix what fails, or report. */
+  const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
+    : !net.pipes.length ? { label: tr('Start: draw the network'), go: () => { goStage('build'); pickTool(net.nodes.some((x) => x.kind === 'reservoir') ? 'pipe' : 'reservoir'); }, tone: 'go' }
+    : !result ? { label: `${tr('Next')}: ${tr('run the surge')}`, go: () => void run(undefined, false, true), tone: 'go' }
+    : stale ? { label: tr('Model changed: run again'), go: () => void run(undefined, false, true), tone: 'go' }
+    : fails ? { label: `${fails} ${tr(fails === 1 ? 'check fails' : 'checks fail')} → ${tr('Protect')}`, go: () => goStage('protect'), tone: 'bad' }
+    : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
   const bodyCols = `${showLeft ? '264px' : '0px'} minmax(0, 1fr) ${showRight ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
@@ -853,50 +925,149 @@ export default function App() {
           help: () => setDialog('help'),
           tour: () => { setHome(false); setTourOn(true); },
         }} />}
-      <MenuBar menus={menus} right={
-        <div className="row" style={{ gap: 6, paddingRight: 8 }}>
-          <div className="brand"><Logo /> SurgeSpace</div>
-          <button className={`plan-badge ${lic.plan}`} onClick={() => setLicReason(null)} title="Licence">{lic.checking ? '…' : planLabel(lic)}</button>
-        </div>
-      } />
-      <div className="ribbon" role="toolbar" aria-label="Tools">
+      <MenuBar menus={menus}
+        left={<button className="tb-logo" onClick={() => setHome(true)} title={tr('Start page')}><Logo /><span>SurgeSpace</span></button>}
+        right={
+          <div className="tb-rest">
+            <div className="tb-quick" role="toolbar" aria-label={tr('Quick access')}>
+              <button className="tb-icon" onClick={saveProject} title={`${tr('Save')} (Ctrl+S)`} aria-label={tr('Save')}><Ic name="save" size={16} /></button>
+              <button className="tb-icon" onClick={undo} disabled={!past.current.length} title={`${tr('Undo')} (Ctrl+Z)`} aria-label={tr('Undo')}><Ic name="undo" size={16} /></button>
+              <button className="tb-icon" onClick={redo} disabled={!future.current.length} title={`${tr('Redo')} (Ctrl+Y)`} aria-label={tr('Redo')}><Ic name="redo" size={16} /></button>
+            </div>
+            <div className="tb-title" title={net.name}>{activeCase ? <>{net.name || tr('Untitled model')} <span>· {activeCase.name}</span></> : net.name || tr('Untitled model')}{savedAt && <span className="tb-saved">· {tr('saved')}</span>}</div>
+            <div className="tb-right">
+              <button className="tb-btn" onClick={startAutopilot} title={tr('Autopilot: the full surge study from your description and documents')}><Ic name="ai" size={15} /><span>{tr('Autopilot')}</span></button>
+              <button className="tb-icon" onClick={() => setPalette(true)} title={`${tr('Find a command')} (Ctrl+K)`} aria-label={tr('Find a command')}><Ic name="find" size={16} /></button>
+              <button className={`tb-icon ${showRight && right === 'ai' ? 'on' : ''}`} onClick={() => (showRight && right === 'ai' ? setRight('props') : openCopilot())} title={tr('AI copilot')} aria-label={tr('AI copilot')}><Ic name="chat" size={16} /></button>
+              <button className={`plan-badge ${lic.plan}`} onClick={() => setLicReason(null)} title="Licence">{lic.checking ? '…' : planLabel(lic)}</button>
+            </div>
+          </div>
+        } />
+      <div className="stagebar">
+        <nav className="stages" aria-label={tr('Stages')}>
+          {STAGES.map(([k, l], i) => {
+            const done = k === 'build' ? net.pipes.length > 0 : k === 'operate' ? net.event.kind !== 'none' : k === 'results' ? !!result && !stale : k === 'protect' ? !!result && !stale && !fails : false;
+            return (
+              <button key={k} className={`stage ${stage === k ? 'on' : ''} ${done ? 'done' : ''}`} onClick={() => goStage(k)} aria-current={stage === k ? 'step' : undefined}>
+                <span className="stage-n">{done && stage !== k ? '✓' : i + 1}</span><span className="stage-l">{tr(l)}</span>
+                {k === 'protect' && result && !stale && fails > 0 && <span className="stage-badge" title={`${fails} ${tr('checks fail')}`}>{fails}</span>}
+              </button>
+            );
+          })}
+        </nav>
+        {nextStep && <button className={`next-step ${nextStep.tone}`} onClick={nextStep.go}>{nextStep.label}</button>}
+      </div>
+      <div className="ribbon" role="toolbar" aria-label={tr('Tools')} data-stage={stage}>
         <div className="ribbon-scroll">
-        <div className="rgroup"><div className="rrow">
-          <RB icon="new" label="New" onClick={newProject} />
-          <RB icon="open" label="Open" onClick={openProject} />
-          <RB icon="save" label="Save" onClick={saveProject} />
-          <RB icon="import" label="Import" onClick={() => setDialog('import')} />
-        </div><div className="rcap">{tr('Project')}</div></div>
-        <div className="rgroup"><div className="rrow">
-          <RB icon="undo" label="Undo" onClick={undo} disabled={!past.current.length} title="Undo (Ctrl+Z)" />
-          <RB icon="redo" label="Redo" onClick={redo} disabled={!future.current.length} title="Redo (Ctrl+Y)" />
-          <RB icon="delete" label="Delete" onClick={deleteSel} disabled={!selected.length} title="Delete selection (Del)" />
-        </div><div className="rcap">{tr('Edit')}</div></div>
-        <div className="rgroup"><div className="rrow">
-          <RB icon="select" label="Select" on={tool === 'select'} onClick={() => pickTool('select')} title="Select and move (S)" />
-          <RB icon="pan" label="Pan" on={tool === 'pan'} onClick={() => pickTool('pan')} title="Pan (H)" />
-          <span className="rsep" />
-          {(['reservoir', 'levelSource', 'junction'] as ElementKind[]).map(tb)}
-        </div><div className="rcap">{tr('Network')}</div></div>
-        <div className="rgroup"><div className="rrow">
-          {(['pipe', 'pump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(tb)}
-        </div><div className="rcap">{tr('Links')}</div></div>
-        <div className="rgroup"><div className="rrow">
-          {(['airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(tb)}
-        </div><div className="rcap">{tr('Surge protection')}</div></div>
+        {stage === 'build' && <>
+          <RG cap="Edit"><div className="rcol">
+            <RS icon="undo" label="Undo" onClick={undo} disabled={!past.current.length} title="Undo (Ctrl+Z)" />
+            <RS icon="redo" label="Redo" onClick={redo} disabled={!future.current.length} title="Redo (Ctrl+Y)" />
+            <RS icon="delete" label="Delete" onClick={deleteSel} disabled={!selected.length} title="Delete selection (Del)" />
+          </div></RG>
+          <RG cap="Draw">
+            <RB icon="select" label="Select" on={tool === 'select'} onClick={() => pickTool('select')} title="Select and move (S)" />
+            <RB icon="pan" label="Pan" on={tool === 'pan'} onClick={() => pickTool('pan')} title="Pan (H)" />
+            {tb('pipe')}
+          </RG>
+          <RG cap="Network">
+            {tb('junction')}
+            <RibbonDrop icon={<ElIcon kind="reservoir" size={20} />} label="Sources" on={tool === 'reservoir' || tool === 'levelSource'} items={(['reservoir', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Fixed-level and varying-level sources')} />
+            {tb('pump')}
+            {tb('turbine')}
+            <RibbonDrop icon={<ElIcon kind="lineValve" size={20} />} label="Valves" on={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as Tool[]).includes(tool)} items={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem)} title={tr('Line, non-return and control valves, orifice')} />
+          </RG>
+          <RG cap="Surge protection">
+            {tb('airVessel')}
+            {tb('airValve')}
+            <RibbonDrop icon={<ElIcon kind="standpipe" size={20} />} label="More" on={(['standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as Tool[]).includes(tool)} items={(['standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem)} title={tr('Standpipe, feed tank, anticipator, relief valve, blow-off, burst disc')} />
+          </RG>
+          <RG cap="Data"><div className="rcol">
+            <RS icon="import" label="Import…" onClick={() => setDialog('import')} />
+            <RS icon="table" label="Data sheets" onClick={() => openTab('tables')} />
+            <RS icon="fit" label="Map and terrain…" onClick={() => setDialog('map')} />
+          </div></RG>
+          <RG cap="Check"><div className="rcol">
+            <RS icon="health" label="Health check" onClick={() => setDialog('health')} title="Model Health Check" />
+            <RS icon="setup" label="Run setup" onClick={() => setDialog('setup')} />
+            <RS icon="catalogue" label="Catalogues" onClick={() => setDialog('catalogues')} />
+          </div></RG>
+          <RG cap="AI">
+            <RB icon="ai" label="Copilot" on={showRight && right === 'ai'} onClick={() => (showRight && right === 'ai' ? setRight('props') : openCopilot())} title="AI copilot: build, review, protect, explain and report in plain words" />
+            <RB icon="find" label="Review" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'review')!)} title="AI review of the model before running" />
+          </RG>
+        </>}
+        {stage === 'operate' && <>
+          <RG cap="Operation">
+            <RB icon="ops" label="Operations" on={left === 'operations' && showLeft} onClick={() => { setLeft('operations'); setShowLeft(true); }} title="Pump trips, valve closures and starts in this run" />
+            <RB icon="cases" label="Cases" on={bottom === 'cases'} onClick={() => openTab('cases')} title="Variants of the model, run and compared" />
+          </RG>
+          <RG cap="Daily operation">
+            <RB icon="graph" label="Daily operation" on={bottom === 'eps'} onClick={() => openTab('eps')} title="Extended period: tanks, patterns, controls and water quality" />
+            <RB icon="run" label="Run the day" onClick={() => { openTab('eps'); void doEPS(); }} disabled={!!busy} />
+            <RB icon="wave" label="Live data" on={bottom === 'live'} onClick={() => openTab('live')} title="SCADA and field data" />
+          </RG>
+          <RG cap="Engine"><div className="rcol">
+            <RS icon="wave" label="Wave engine" on={(net.settings.engine ?? 'wave') === 'wave'} onClick={() => setNet((n) => ({ ...n, settings: { ...n.settings, engine: 'wave' } }), 'Engine')} title="Method of characteristics: fast events" />
+            <RS icon="graph" label="Rigid column" on={net.settings.engine === 'rigid'} onClick={() => setNet((n) => ({ ...n, settings: { ...n.settings, engine: 'rigid' } }), 'Engine')} title="Slow events and mass oscillation" />
+            <RS icon="setup" label="Run setup" onClick={() => setDialog('setup')} />
+          </div></RG>
+        </>}
+        {stage === 'results' && <>
+          <RG cap="Playback">
+            <RB icon="run" label={playing ? 'Pause' : 'Play surge'} on={playing} onClick={togglePlay} disabled={!result} title="Space" />
+            <RB icon="export" label="Record video" onClick={() => void recordVideo()} disabled={!result || recording} />
+          </RG>
+          <RG cap="Show">
+            <RibbonDrop icon={<Ic name="labels" size={20} />} label="Labels" items={valueLabels.map(([k, l]) => ({ label: l, checked: viewOpts.values === k, action: () => setViewOpts((v) => ({ ...v, values: k })) }))} />
+            <RibbonDrop icon={<Ic name="profile" size={20} />} label="Contours" items={mItem('View', 'Contours')?.sub ?? []} />
+          </RG>
+          <RG cap="Analyse"><div className="rcol">
+            <RS icon="cases" label="Run all cases" onClick={() => openTab('cases')} />
+            <RS icon="uncertainty" label="Uncertainty" onClick={doUncertainty} disabled={!!busy} />
+            <RS icon="table" label="Result tables" onClick={() => openTab('tables')} />
+          </div></RG>
+          <RG cap="Share">
+            <RibbonDrop icon={<Ic name="export" size={20} />} label="Export" items={exportItems} />
+            <RB icon="report" label="Report" onClick={openReport} disabled={!result} />
+          </RG>
+          <RG cap="AI">
+            <RB icon="chat" label="Explain" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'explain')!)} disabled={!result} title="AI explains the results in plain language" />
+          </RG>
+        </>}
+        {stage === 'protect' && <>
+          <RG cap="Size">
+            <RB icon="sizing" label="Air vessel" on={bottom === 'protection'} onClick={() => openTab('protection')} title="Size an air vessel automatically" />
+            <RB el="airValve" label="Air valves" onClick={() => openTab('protection')} title="Plan and size air valves" />
+          </RG>
+          <RG cap="Optimise">
+            <RibbonDrop icon={<Ic name="shield" size={20} />} label="Least cost" items={[
+              { label: 'Protection devices', action: () => void doOptimise(), disabled: !!busy },
+              { label: 'Protection and pipe classes', action: () => void doOptimise('class'), disabled: !!busy },
+              { label: 'Protection and pipe diameters', action: () => void doOptimise('diameter'), disabled: !!busy },
+            ]} title="Genetic algorithm over full surge runs" />
+            <RB icon="uncertainty" label="Uncertainty" on={bottom === 'uncertainty'} onClick={() => openTab('uncertainty')} />
+          </RG>
+          <RG cap="AI">
+            <RB icon="shield" label="AI design" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'protect')!)} title="AI designs the surge protection by running the options" />
+            <RB icon="ai" label="Autopilot" onClick={startAutopilot} title="Every case, every option, ranked by cost" />
+          </RG>
+        </>}
+        {stage === 'report' && <>
+          <RG cap="Report">
+            <RB icon="report" label="Detailed report" onClick={openReport} disabled={!result} />
+            <RB icon="setup" label="Project details" onClick={() => setDialog('project')} />
+            <RB icon="ai" label="Draft narrative" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} title="AI drafts the report narrative from the results" />
+          </RG>
+          <RG cap="Share">
+            <RibbonDrop icon={<Ic name="export" size={20} />} label="Export" items={exportItems} />
+            <RB icon="export" label="Record video" onClick={() => void recordVideo()} disabled={!result || recording} />
+            <RB icon="save" label="Save project" onClick={saveProject} />
+          </RG>
+        </>}
         </div>
-        <div className="rgroup pinned ai-group"><div className="rrow">
-          <RB icon="ai" label="Copilot" on={showRight && right === 'ai'} onClick={() => (showRight && right === 'ai' ? setRight('props') : openCopilot())} title="AI copilot: build, review, protect, explain and report in plain words" />
-          <RB icon="find" label="Review" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'review')!)} title="AI review of the model before running" />
-          <RB icon="shield" label="Protect" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'protect')!)} title="AI designs the surge protection by running the options" />
-          <RB icon="chat" label="Explain" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'explain')!)} disabled={!result} title="AI explains the results in plain language" />
-        </div><div className="rcap">{tr('AI')}</div></div>
-        <div className="rgroup pinned"><div className="rrow">
-          <RB icon="health" label="Check" onClick={() => setDialog('health')} title="Model Health Check" />
-          <RB icon="setup" label="Setup" onClick={() => setDialog('setup')} title="Run Setup" />
-          <RB icon="catalogue" label="Catalogues" onClick={() => setDialog('catalogues')} />
-          <button className="rb run" onClick={() => run(undefined, false, true)} disabled={!!busy} title="Run (F5)"><Ic name="run" size={20} /><span>{busy ? 'Running' : stale && result ? 'Run*' : 'Run'}</span></button>
-          <RB icon="report" label="Report" onClick={openReport} disabled={!result} />
+        <div className="rgroup pinned run-group"><div className="rrow">
+          <button className="rb run" onClick={() => run(undefined, false, true)} disabled={!!busy} title="Run (F5)"><Ic name="run" size={20} /><span>{busy ? tr('Running') : stale && result ? tr('Run again') : tr('Run surge')}</span></button>
         </div><div className="rcap">{tr('Analysis')}</div></div>
       </div>
 
@@ -916,16 +1087,45 @@ export default function App() {
           </>}
         </aside>
 
-        <section className="center" style={{ gridTemplateRows: dock === 'max' ? 'minmax(200px, 38%) minmax(0, 1fr)' : dock === 'min' ? 'minmax(0, 1fr) 34px' : 'minmax(260px, 1fr) minmax(240px, 40%)' }}>
+        <section className="center" style={{ gridTemplateRows: `${showKpis ? 'auto ' : ''}${dock === 'max' ? 'minmax(200px, 38%) minmax(0, 1fr)' : dock === 'min' ? 'minmax(0, 1fr) 34px' : 'minmax(260px, 1fr) minmax(240px, 40%)'}` }}>
+          {showKpis && kpi && (
+            <div className="kpis" role="list" aria-label={tr('Results summary')}>
+              <button role="listitem" className={`kpi ${kpi.maxRatio > 1 ? 'bad' : kpi.maxRatio > 0.9 ? 'warn' : 'good'}`} onClick={() => { setSelected(kpi.maxPipe ? [{ type: 'pipe', id: kpi.maxPipe }] : []); setMode('max'); setPlaying(false); }}>
+                <span className="kpi-l">{tr('Highest pressure')}</span>
+                <b>{fmtQ(kpi.maxP, 'pressureHead', 1, units)}</b>
+                <span className="kpi-s">{Math.round(kpi.maxRatio * 100)} % {tr('of pipe class')}{kpi.maxPipe ? ` · ${kpi.maxPipe}` : ''}</span>
+              </button>
+              <button role="listitem" className={`kpi ${kpi.minP < kpi.minLimit ? 'bad' : 'good'}`} onClick={() => { setSelected(kpi.minPipe ? [{ type: 'pipe', id: kpi.minPipe }] : []); setMode('min'); setPlaying(false); }}>
+                <span className="kpi-l">{tr('Lowest pressure')}</span>
+                <b>{fmtQ(kpi.minP, 'pressureHead', 1, units)}</b>
+                <span className="kpi-s">{tr('limit')} {fmtQ(kpi.minLimit, 'pressureHead', 1, units)}{kpi.minPipe ? ` · ${kpi.minPipe}` : ''}</span>
+              </button>
+              <button role="listitem" className={`kpi ${kpi.cavities ? 'bad' : 'good'}`} onClick={() => { setSelected(kpi.cavityPipes.slice(0, 20).map((id) => ({ type: 'pipe' as const, id }))); setMode('min'); setPlaying(false); }}>
+                <span className="kpi-l">{tr('Vapour cavities')}</span>
+                <b>{kpi.cavities}</b>
+                <span className="kpi-s">{kpi.cavities ? `${tr('in')} ${kpi.cavityPipes.slice(0, 3).join(', ')}${kpi.cavityPipes.length > 3 ? '…' : ''}` : tr('none')}</span>
+              </button>
+              <button role="listitem" className={`kpi ${kpi.slams ? 'warn' : 'good'}`} onClick={() => openTab('checks')}>
+                <span className="kpi-l">{tr('Slams')}</span>
+                <b>{kpi.slams}</b>
+                <span className="kpi-s">{kpi.slams ? tr('check and air valves') : tr('none')}</span>
+              </button>
+              <button role="listitem" className={`kpi ${kpi.fails ? 'bad' : 'good'}`} onClick={() => openTab('checks')}>
+                <span className="kpi-l">{tr('Design checks')}</span>
+                <b>{kpi.checksPass} / {kpi.checksTotal}</b>
+                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr(kpi.fails === 1 ? 'fails' : 'fail')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
+              </button>
+            </div>
+          )}
           <div className="canvas-wrap">
             <Canvas net={net} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
               route={routeSet} flowDashes={flowDashes} playing={playing} sScale={sScale} tool={tool} onEdit={edit} view={viewOpts} defaults={defaults}
-              onCursor={setCursorW} fitKey={fitKey} bottomInset={result && dock !== 'max' ? 84 : 0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
+              onCursor={setCursorW} fitKey={fitKey} bottomInset={result && dock !== 'max' && stage !== 'build' ? 64 : 0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
             <div className="map-tools">
               <div className="seg" role="group" aria-label="Map view">
                 <button className={`seg-btn ${mode === 'plain' || !result ? 'on' : ''}`} onClick={() => { setMode('plain'); setPlaying(false); }}>Design</button>
-                {(['surge', 'pressure'] as const).map((m) => <button key={m} className={`seg-btn ${result && mode === m ? 'on' : ''}`} onClick={() => setMode(m)} disabled={!result}>{m === 'surge' ? 'Surge' : 'Pressure'}</button>)}
-                {(['max', 'min', 'steady'] as const).map((m) => <button key={m} className={`seg-btn ${result && mode === m ? 'on' : ''}`} onClick={() => { setMode(m); setPlaying(false); }} disabled={!result}>{m === 'max' ? 'Max' : m === 'min' ? 'Min' : 'Steady'}</button>)}
+                {(['surge', 'pressure'] as const).map((m) => <button key={m} className={`seg-btn ${result && mode === m ? 'on' : ''}`} onClick={() => setMode(m)} disabled={!result}>{tr(m === 'surge' ? 'Surge' : 'Pressure')}</button>)}
+                {(['max', 'min', 'steady'] as const).map((m) => <button key={m} className={`seg-btn ${result && mode === m ? 'on' : ''}`} onClick={() => { setMode(m); setPlaying(false); }} disabled={!result}>{tr(m === 'max' ? 'Highest' : m === 'min' ? 'Lowest' : 'Steady')}</button>)}
               </div>
               {live && result && <button className={`btn small ${flowDashes ? 'primary' : ''}`} onClick={() => setFlowDashes((v) => !v)} aria-pressed={flowDashes} title="Show flow direction and speed">Flow</button>}
               {(mode === 'plain' || !result) && (
@@ -936,15 +1136,15 @@ export default function App() {
               <select className="cell boxed" value={viewOpts.values} onChange={(e) => setViewOpts((v) => ({ ...v, values: e.target.value as ValueLabel }))} aria-label="Value labels" title="Value labels">
                 {valueLabels.map(([k, l]) => <option key={k} value={k}>{k === 'none' ? 'Labels…' : l}</option>)}
               </select>
+              {legend}
               {stale && result && <span className="pill warn" title="The model changed since the last run">results out of date</span>}
             </div>
-            {legend}
             <div className="view-tools" role="toolbar" aria-label="Drawing aids">
               <button className={`btn small ${viewOpts.grid ? 'on' : ''}`} title="Grid" aria-pressed={viewOpts.grid} onClick={() => setViewOpts((v) => ({ ...v, grid: !v.grid }))}><Ic name="grid" size={16} /></button>
               <button className={`btn small ${viewOpts.snap ? 'on' : ''}`} title="Snap to grid" aria-pressed={viewOpts.snap} onClick={() => setViewOpts((v) => ({ ...v, snap: !v.snap }))}><Ic name="magnet" size={16} /></button>
               <button className={`btn small ${viewOpts.ids ? 'on' : ''}`} title="Element IDs" aria-pressed={viewOpts.ids} onClick={() => setViewOpts((v) => ({ ...v, ids: !v.ids }))}><Ic name="labels" size={16} /></button>
             </div>
-            {result && dock !== 'max' && (
+            {result && dock !== 'max' && stage !== 'build' && (
               <div className="player card">
                 <button className="btn primary play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Space">{playing ? '❚❚' : '▶'}</button>
                 <Timeline net={net} result={result} framePos={framePos} onSeek={(f) => { setFramePos(f); setPlaying(false); if (!live) setMode('surge'); }} />
@@ -971,9 +1171,12 @@ export default function App() {
 
           <div className="dock">
             <div className="dock-tabs">
-              {([['profile', 'Profile'], ['graphs', 'Graphs'], ['checks', `Design checks${fails ? ` · ${fails}` : ''}`], ['tables', 'Data sheets'], ['cases', `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`], ['protection', 'Protection sizing'], ['uncertainty', 'Uncertainty'], ['eps', 'Daily operation'], ['live', 'Live data'], ['log', 'Run log']] as [BottomTab, string][]).map(([k, l]) => (
-                <button key={k} className={`dtab ${bottom === k ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => { setBottom(k); if (dock === 'min') setDock('normal'); }}>{tr(l)}</button>
-              ))}
+              {DOCK_TABS[stage].map((k) => {
+                const l = ({ profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`, protection: 'Protection sizing', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const on = bottom === k || (k === 'profile' && bottom === 'graphs');
+                return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(stage === 'build' && k === 'profile' ? 'Long section' : l)}</button>;
+              })}
+              {bottom === 'log' && <button className="dtab on">{tr('Run log')}</button>}
               <div style={{ flex: 1 }} />
               {bottom === 'profile' && dock !== 'min' && (
                 <div className="row small" style={{ gap: 6, paddingRight: 6 }}>
@@ -1012,13 +1215,19 @@ export default function App() {
                   <>
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
-                        <div className="seg profile-seg" role="tablist" aria-label="Profile view">
+                        <div className="seg profile-seg" role="tablist" aria-label="Chart">
                           <button className={`seg-btn ${profView === 'section' ? 'on' : ''}`} onClick={() => setProfView('section')}>{tr('Long section')}</button>
                           <button className={`seg-btn ${profView === 'waterfall' ? 'on' : ''}`} onClick={() => setProfView('waterfall')}>{tr('Waterfall (3D)')}</button>
+                          <button className="seg-btn" onClick={() => openTab('graphs')}>{tr('Time histories')}</button>
                         </div>
                         {profView === 'section' ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={dock === 'max' ? 420 : 250} overlay={caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)} /> : <Waterfall net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} height={dock === 'max' ? 440 : 270} />}
                       </div>
                     )}
+                    {bottom === 'graphs' && <div className="profile-wrap"><div className="seg profile-seg" role="tablist" aria-label="Chart">
+                      <button className="seg-btn" onClick={() => { setProfView('section'); openTab('profile'); }}>{tr('Long section')}</button>
+                      <button className="seg-btn" onClick={() => { setProfView('waterfall'); openTab('profile'); }}>{tr('Waterfall (3D)')}</button>
+                      <button className="seg-btn on">{tr('Time histories')}</button>
+                    </div></div>}
                     {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} building={playing} />}
                     {bottom === 'checks' && <ChecksView checks={checks} onFocus={(c) => { if (c.where?.pipe) setSelected([{ type: 'pipe', id: c.where.pipe }]); else if (c.where?.node) setSelected([{ type: 'node', id: c.where.node }]); setMode(c.title.toLowerCase().includes('minimum') || c.title.toLowerCase().includes('column') ? 'min' : 'max'); }} />}
                     {bottom === 'uncertainty' && (
@@ -1068,7 +1277,7 @@ export default function App() {
               <button className={`ptab ${right === 'props' ? 'on' : ''}`} onClick={() => setRight('props')}>{tr('Properties')}</button>
               <button className={`ptab ${right === 'ai' ? 'on' : ''}`} onClick={() => setRight('ai')}><span className="ai-badge sm">AI</span> {tr('Copilot')}</button>
             </div>
-            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} /></div>
+            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} fails={fails} stale={stale} onStep={(st) => { if (st === 'results' && (!result || stale)) void run(undefined, false, true); else if (st === 'report' && result) { goStage('report'); openReport(); } else goStage(st); }} /></div>
             <div className="pane-body copilot-body" style={right === 'ai' ? undefined : { display: 'none' }}>
               <Suspense fallback={LOADING}><CopilotPanel key={fitKey} ctx={aiCtx} hasResult={!!result} onAccounts={() => setDialog('ai')} onUseNarrative={applyNarrative} queued={aiQueued} done={() => setAiQueued(null)} saved={copilotRef.current} onSave={(c) => { copilotRef.current = c.length ? c : undefined; }} /></Suspense>
             </div>
@@ -1084,19 +1293,20 @@ export default function App() {
         <span>{tool === 'select' ? 'Select' : tool === 'pan' ? 'Pan' : `Placing: ${EL[tool as ElementKind]?.name}`}</span>
         {selected.length > 0 && <><span className="sep" /><span>{selected.length} selected</span></>}
         <div style={{ flex: 1 }} />
+        {!home && !tourOn && tourInvite && <span className="sb-tour"><button className="sb-btn" onClick={() => { setTourInvite(false); setTourOn(true); }}>{tr('New here? Take the 1-minute tour')}</button><button className="sb-btn" aria-label={tr('No thanks')} title={tr('No thanks')} onClick={endTour}>×</button></span>}
         {cursorW && <span className="mono">X {toShow(cursorW.x, 'length', units).toFixed(1)} · Y {toShow(cursorW.y, 'length', units).toFixed(1)} {uLabel('length', units)}</span>}
         <span className="sep" />
         <button className="sb-btn" onClick={() => setUnits({ system: units.system === 'SI' ? 'US' : 'SI' })} title="Switch units">{units.system} · {units.flow} · {units.pressure}</button>
         <span className="sep" />
         {savedAt && <span className="muted saved-at" title="Every change is kept on this device; File → Recover autosaved model restores it">✓ {tr('Kept on this device')} {new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-        <span className={busy ? 'warn' : stale ? 'muted' : 'good'}>{busy ? 'Running…' : !result ? 'Not run' : stale ? 'Changed since run' : `Run OK · ${fails ? `${fails} check${fails > 1 ? 's' : ''} to fix` : 'all checks pass'}`}</span>
+        <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={tr('Run log')}>{busy ? 'Running…' : !result ? 'Not run' : stale ? 'Changed since run' : `● Run OK · ${fails ? `${fails} check${fails > 1 ? 's' : ''} to fix` : 'all checks pass'}`}</button>
         <button className="sb-btn" onClick={() => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')} title="Theme">{theme === 'auto' ? '◐' : theme === 'dark' ? '☾' : '☀'}</button>
       </footer>
 
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctxItems()} onClose={() => setCtx(null)} />}
+      {backstage && <Backstage items={menus[0].items} projectName={net.name || 'Untitled model'} onClose={() => setBackstage(false)} onRecent={(e) => { try { load(upgradeProject(e.net), [`Opened “${e.name}” from the copy kept on this device (${new Date(e.when).toLocaleString()}).`]); } catch (err) { setToast([(err as Error).message]); } }} />}
       {palette && <Palette menus={menus} net={net} onGo={(r) => { setHome(false); goTo(r); }} onClose={() => setPalette(false)} />}
       {tourOn && <Tour onClose={endTour} />}
-      {!home && !tourOn && !intakeOpen && !autopilotOpen && tourInvite && <TourInvite onStart={() => { setTourInvite(false); setTourOn(true); }} onDismiss={endTour} />}
       {dialog === 'tellus' && <TellUsDialog where={`${left} · ${bottom} · ${net.name}`} onClose={() => setDialog(null)} />}
       {licReason !== undefined && <LicenceDialog reason={licReason ?? undefined} onClose={() => setLicReason(undefined)} />}
       <Suspense fallback={null}>

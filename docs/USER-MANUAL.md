@@ -8,16 +8,23 @@ follows the order of a typical study.
 
 | Area | What it holds |
 |---|---|
-| Menu bar | File, Edit, View, Model, Analysis, Results, Tools, AI, Help |
-| Ribbon | Project, Edit, Network, Links, Surge protection, AI and Analysis buttons |
+| Title bar | The logo (back to the start page), the menus (File opens the file screen), Save, Undo and Redo, the project name, Autopilot, the command search (Ctrl+K), the Copilot and the licence |
+| Stage row | The five stages of a study: **Build · Operate · Run & Results · Protect · Report**, each ticked when done, with the next step on the right (for example "2 checks fail → Protect") |
+| Ribbon | The tools of the stage, large buttons for the main ones, short lists for related ones (Sources ▾, Valves ▾, More ▾), and **Run surge** always on the right |
 | Left pane | **Explorer** (every element by type), **Operations** (what happens in the surge run), **Library** (saved element types) |
-| Drawing | The network on a grid, a background picture or a street/satellite map; results coloured on the pipes |
-| Right pane | **Properties** of the selected elements, **Copilot** (AI) |
-| Results dock | Profile, Graphs, Design checks, Data sheets, Cases, Protection sizing, Uncertainty, Daily operation, Live data, Run log |
+| Results summary | After a run: highest and lowest pressure, vapour cavities, slams and design checks, each green, amber or red; click one to see it on the drawing |
+| Drawing | The network on a grid, a background picture or a street/satellite map; results coloured on the pipes; the legend in the tool row; the playback bar along the bottom |
+| Right pane | **Properties** of the selected elements (with nothing selected: where the project stands, each step a link), **Copilot** (AI) |
+| Results dock | The tabs of the stage: Build (data sheets, long section), Operate (cases, daily operation, live data), Run & Results (charts, checks, tables, cases), Protect (protection sizing, checks, uncertainty, cases), Report. Charts holds the long section, the waterfall and the time histories; the run log opens from the status bar |
+
+Colours: orange marks only the main action (Run) and the active stage; blue is selection; green, amber and red mean
+pass, warning and fail. On the drawing, pressure runs from light to dark blue up to 90 % of the pipe class, amber to
+the class and red over it; below zero it turns grey, amber below the −5 m limit and red at vapour pressure. The
+change from steady runs blue (drop) through grey to orange (rise).
 
 Start: SurgeSpace opens on the **start page**: new model, wizard, model from documents, open or import, your recent
-projects (with a picture of each), the last session and the examples. File → Start page brings it back; untick
-"Show this page when SurgeSpace starts" to go straight to the workspace. Help → Take the tour gives a one-minute
+projects (with a picture of each), the last session and the examples. The logo in the title bar or File → Start page brings it back; untick
+"Show this page when SurgeSpace starts" to go straight to the workspace. Help → Take the tour (or the invitation in the status bar) gives a one-minute
 tour of the workspace. **Ctrl+K** opens the command palette: every menu command, element and setting by name.
 
 Language: View → Language (English or العربية; the Arabic interface is right to left, with the menus, panels,

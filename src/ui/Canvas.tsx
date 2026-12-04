@@ -19,19 +19,19 @@ export type ValueLabel = 'none' | 'elevation' | 'demand' | 'diameter' | 'length'
 export type ContourBy = 'none' | 'elevation' | 'steadyPressure' | 'maxPressure' | 'minPressure' | 'maxHead';
 export interface ViewOpts { ids: boolean; values: ValueLabel; grid: boolean; snap: boolean; colorBy: ColorBy; north: boolean; contour?: ContourBy }
 
-interface Theme { text: string; muted: string; faint: string; panel: string; line: string; line1: string; accent: string; cyan: string; warn: string; bad: string; good: string; neutral: string; bg: string; dark: boolean }
+interface Theme { sel: string; text: string; muted: string; faint: string; panel: string; line: string; line1: string; accent: string; cyan: string; warn: string; bad: string; good: string; neutral: string; bg: string; dark: boolean }
 const reduceMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 function readTheme(): Theme {
   const cs = getComputedStyle(document.documentElement);
   const v = (k: string) => cs.getPropertyValue(k).trim();
   const dark = cs.colorScheme.includes('dark') || v('--bg').toLowerCase() === '#07111f' || v('--bg').toLowerCase() === '#0b1220';
-  return { text: v('--text'), muted: v('--muted'), faint: v('--faint'), panel: v('--panel'), line: v('--line-2'), line1: v('--line'), accent: v('--accent'), cyan: v('--cyan'), warn: v('--warn'), bad: v('--bad'), good: v('--good'), bg: v('--bg'), neutral: dark ? '#55657b' : '#9aa7b8', dark };
+  return { sel: v('--select') || '#2563eb', text: v('--text'), muted: v('--muted'), faint: v('--faint'), panel: v('--panel'), line: v('--line-2'), line1: v('--line'), accent: v('--accent'), cyan: v('--cyan'), warn: v('--warn'), bad: v('--bad'), good: v('--good'), bg: v('--bg'), neutral: dark ? '#55657b' : '#9aa7b8', dark };
 }
 function divergingLut(neutral: string, dark: boolean): string[] {
   const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const lo = dark ? hex('#4f9dff') : hex('#1d4ed8'), lo2 = dark ? hex('#9cc7ff') : hex('#60a5fa');
-  const hi2 = dark ? hex('#ffa38a') : hex('#f87171'), hi = dark ? hex('#ff4d4d') : hex('#b91c1c');
+  const hi2 = dark ? hex('#fdba74') : hex('#fb923c'), hi = dark ? hex('#fb7a2c') : hex('#c2410c');
   const mid = hex(neutral);
   const out: string[] = [];
   for (let k = 0; k <= 256; k++) {
@@ -208,12 +208,14 @@ export function Canvas({
   const fit = useCallback(() => {
     const { x0, y0, x1, y1 } = geo.bounds;
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
-    const padL = 40, padR = 70, padT = 60, padB = 110;
+    // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
+    // transport bar at the bottom
+    const padL = 40, padR = 90, padT = result && mode !== 'plain' ? 104 : 64, padB = 60 + bottomInset;
     let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
     view.current = { s, ox: x0 - (size.w - w * s) / 2 / s + (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
-  }, [geo.bounds, size.w, size.h, net.nodes.length]);
+  }, [geo.bounds, size.w, size.h, net.nodes.length, result, mode, bottomInset]);
   // fit when the model is replaced (fitKey), or the first time; not on every edit
   const userMoved = useRef(false);
   useEffect(() => { fit(); fitted.current = true; userMoved.current = false; }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -284,7 +286,7 @@ export function Canvas({
     const wf = Math.max(0, Math.min(1, fp - f0));
     const live = !!result && (md === 'surge' || md === 'pressure');
     const tNow = result ? result.times[f0] + (result.times[f1] - result.times[f0]) * wf : 0;
-    const baseW = Math.max(2, Math.min(5.5, (geo.typical * s) / 40));
+    const baseW = Math.max(2.4, Math.min(6.5, (geo.typical * s) / 34));
     const units = getUnits();
 
     // ── world grid ──
@@ -339,7 +341,7 @@ export function Canvas({
       byK.forEach((p2, k) => { ctx.strokeStyle = pal[Math.round((k * (pal.length - 1)) / Math.max(nL - 1, 1))]; ctx.globalAlpha = 0.75; ctx.stroke(p2); });
       ctx.globalAlpha = 1;
       // a label on every ~40th segment of each level
-      ctx.font = '600 10px IBM Plex Sans, system-ui';
+      ctx.font = '600 10px Inter, "IBM Plex Sans Arabic", system-ui';
       const seen = new Map<number, number>();
       for (const g of contours.segs) {
         const c = (seen.get(g.k) ?? 0) + 1; seen.set(g.k, c);
@@ -376,7 +378,7 @@ export function Canvas({
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const p of geo.pipes) {
       if (!rt.has(p.id)) continue;
-      ctx.strokeStyle = theme.accent; ctx.globalAlpha = 0.13; ctx.lineWidth = baseW * p.w + 8;
+      ctx.strokeStyle = theme.sel; ctx.globalAlpha = 0.13; ctx.lineWidth = baseW * p.w + 8;
       ctx.beginPath(); full(ctx, SP.get(p.id)!); ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -396,7 +398,7 @@ export function Canvas({
       for (let i = 0; i < sp.length; i += 2) { mnx = Math.min(mnx, sp[i]); mxx = Math.max(mxx, sp[i]); mny = Math.min(mny, sp[i + 1]); mxy = Math.max(mxy, sp[i + 1]); }
       if (mxx < -20 || mnx > w + 20 || mxy < -20 || mny > h + 20) continue;
       const lw = baseW * p.w;
-      if (sel('pipe', p.id)) { ctx.strokeStyle = theme.accent; ctx.globalAlpha = 0.35; ctx.lineWidth = lw + 9; ctx.beginPath(); full(ctx, sp); ctx.stroke(); ctx.globalAlpha = 1; }
+      if (sel('pipe', p.id)) { ctx.strokeStyle = theme.sel; ctx.globalAlpha = 0.35; ctx.lineWidth = lw + 9; ctx.beginPath(); full(ctx, sp); ctx.stroke(); ctx.globalAlpha = 1; }
       if (p.closed) {
         ctx.setLineDash([5, 5]); ctx.strokeStyle = theme.faint; ctx.lineWidth = lw;
         ctx.beginPath(); full(ctx, sp); ctx.stroke(); ctx.setLineDash([]);
@@ -434,7 +436,7 @@ export function Canvas({
             const d = ((hA + hB) / 2 - (hs[k] + hs[k2]) / 2) / sScale;
             const t = Math.sign(d) * Math.min(1, Math.abs(d)) ** 0.75;
             sub(grp(lut[Math.round((t + 1) * 128)], lw + Math.abs(t) * lw * 0.9), p, sp, u0, u1);
-          } else sub(grp(pressureColor(Math.round((hA + hB) / 2 - zAt((u0 + u1) / 2)), p.cls), lw), p, sp, u0, u1);
+          } else sub(grp(pressureColor(Math.round((hA + hB) / 2 - zAt((u0 + u1) / 2)), p.cls, theme.dark), lw), p, sp, u0, u1);
           k = k2;
         }
       } else if (env) {
@@ -445,7 +447,7 @@ export function Canvas({
           const i0 = Math.floor((g * (n - 1)) / nSeg), i1 = Math.floor(((g + 1) * (n - 1)) / nSeg);
           let pv = md === 'max' ? -Infinity : Infinity;
           for (let i = i0; i <= i1; i++) { const v = arr[i] - env.z[i]; pv = md === 'max' ? Math.max(pv, v) : md === 'min' ? Math.min(pv, v) : v; }
-          sub(grp(pressureColor(Math.round(pv), p.cls), lw), p, sp, env.s[i0] / p.L, env.s[i1] / p.L);
+          sub(grp(pressureColor(Math.round(pv), p.cls, theme.dark), lw), p, sp, env.s[i0] / p.L, env.s[i1] / p.L);
         }
       }
       if (live && dashes && screenLen > 14) {
@@ -513,8 +515,8 @@ export function Canvas({
       if (gp && sp) {
         const [px3, py3] = at(gp, sp, Math.max(0, Math.min(1, pr.s / gp.L))); const pt = { x: px3, y: py3 };
         const pulse = (now % 1200) / 1200;
-        ctx.beginPath(); ctx.arc(pt.x, pt.y, 6 + pulse * 14, 0, Math.PI * 2); ctx.strokeStyle = theme.accent; ctx.globalAlpha = 1 - pulse; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1;
-        ctx.beginPath(); ctx.arc(pt.x, pt.y, 5, 0, Math.PI * 2); ctx.fillStyle = theme.accent; ctx.fill(); ctx.strokeStyle = theme.panel; ctx.lineWidth = 2; ctx.stroke();
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, 6 + pulse * 14, 0, Math.PI * 2); ctx.strokeStyle = theme.sel; ctx.globalAlpha = 1 - pulse; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, 5, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.fill(); ctx.strokeStyle = theme.panel; ctx.lineWidth = 2; ctx.stroke();
         anim.current.needMore = true;
       }
     }
@@ -529,7 +531,7 @@ export function Canvas({
     if (editing) for (const p of geo.pipes) {
       if (!sel('pipe', p.id) || p.pts.length <= 2) continue;
       const sp = SP.get(p.id)!;
-      for (let i = 2; i < sp.length - 2; i += 2) { ctx.fillStyle = theme.panel; ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.rect(sp[i] - 3.5, sp[i + 1] - 3.5, 7, 7); ctx.fill(); ctx.stroke(); }
+      for (let i = 2; i < sp.length - 2; i += 2) { ctx.fillStyle = theme.panel; ctx.strokeStyle = theme.sel; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.rect(sp[i] - 3.5, sp[i + 1] - 3.5, 7, 7); ctx.fill(); ctx.stroke(); }
     }
 
     // pumps
@@ -546,8 +548,8 @@ export function Canvas({
       const isS = g.ids.some((id) => sel('pump', id));
       ctx.strokeStyle = theme.muted; ctx.lineWidth = baseW;
       ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
-      if (isS) { ctx.beginPath(); ctx.arc(mx, my, r0 + 5, 0, Math.PI * 2); ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
-      ctx.fillStyle = theme.panel; ctx.strokeStyle = isS ? theme.accent : theme.text; ctx.lineWidth = isS ? 2.5 : 1.7;
+      if (isS) { ctx.beginPath(); ctx.arc(mx, my, r0 + 5, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
+      ctx.fillStyle = theme.panel; ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = isS ? 2.5 : 1.7;
       ctx.beginPath(); ctx.arc(mx, my, r0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.save(); ctx.translate(mx, my);
       if (live) {
@@ -559,7 +561,7 @@ export function Canvas({
         ctx.beginPath(); ctx.moveTo(-r0 * 0.45, -r0 * 0.5); ctx.lineTo(r0 * 0.6, 0); ctx.lineTo(-r0 * 0.45, r0 * 0.5); ctx.closePath(); ctx.fill();
       }
       ctx.restore();
-      if (g.ids.length > 1) { ctx.fillStyle = theme.muted; ctx.font = '600 11px IBM Plex Sans, system-ui'; ctx.fillText(`×${g.ids.length}`, mx + r0 + 2, my - r0 + 2); }
+      if (g.ids.length > 1) { ctx.fillStyle = theme.muted; ctx.font = '600 11px Inter, "IBM Plex Sans Arabic", system-ui'; ctx.fillText(`×${g.ids.length}`, mx + r0 + 2, my - r0 + 2); }
     }
 
     // valves (line valves bow-tie; control valves with a letter; NRV with a bar; orifice as a plate)
@@ -575,13 +577,13 @@ export function Canvas({
       const kind = valveKind(v);
       ctx.strokeStyle = theme.muted; ctx.lineWidth = baseW;
       ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
-      if (isS) { ctx.beginPath(); ctx.arc(mx, my, r + 7, 0, Math.PI * 2); ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
+      if (isS) { ctx.beginPath(); ctx.arc(mx, my, r + 7, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
       ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
       if (kind === 'turbine') {
         const rt = r0 * 1.05;
         ctx.restore(); ctx.save(); ctx.translate(mx, my);
         ctx.beginPath(); ctx.arc(0, 0, rt, 0, Math.PI * 2); ctx.fillStyle = theme.panel; ctx.fill();
-        ctx.strokeStyle = isS ? theme.accent : theme.cyan; ctx.lineWidth = isS ? 2.5 : 1.8; ctx.stroke();
+        ctx.strokeStyle = isS ? theme.sel : theme.cyan; ctx.lineWidth = isS ? 2.5 : 1.8; ctx.stroke();
         const spin = (anim.current.rotor.get(v.id) ?? 0) + (live ? (1 - Math.min(1, open)) * 6 * dtReal + 2 * dtReal : 0);
         anim.current.rotor.set(v.id, spin);
         ctx.rotate(spin);
@@ -590,19 +592,19 @@ export function Canvas({
         if (open < 0.999) { ctx.rotate(-spin); ctx.fillStyle = theme.bad; ctx.globalAlpha = 0.8; ctx.fillRect(-rt, rt + 3, 2 * rt * (1 - open), 3); ctx.globalAlpha = 1; }
       } else if (kind === 'orifice') {
         ctx.fillStyle = theme.panel; ctx.fillRect(-2.5, -r, 5, 2 * r);
-        ctx.strokeStyle = isS ? theme.accent : theme.text; ctx.lineWidth = 1.6; ctx.strokeRect(-2.5, -r, 5, 2 * r);
+        ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = 1.6; ctx.strokeRect(-2.5, -r, 5, 2 * r);
         ctx.clearRect(-2, -r * 0.3, 4, r * 0.6); ctx.fillStyle = theme.muted; ctx.fillRect(-0.5, -r * 0.3, 1, r * 0.6);
       } else {
         ctx.beginPath(); ctx.moveTo(-r, -r * 0.7); ctx.lineTo(r, r * 0.7); ctx.lineTo(r, -r * 0.7); ctx.lineTo(-r, r * 0.7); ctx.closePath();
         ctx.fillStyle = open > 0.01 ? theme.panel : theme.bad; ctx.fill();
         if (open > 0.01 && open < 0.999) { ctx.fillStyle = theme.bad; ctx.globalAlpha = 0.85; ctx.fillRect(-r * 0.12, -r * 0.7 * (1 - open), r * 0.24, r * 1.4 * (1 - open)); ctx.globalAlpha = 1; }
-        ctx.strokeStyle = isS ? theme.accent : theme.text; ctx.lineWidth = isS ? 2.4 : 1.5; ctx.stroke();
+        ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = isS ? 2.4 : 1.5; ctx.stroke();
         if (kind === 'nrv') { ctx.beginPath(); ctx.moveTo(r, -r * 0.9); ctx.lineTo(r, r * 0.9); ctx.lineWidth = 2.2; ctx.stroke(); }
       }
       ctx.restore();
       if (kind === 'prv' || kind === 'psv' || kind === 'fcv') {
         ctx.fillStyle = theme.cyan; ctx.beginPath(); ctx.roundRect(mx - 13, my - r - 15, 26, 12, 3); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '700 9px IBM Plex Sans, system-ui'; ctx.textAlign = 'center'; ctx.fillText(kind.toUpperCase(), mx, my - r - 6); ctx.textAlign = 'left';
+        ctx.fillStyle = '#fff'; ctx.font = '700 9px Inter, "IBM Plex Sans Arabic", system-ui'; ctx.textAlign = 'center'; ctx.fillText(kind.toUpperCase(), mx, my - r - 6); ctx.textAlign = 'left';
       }
     }
 
@@ -620,7 +622,7 @@ export function Canvas({
       ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
       ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-5, -6); ctx.lineTo(-5, 6); ctx.closePath();
       ctx.fillStyle = shut ? theme.bad : theme.panel; ctx.fill();
-      ctx.strokeStyle = sel('pipe', p.id) ? theme.accent : theme.text; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = sel('pipe', p.id) ? theme.sel : theme.text; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(6, -6); ctx.lineTo(6, 6); ctx.stroke();
       ctx.restore();
     }
@@ -633,7 +635,7 @@ export function Canvas({
       const x = X(p.x), y = Y(p.y);
       if (x < -40 || x > w + 40 || y < -50 || y > h + 40) continue;
       const isS = sel('node', n.id);
-      if (isS) { ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fillStyle = theme.accent; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
+      if (isS) { ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
       if (n.kind === 'reservoir') {
         const r = r0 * 1.05;
         ctx.beginPath(); ctx.moveTo(x - r, y - r * 0.65); ctx.lineTo(x + r, y - r * 0.65); ctx.lineTo(x + r * 0.78, y + r * 0.7); ctx.lineTo(x - r * 0.78, y + r * 0.7); ctx.closePath();
@@ -645,10 +647,10 @@ export function Canvas({
           // storage tank in daily operation: the water level at the time shown
           const top = y - r * 0.65, bot = y + r * 0.7;
           ctx.fillStyle = theme.cyan; ctx.globalAlpha = 0.55; ctx.fillRect(x - r, bot - (bot - top) * Math.max(0, Math.min(1, tf)), 2 * r, (bot - top) * Math.max(0, Math.min(1, tf)) + 1); ctx.restore();
-          ctx.globalAlpha = 1; ctx.fillStyle = theme.text; ctx.font = '600 10px IBM Plex Mono, monospace'; ctx.fillText(`${Math.round(tf * 100)}%`, x + r + 3, y + 4);
+          ctx.globalAlpha = 1; ctx.fillStyle = theme.text; ctx.font = '600 10px Inter, system-ui'; ctx.fillText(`${Math.round(tf * 100)}%`, x + r + 3, y + 4);
         } else { ctx.fillStyle = theme.cyan; ctx.globalAlpha = 0.4; ctx.fillRect(x - r, y - r * 0.2 + wave, 2 * r, r * 1.2); ctx.restore(); }
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = isS ? theme.accent : theme.cyan; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = isS ? theme.sel : theme.cyan; ctx.lineWidth = 2; ctx.stroke();
         if (n.headSchedule) { ctx.strokeStyle = theme.cyan; ctx.lineWidth = 1.4; ctx.beginPath(); for (let k = 0; k <= 12; k++) { const xx = x - r * 0.7 + (k / 12) * r * 1.4, yy = y - r * 0.95 + Math.sin((k / 12) * Math.PI * 2) * 2.5; k ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); } ctx.stroke(); }
       } else {
         let pNow = NaN;
@@ -661,21 +663,21 @@ export function Canvas({
         if (!many || isS || n.vessel || n.airValve || geo.typical * s > 30) {
           const r = isS ? 5.5 : net.nodes.length > 80 ? 2.6 : 4;
           ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fillStyle = Number.isFinite(pNow) && md === 'pressure' ? pressureColor(pNow) : theme.panel; ctx.fill();
-          ctx.strokeStyle = isS ? theme.accent : theme.text; ctx.lineWidth = isS ? 2.4 : 1.3; ctx.stroke();
+          ctx.fillStyle = Number.isFinite(pNow) && md === 'pressure' ? pressureColor(pNow, 100, theme.dark) : theme.panel; ctx.fill();
+          ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = isS ? 2.4 : 1.3; ctx.stroke();
           if ((n.demand ?? 0) > 0 && !many) { ctx.strokeStyle = theme.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + 9, y + 9); ctx.moveTo(x + 9, y + 5); ctx.lineTo(x + 9, y + 9); ctx.lineTo(x + 5, y + 9); ctx.stroke(); }
         }
       }
       if (n.vessel) {
         const vw = 13, vh = 25;
-        ctx.strokeStyle = theme.accent; ctx.lineWidth = 1.7;
+        ctx.strokeStyle = theme.text; ctx.lineWidth = 1.7;
         ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x, y - 8); ctx.stroke();
         ctx.beginPath(); ctx.roundRect(x - vw / 2, y - 8 - vh, vw, vh, 6.5); ctx.fillStyle = theme.panel; ctx.fill(); ctx.stroke();
         const vr = result?.vessels[n.id];
         const water = vr ? 1 - (vr.gas[f0] + (vr.gas[f1] - vr.gas[f0]) * wf) / vr.volume : 1 - n.vessel.gasVolume / n.vessel.volume;
         ctx.save(); ctx.beginPath(); ctx.roundRect(x - vw / 2 + 1.5, y - 8 - vh + 1.5, vw - 3, vh - 3, 5); ctx.clip();
         ctx.fillStyle = theme.cyan; ctx.globalAlpha = 0.75; ctx.fillRect(x - vw / 2, y - 8 - (vh - 3) * Math.max(0, Math.min(1, water)) - 1.5, vw, vh); ctx.restore();
-        if (n.vessel.bladder) { ctx.strokeStyle = theme.accent; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(x - vw / 2 + 2, y - 8 - vh * 0.55); ctx.lineTo(x + vw / 2 - 2, y - 8 - vh * 0.55); ctx.stroke(); ctx.setLineDash([]); }
+        if (n.vessel.bladder) { ctx.strokeStyle = theme.sel; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(x - vw / 2 + 2, y - 8 - vh * 0.55); ctx.lineTo(x + vw / 2 - 2, y - 8 - vh * 0.55); ctx.stroke(); ctx.setLineDash([]); }
       }
       if (n.airValve) {
         const av = result?.airValves[n.id];
@@ -728,12 +730,22 @@ export function Canvas({
     }
 
     // labels: ids and values, on a soft background so they stay readable over pipes
-    ctx.font = '11px IBM Plex Sans, system-ui';
-    const pill = (text: string, x: number, y: number, col: string, bold = false) => {
-      ctx.font = `${bold ? 600 : 400} 11px IBM Plex Sans, system-ui`;
+    ctx.font = '11px Inter, "IBM Plex Sans Arabic", system-ui';
+    // labels avoid each other: each tries its place, then below, above and to the left; one that still overlaps is
+    // left out (a selected element's label always shows)
+    const placed: [number, number, number, number][] = [];
+    const pill = (text: string, x0: number, y0: number, col: string, bold = false) => {
+      ctx.font = `${bold ? 600 : 400} 11px Inter, "IBM Plex Sans Arabic", system-ui`;
       const tw = ctx.measureText(text).width;
-      ctx.fillStyle = theme.dark ? 'rgba(12,26,44,0.78)' : 'rgba(255,255,255,0.82)';
-      ctx.fillRect(x - 2, y - 10, tw + 4, 13);
+      let x = x0, y = y0, ok = false;
+      for (const [dx, dy] of [[0, 0], [0, 13], [0, -24], [-tw - 14, 0], [-tw - 14, 13]]) {
+        const r: [number, number, number, number] = [x0 + dx - 2, y0 + dy - 10, x0 + dx + tw + 2, y0 + dy + 3];
+        if (!placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { x = x0 + dx; y = y0 + dy; placed.push(r); ok = true; break; }
+      }
+      if (!ok && !bold) return;
+      // a halo in the background colour keeps the text readable over pipes without boxes cluttering the drawing
+      ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = theme.dark ? 'rgba(11,18,32,0.92)' : 'rgba(255,255,255,0.94)';
+      ctx.strokeText(text, x, y);
       ctx.fillStyle = col; ctx.fillText(text, x, y);
     };
     const nodeVal = (n: NetNode): string | null => {
@@ -762,7 +774,7 @@ export function Canvas({
         const x = X(p.x), y = Y(p.y);
         if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
         const dev = n.kind === 'reservoir' ? 14 : 7;
-        if (showIds || sel('node', n.id)) pill(n.label ? `${n.id} · ${n.label}` : n.id, x + dev, y + 15, sel('node', n.id) ? theme.accent : theme.muted, sel('node', n.id));
+        if (showIds || sel('node', n.id)) pill(n.label ? `${n.id} · ${n.label}` : n.id, x + dev, y + 15, sel('node', n.id) ? theme.sel : theme.muted, sel('node', n.id));
         const val = showVals ? nodeVal(n) : null;
         if (val) pill(val, x + dev, y + 28, theme.cyan);
       }
@@ -774,7 +786,7 @@ export function Canvas({
         const [mx, my] = at(p, sp, 0.5);
         if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) continue;
         const txt = [ids || sel('pipe', p.id) ? p.id : null, val].filter(Boolean).join(' · ');
-        if (txt) pill(txt, mx + 6, my - 6, sel('pipe', p.id) ? theme.accent : theme.faint, sel('pipe', p.id));
+        if (txt) pill(txt, mx + 6, my - 6, sel('pipe', p.id) ? theme.sel : theme.faint, sel('pipe', p.id));
       }
       if (showIds) {
         for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (a && b && pumpGroups.find((g) => g.ids[0] === pu.id)) pill(pu.id, (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 14, theme.muted); }
@@ -784,7 +796,7 @@ export function Canvas({
 
     // slams
     if (result && live && result.slams?.length) {
-      ctx.font = '600 11px IBM Plex Sans, system-ui';
+      ctx.font = '600 11px Inter, "IBM Plex Sans Arabic", system-ui';
       for (const sl of result.slams) {
         const age = tNow - sl.t;
         if (age < 0 || age > 1.2 || sl.joukowsky < 0.5) continue;
@@ -830,28 +842,28 @@ export function Canvas({
     if (dr && cur) {
       const from = (dr.kind === 'pipe' || dr.kind === 'link') && dr.from ? geo.pos.get(dr.from) : null;
       if (from) {
-        ctx.setLineDash([6, 4]); ctx.strokeStyle = theme.accent; ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]); ctx.strokeStyle = theme.sel; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(X(from.x), Y(from.y));
         if (dr.kind === 'pipe') for (const v of dr.verts) ctx.lineTo(X(v.x), Y(-v.y));
         const cw = snapW(toWorld(cur.x, cur.y));
         ctx.lineTo(X(cw.x), Y(-cw.y)); ctx.stroke(); ctx.setLineDash([]);
-        if (dr.kind === 'pipe') for (const v of dr.verts) { ctx.fillStyle = theme.accent; ctx.fillRect(X(v.x) - 3, Y(-v.y) - 3, 6, 6); }
+        if (dr.kind === 'pipe') for (const v of dr.verts) { ctx.fillStyle = theme.sel; ctx.fillRect(X(v.x) - 3, Y(-v.y) - 3, 6, 6); }
         // length readout
         let Lp = 0, last = { x: from.x, y: -from.y };
         for (const v of dr.kind === 'pipe' ? dr.verts : []) { Lp += Math.hypot(v.x - last.x, v.y - last.y); last = v; }
         Lp += Math.hypot(cw.x - last.x, cw.y - last.y);
-        pill(fmtQ(Lp, 'length', 1, units), cur.x + 14, cur.y + 24, theme.accent, true);
+        pill(fmtQ(Lp, 'length', 1, units), cur.x + 14, cur.y + 24, theme.sel, true);
       }
     }
     if (cur && props.current.tool !== 'select' && props.current.tool !== 'pan') {
       const cw = snapW(toWorld(cur.x, cur.y));
       const sx = X(cw.x), sy = Y(-cw.y);
-      ctx.strokeStyle = theme.accent; ctx.lineWidth = 1;
+      ctx.strokeStyle = theme.sel; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(sx - 7, sy); ctx.lineTo(sx + 7, sy); ctx.moveTo(sx, sy - 7); ctx.lineTo(sx, sy + 7); ctx.stroke();
     }
     const bx = box.current;
     if (bx) {
-      ctx.fillStyle = theme.dark ? 'rgba(255,122,26,0.08)' : 'rgba(224,98,12,0.07)'; ctx.strokeStyle = theme.accent; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      ctx.fillStyle = theme.dark ? 'rgba(96,165,250,0.08)' : 'rgba(37,99,235,0.07)'; ctx.strokeStyle = theme.sel; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
       const x0 = Math.min(bx.x0, bx.x1), y0 = Math.min(bx.y0, bx.y1);
       ctx.fillRect(x0, y0, Math.abs(bx.x1 - bx.x0), Math.abs(bx.y1 - bx.y0)); ctx.strokeRect(x0, y0, Math.abs(bx.x1 - bx.x0), Math.abs(bx.y1 - bx.y0)); ctx.setLineDash([]);
     }
@@ -868,12 +880,12 @@ export function Canvas({
       ctx.fillStyle = theme.dark ? 'rgba(12,26,44,0.7)' : 'rgba(255,255,255,0.8)'; ctx.fillRect(x0 - 6, y0 - 20, px + 60, 28);
       ctx.strokeStyle = theme.text; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(x0, y0 - 5); ctx.lineTo(x0, y0); ctx.lineTo(x0 + px, y0); ctx.lineTo(x0 + px, y0 - 5); ctx.moveTo(x0 + px / 2, y0 - 3); ctx.lineTo(x0 + px / 2, y0); ctx.stroke();
-      ctx.fillStyle = theme.text; ctx.font = '600 10.5px IBM Plex Mono, monospace'; ctx.fillText(`${nice.toLocaleString()} ${ul}`, x0 + px + 6, y0 + 1);
+      ctx.fillStyle = theme.text; ctx.font = '600 10.5px Inter, system-ui'; ctx.fillText(`${nice.toLocaleString()} ${ul}`, x0 + px + 6, y0 + 1);
       if (opt.north) {
         const nx = 30, ny = y0 - 42;
         ctx.fillStyle = theme.text; ctx.beginPath(); ctx.moveTo(nx, ny - 14); ctx.lineTo(nx + 6, ny + 4); ctx.lineTo(nx, ny); ctx.closePath(); ctx.fill();
         ctx.strokeStyle = theme.text; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(nx, ny - 14); ctx.lineTo(nx - 6, ny + 4); ctx.lineTo(nx, ny); ctx.stroke();
-        ctx.font = '700 10px IBM Plex Sans, system-ui'; ctx.textAlign = 'center'; ctx.fillText('N', nx, ny + 16); ctx.textAlign = 'left';
+        ctx.font = '700 10px Inter, "IBM Plex Sans Arabic", system-ui'; ctx.textAlign = 'center'; ctx.fillText('N', nx, ny + 16); ctx.textAlign = 'left';
       }
     }
   }, [theme, size, geo, result, envMap, sScale, lut, pumpGroups, net, editing, colorFn, bottomInset, bgImg, contours, contourBy, tankFill]); // eslint-disable-line react-hooks/exhaustive-deps

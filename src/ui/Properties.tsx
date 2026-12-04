@@ -14,6 +14,7 @@ import { pipeLengthFromDrawing, renameElement, reversePipe, type ElRef } from '.
 import { fmtQ, unitOf, useUnits, type Quantity } from '../app/units';
 import { DEFAULT_FLUID, PIPE_MATERIALS, waveSpeed } from '../app/catalogues';
 import { ElIcon } from './Icons';
+import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
@@ -92,9 +93,9 @@ function DutyQuick({ fQ, fH, onMake }: { fQ: { f: number; u: string }; fH: { f: 
   );
 }
 
-export function Properties({ net, setNet, selected, result, onSelect }: { net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void }) {
+export function Properties({ net, setNet, selected, result, onSelect, fails = 0, stale = false, onStep }: { net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void; fails?: number; stale?: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
   const units = useUnits();
-  if (!selected.length) return <ModelSummary net={net} result={result} />;
+  if (!selected.length) return <ModelSummary net={net} result={result} fails={fails} stale={stale} onStep={onStep} />;
   if (selected.length > 1) return <MultiEdit net={net} setNet={setNet} selected={selected} onSelect={onSelect} />;
   const sel = selected[0];
   const renamed = (id: string) => onSelect([{ ...sel, id }]);
@@ -549,33 +550,43 @@ function SchemaBulkEdit({ setNet, selected }: { setNet: SetNet; selected: ElRef[
   );
 }
 
-function ModelSummary({ net, result }: { net: Network; result: TransientResult | null }) {
+/** With nothing selected: the project at a glance and where it stands in the workflow, each step a link. */
+function ModelSummary({ net, result, fails, stale, onStep }: { net: Network; result: TransientResult | null; fails: number; stale: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
   const units = useUnits();
   const L = net.pipes.reduce((s, p) => s + p.length, 0);
+  const sources = net.nodes.filter((n) => n.kind === 'reservoir').length;
+  const devices = net.nodes.filter((n) => nodeDevices(n).length).length;
+  const ran = !!result && !stale;
+  const steps: { id: 'build' | 'operate' | 'results' | 'protect' | 'report'; done: boolean; bad?: boolean; title: string; sub: string }[] = [
+    { id: 'build', done: net.pipes.length > 0 && sources > 0, title: 'Network', sub: net.pipes.length ? `${net.pipes.length} pipes · ${fmtQ(L, 'length', 0, units)} · ${sources} source${sources === 1 ? '' : 's'}` : 'Draw the pipes, or import a model' },
+    { id: 'operate', done: net.event.kind !== 'none', title: 'Operation', sub: net.event.kind === 'none' ? 'Set the pump trip or valve closure' : `${1 + (net.extraEvents?.length ?? 0)} operation${net.extraEvents?.length ? 's' : ''} in the run` },
+    { id: 'results', done: ran, title: 'Surge run', sub: !result ? 'Not run yet' : stale ? 'The model changed since the run' : `Run in ${(result.runtimeMs / 1000).toFixed(1)} s · ${result.reaches.toLocaleString()} reaches` },
+    { id: 'protect', done: ran && !fails, bad: ran && fails > 0, title: 'Design checks', sub: !ran ? 'After the run' : fails ? `${fails} check${fails > 1 ? 's' : ''} fail: add or size protection` : `All pass${devices ? ` · ${devices} protected node${devices > 1 ? 's' : ''}` : ''}` },
+    { id: 'report', done: false, title: 'Report', sub: ran ? 'Write the detailed report' : 'After the run' },
+  ];
   return (
-    <div className="props">
-      <div className="props-head"><div><b>{net.name}</b><span>{net.description ?? 'No description'}</span></div></div>
-      <Group title="Model">
-        <div className="stats">
-          <Stat v={String(net.nodes.length)} l="Nodes" />
-          <Stat v={String(net.pipes.length)} l="Pipes" />
-          <Stat v={fmtQ(L, 'length', 0, units)} l="Pipe length" />
-          <Stat v={String(net.pumps.length)} l="Pumps" />
-          <Stat v={String(net.valves.length)} l="Valves" />
-          <Stat v={String(net.nodes.filter((n) => nodeDevices(n).length).length)} l="Protected nodes" />
-        </div>
-      </Group>
-      {result && (
-        <Group title="Last run">
-          <div className="stats">
-            <Stat v={`${result.dt.toPrecision(3)} s`} l="Time step" />
-            <Stat v={result.reaches.toLocaleString()} l="Reaches" />
-            <Stat v={`${(result.runtimeMs / 1000).toFixed(2)} s`} l="Run time" />
-            <Stat v={`${(result.maxAdjust * 100).toFixed(3)} %`} l="Wave-speed change" />
-          </div>
-        </Group>
-      )}
-      <p className="hint" style={{ margin: 12 }}>Select an element on the drawing or in the Model Explorer to see and edit its properties. Shift-drag on empty space selects several.</p>
+    <div className="props overview">
+      <div className="ov-head"><b>{net.name || tr('Untitled model')}</b>{net.description && <span>{net.description}</span>}</div>
+      <ol className="ov-steps">
+        {steps.map((st, i) => (
+          <li key={st.id}>
+            <button className={`ov-step ${st.done ? 'done' : ''} ${st.bad ? 'bad' : ''}`} onClick={() => onStep?.(st.id)}>
+              <span className="ov-n" aria-hidden="true">{st.done ? '✓' : st.bad ? '!' : i + 1}</span>
+              <span className="ov-t"><b>{tr(st.title)}</b><span>{tr(st.sub)}</span></span>
+              <span className="ov-go" aria-hidden="true">›</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      <dl className="ov-facts">
+        <div><dt>{tr('Nodes')}</dt><dd>{net.nodes.length}</dd></div>
+        <div><dt>{tr('Pipes')}</dt><dd>{net.pipes.length}</dd></div>
+        <div><dt>{tr('Pumps')}</dt><dd>{net.pumps.length}</dd></div>
+        <div><dt>{tr('Valves')}</dt><dd>{net.valves.length}</dd></div>
+        <div><dt>{tr('Protected nodes')}</dt><dd>{devices}</dd></div>
+        <div><dt>{tr('Pipe length')}</dt><dd>{fmtQ(L, 'length', 0, units)}</dd></div>
+      </dl>
+      <p className="ov-tip">{tr('Select an element on the drawing or in the Explorer to edit it. Shift-drag selects several.')}</p>
     </div>
   );
 }

@@ -90,7 +90,7 @@ export function autopilotReport(S: AutopilotState, o: { version: string; detaile
 
   const css = `
   @page { size: A4; margin: 14mm 12mm 16mm; }
-  body { font: 10.5pt/1.5 "IBM Plex Sans", "Segoe UI", ${ar ? '"Noto Naskh Arabic", Arial,' : ''} system-ui, sans-serif; color: #1c1917; max-width: 980px; margin: 0 auto; padding: 18px; ${ar ? 'direction: rtl;' : ''} }
+  body { font: 10.5pt/1.5 Inter, "Segoe UI", ${ar ? '"IBM Plex Sans Arabic", "Noto Naskh Arabic", Arial,' : ''} system-ui, sans-serif; color: #1c1917; max-width: 980px; margin: 0 auto; padding: 18px; ${ar ? 'direction: rtl;' : ''} }
   h1 { font-size: 24pt; margin: 6px 0; } h2 { font-size: 13.5pt; margin: 24px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #e0620c; break-after: avoid; }
   .brand { color: #e0620c; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 9pt; }
   .cover { min-height: 230mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }

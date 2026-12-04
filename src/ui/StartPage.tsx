@@ -40,33 +40,35 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
   const tip = useMemo(() => TIPS[Math.floor(Date.now() / 86400000) % TIPS.length], []);
   const card = (icon: ActionIcon, title: string, sub: string, onClick: () => void, cls = '') => (
     <button className={`start-card ${cls}`} onClick={onClick}>
-      <span className="start-ic"><Ic name={icon} size={22} /></span>
+      <span className="start-ic"><Ic name={icon} size={cls === 'feature' ? 20 : 22} /></span>
       <span className="start-tx"><b>{tr(title)}</b><span>{tr(sub)}</span></span>
-      {cls === 'feature' && <span className="feature-flow"><i>{tr('Documents')}</i><s>→</s><i>{tr('Model')}</i><s>→</s><i>{tr('Cases')}</i><s>→</s><i>{tr('Protection')}</i><s>→</s><i>{tr('Report')}</i></span>}
+      {cls === 'feature' && <span className="feature-go">{tr('Start a study')} →</span>}
+      {cls === 'wide' && <span className="start-arrow" aria-hidden="true">→</span>}
     </button>
   );
+  const hour = new Date().getHours();
   return (
     <div className="start" role="dialog" aria-label="Start">
       <header className="start-head">
         <div className="start-brand">
-          <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#07111F" /><path d="M3 20 L9 20 L12 7 L16 25 L19 13 L22 20 L29 20" fill="none" stroke="#FF7A1A" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" /></svg>
-          <span>Surge<b>Space</b></span>
+          <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#132A44" /><path d="M3 20 L9 20 L12 7 L16 25 L19 13 L22 20 L29 20" fill="none" stroke="#FF7A1A" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" /></svg>
+          <span>SurgeSpace</span>
           <em className="start-ver">{version}</em>
-          <em className="start-plan">{plan}</em>
         </div>
         <button className="btn ghost start-go" onClick={act.workspace}>{tr('Go to the workspace')} →</button>
       </header>
       <div className="start-body">
         <main className="start-main">
           <section>
-            <h2>{tr('Start a project')}</h2>
+            <h1 className="start-h1">{tr(hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening')}</h1>
+            <p className="start-lead">{tr('Start a surge study, or pick up where you left off.')}</p>
             <div className="start-grid">
-              {card('ai', 'Autopilot: the full surge study', 'Drop the documents and describe the system in any language. It builds the model, runs every case, designs the protection and writes the report.', act.autopilot, 'feature')}
-              {card('import', 'Build from drawings with AI', 'Plans, long sections, data sheets, DXF or Excel: the copilot reads them, you review each item, it builds and tests the model.', act.aiDrawings)}
-              {card('wave', 'New model wizard', 'A pumped or gravity main from its long section in four short steps.', act.wizard)}
+              {card('ai', 'Autopilot: the full surge study', 'Describe the system in any language and drop the drawings. It builds the model, runs every case, designs the protection and writes the report.', act.autopilot, 'feature')}
               {card('new', 'Blank model', 'Draw the network yourself.', act.blank)}
-              {card('import', 'Import', 'EPANET .inp, spreadsheet, long section, DXF or GIS layer.', act.importFile)}
               {card('open', 'Open project…', 'A SurgeSpace project file (.surge.json).', act.open)}
+              {card('wave', 'New model wizard', 'A pumped or gravity main from its long section in four short steps.', act.wizard)}
+              {card('import', 'Import', 'EPANET .inp, spreadsheet, long section, DXF or GIS layer.', act.importFile)}
+              {card('report', 'Build from drawings with AI', 'Step by step: you review every value the AI reads, with its place on the page.', act.aiDrawings, 'wide')}
             </div>
           </section>
           {(autosave?.nodes.length || (recent && recent.length > 0)) ? (
@@ -105,16 +107,9 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
         </main>
         <aside className="start-side">
           <div className="side-card">
-            <h3>{tr('New in 3.0')}</h3>
-            <ul>
-              <li>Daily operation and water quality, checked against EPANET 2.2</li>
-              <li>Rigid-column engine for slow events and surge tanks</li>
-              <li>AI copilot with your own AI account; replies stream as written</li>
-              <li>Motor starters, differential surge tanks, turbine runner types</li>
-              <li>Leakage and pressure-driven demand</li>
-              <li>Least-cost protection with pipe classes</li>
-              <li>Live SCADA data, GIS and CAD exchange, Arabic interface</li>
-            </ul>
+            <h3>{tr('Licence')}</h3>
+            <b>{plan}</b>
+            <span className="small muted">{tr('Help → About shows the version and the validation.')}</span>
           </div>
           <div className="side-card tip">
             <h3>{tr('Tip')}</h3>
@@ -124,6 +119,7 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
             <h3>{tr('Learn')}</h3>
             <button className="linkbtn" onClick={act.tour}>{tr('Take the 1-minute tour')}</button>
             <button className="linkbtn" onClick={act.help}>{tr('Quick start and tutorials')}</button>
+            <span className="small muted">{tr('New: the five stages along the top take a study from the drawing to the report; the results summary shows at a glance what passes and what fails.')}</span>
           </div>
         </aside>
       </div>

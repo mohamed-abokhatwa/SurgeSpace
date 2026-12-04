@@ -24,7 +24,7 @@ try {
   await p.waitForTimeout(300);
   t('start page closes into the workspace', (await p.locator('.start').count()) === 0);
   // tour invitation and tour
-  await p.getByRole('button', { name: 'Take the tour' }).click();
+  await p.getByRole('button', { name: /Take the 1-minute tour/ }).click();
   let steps = 0;
   for (; steps < 10 && (await p.locator('.tour').count()); steps++) { await p.locator('.tour-card .btn.primary').click(); await p.waitForTimeout(380); }
   t('tour walks through every step', steps === 7, `${steps} steps`);
@@ -45,7 +45,8 @@ try {
   await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 30000 });
   t('run screen shows the stages, then clears', rs === 1);
   // a run started by the user plays out from t = 0: the long section shows the building envelope, not the final one
-  await p.locator('.dtab', { hasText: 'Profile' }).first().click();
+  t('after a run the results stage opens with the summary', (await p.locator('.stage.on').textContent()).includes('Run & Results') && (await p.locator('.kpis .kpi').count()) === 5);
+  await p.locator('.dtab', { hasText: 'Charts' }).first().click();
   await p.waitForTimeout(1500);
   const legend = await p.locator('.dock .chart-legend, .chart-legend').first().textContent().catch(() => '') ?? '';
   const playing = await p.locator('.timeline, .tl').first().textContent().catch(() => '');
@@ -60,19 +61,28 @@ try {
   const pts = await p.locator('.props .curve-chart .cv-pt').count();
   t('pump curve editor: three rows, editable, drawn on its chart', rows === 3 && pts === 3, `${rows} rows, ${pts} points`);
   await p.locator('.props .curve-tbl input[data-c="1-1"]').fill('74'); await p.keyboard.press('Tab');
-  await p.locator('.dtab', { hasText: 'Profile' }).first().click();
+  await p.locator('.dtab', { hasText: 'Charts' }).first().click();
   await p.locator('.seg-btn', { hasText: 'Waterfall' }).click(); await p.waitForTimeout(400);
   t('waterfall (3D) view draws', (await p.locator('.waterfall canvas').count()) === 1);
   await p.locator('.seg-btn', { hasText: 'Long section' }).click();
   for (const m of ['File', 'Edit', 'View', 'Model', 'Analysis', 'Results', 'Tools', 'AI', 'Help']) {
     await p.locator('.menu-btn', { hasText: new RegExp(`^${m}$`) }).click();
     const n = await p.locator('.menu-item').count();
-    await p.keyboard.press('Escape'); await p.mouse.click(5, 300);
+    await p.keyboard.press('Escape'); await p.mouse.click(5, 300); await p.waitForTimeout(80);
     t(`menu ${m} opens`, n > 2, `${n} items`);
   }
-  for (const tab of ['Profile', 'Graphs', 'Design checks', 'Data sheets', 'Cases', 'Protection sizing', 'Uncertainty', 'Daily operation', 'Live data', 'Run log']) {
-    await p.locator('.dtab', { hasText: tab }).first().click(); await p.waitForTimeout(150);
+  // every stage: its ribbon and each of its dock tabs
+  const seen = [];
+  for (let k = 0; k < 5; k++) {
+    await p.locator('.stage').nth(k).click(); await p.waitForTimeout(150);
+    const n = await p.locator('.dtab').count();
+    for (let j = 0; j < n; j++) { await p.locator('.dtab').nth(j).click(); await p.waitForTimeout(120); }
+    seen.push(`${(await p.locator('.stage.on .stage-l').textContent()).trim()}: ${await p.locator('.ribbon .rb, .ribbon .rs').count()} tools, ${n} tabs`);
   }
+  t('each stage has its own tools and results tabs', seen.length === 5 && seen.every((x) => !/ 0 tools/.test(x)), seen.join(' | '));
+  await p.locator('.seg-btn', { hasText: 'Time histories' }).first().click().catch(() => {});
+  await p.locator('.statusbar .sb-btn', { hasText: /Run OK|Changed since run/ }).click().catch(() => {}); await p.waitForTimeout(150);
+  t('the run log opens from the status bar', (await p.locator('.dtab.on', { hasText: 'Run log' }).count()) === 1);
   for (const tab of ['Operations', 'Library', 'Explorer']) { await p.locator('.ptab', { hasText: tab }).first().click(); await p.waitForTimeout(100); }
   await p.locator('.ptab', { hasText: 'Copilot' }).click(); await p.waitForTimeout(150);
   t('dock tabs and panes open', !errs.length, errs.join(' | '));
@@ -97,6 +107,7 @@ try {
   await p.locator('.menu-item', { hasText: 'Open example' }).hover();
   await p.locator('.menu-item', { hasText: 'Town supply' }).click();
   await p.waitForTimeout(1500);
+  await p.locator('.stage', { hasText: 'Operate' }).click();
   await p.locator('.dtab', { hasText: 'Daily operation' }).click();
   await p.getByRole('button', { name: /^Run \d+ h$/ }).click();
   await p.waitForSelector('text=Tank levels', { timeout: 60000 });
@@ -104,9 +115,11 @@ try {
   await p.evaluate(() => localStorage.setItem('surgespace.lang', 'ar'));
   await p.reload(); await p.waitForTimeout(2500);
   t('Arabic interface is right to left', (await p.evaluate(() => document.documentElement.dir)) === 'rtl');
-  t('start page in Arabic', (await p.evaluate(() => document.querySelector('.start')?.textContent ?? '')).includes('ابدأ مشروعًا'));
+  t('start page in Arabic', (await p.evaluate(() => document.querySelector('.start')?.textContent ?? '')).includes('الطيار الآلي'));
   await p.locator('.start-go').click(); await p.waitForTimeout(300);
-  await p.locator('.dtab').nth(4).click(); await p.waitForTimeout(300);
+  t('stages in Arabic', (await p.locator('.stagebar').textContent()).includes('البناء'));
+  await p.locator('.stage').nth(1).click(); await p.waitForTimeout(200);
+  await p.locator('.dtab').first().click(); await p.waitForTimeout(300);
   const arPanel = await p.evaluate(() => document.body.innerText.includes('حالة جديدة من الحالية') || document.body.innerText.includes('تشغيل كل الحالات'));
   t('panel contents are in Arabic', arPanel);
   await p.locator('.menu-btn').nth(2).click();

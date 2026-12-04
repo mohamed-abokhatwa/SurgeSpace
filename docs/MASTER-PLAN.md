@@ -66,6 +66,17 @@ protection, and writes the full report. The user watches and judges the result.
 - [x] S7.7 Autopilot screen: drop zone and description, live stage timeline and log, judgement screen (accept, change, re-run)
 - [ ] S7.8 Trial on real projects with a live AI account; tune the reading
 
+### Phase 8 — Interface redesign (agreed 3–4 Dec 2026)
+Goal: look and feel like a large professional application and be simple to follow. Mockup approved first.
+- [x] S8.1 Visual system: neutral tokens, orange only for Run and the brand, blue selection, status colours; Inter and IBM Plex Sans Arabic; no monospace labels; no boxes inside boxes
+- [x] S8.2 Workflow stages Build · Operate · Run & Results · Protect · Report with a ribbon per stage, grouped element lists, Run always at the right, and the next step in the stage row
+- [x] S8.3 File screen (full page) with every file command, lists and recent projects
+- [x] S8.4 Drawing: wider pipes, haloed labels that avoid each other, sequential and diverging colour scales, legend in the tool row, docked playback bar, drawing aids separated from zoom
+- [x] S8.5 Results summary strip (highest and lowest pressure, cavities, slams, checks); results dock regrouped per stage (Charts, Checks, Tables, Cases)
+- [x] S8.6 Properties: flat inspector; with nothing selected the project overview with the five steps as links
+- [x] S8.7 Start page, Arabic strings, dark mode, tour from the status bar
+- [x] S8.8 Look check in CI: every stage in light, dark, Arabic and 1280 px (layout, overlaps, contrast, use of orange) with screenshots kept
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation

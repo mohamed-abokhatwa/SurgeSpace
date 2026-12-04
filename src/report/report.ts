@@ -233,7 +233,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   const css = `
   @page { size: A4; margin: 14mm 12mm 16mm; }
   * { box-sizing: border-box; }
-  body { font: 10.5pt/1.45 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; color: #1c1917; background: #fff; margin: 0; padding: 18px; max-width: 980px; margin: 0 auto; }
+  body { font: 10.5pt/1.45 Inter, "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif; color: #1c1917; background: #fff; margin: 0; padding: 18px; max-width: 980px; margin: 0 auto; }
   h1 { font-size: 22pt; margin: 0 0 4px; letter-spacing: -0.01em; }
   h2 { font-size: 13.5pt; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #e0620c; break-after: avoid; }
   h3 { font-size: 11pt; margin: 14px 0 6px; break-after: avoid; }
@@ -253,7 +253,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   figure { margin: 6px 0 12px; break-inside: avoid; }
   figcaption { font-size: 8.6pt; color: #6b6460; margin-top: 2px; }
   .charts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
-  svg.chart { width: 100%; height: auto; font: 9px "IBM Plex Sans", system-ui, sans-serif; fill: #44403c; }
+  svg.chart { width: 100%; height: auto; font: 9px Inter, system-ui, sans-serif; fill: #44403c; }
   svg .g { stroke: #ece6e0; stroke-width: 1; } svg .frame { fill: none; stroke: #a8a29e; }
   svg .ax { font-size: 10px; fill: #1c1917; } svg .mk { stroke: #c8bfb8; stroke-dasharray: 2 3; } svg .mkt { font-size: 8px; fill: #6b6460; }
   .page { break-before: page; }

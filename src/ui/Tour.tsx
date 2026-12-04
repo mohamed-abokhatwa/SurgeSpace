@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { tr } from '../app/i18n';
 
 const STEPS: { sel: string; title: string; text: string }[] = [
-  { sel: '.ribbon', title: 'Build the network', text: 'Place sources, pipes, pumps, valves and protection devices from the ribbon. The AI group builds, reviews and protects for you.' },
+  { sel: '.stagebar .stages', title: 'Five stages', text: 'A study goes from left to right: Build the network, set the Operation, Run and read the results, Protect, Report. Each stage shows only its own tools; the button on the right says what to do next.' },
+  { sel: '.ribbon', title: 'Tools of this stage', text: 'In Build: sources, pipes, pumps, valves and protection devices. Lists such as Valves ▾ hold the related elements under one button.' },
   { sel: '.canvas-wrap', title: 'The drawing', text: 'Click to select, drag to move, scroll to zoom. After a run the pipes show the pressures; Space plays the surge.' },
-  { sel: '.pane.left', title: 'Explorer and operations', text: 'Every element by type, and Operations: what happens in the surge run — a pump trip, a valve closure, a start.' },
-  { sel: '.pane.right', title: 'Properties and Copilot', text: 'Edit what you select. The Copilot tab is an AI engineer that works through the same commands you use.' },
-  { sel: '.ribbon .rb.run', title: 'Run', text: 'F5 runs the surge analysis: steady state, surge run and design checks, with the envelope growing as it goes.' },
-  { sel: '.dock', title: 'Results', text: 'Long-section profile, graphs, design checks, data sheets, cases, protection sizing, uncertainty and daily operation.' },
-  { sel: '', title: 'Find anything', text: 'Ctrl+K opens the command palette: every command, element and setting by name. File → Start page brings you back to the start.' },
+  { sel: '.pane.right', title: 'Properties and Copilot', text: 'Edit what you select. With nothing selected it shows where the project stands. The Copilot is an AI engineer that works through the same commands you use.' },
+  { sel: '.ribbon .rb.run', title: 'Run', text: 'F5 runs the surge analysis: steady state, surge run and design checks. The results summary then shows what passes and what fails.' },
+  { sel: '.dock', title: 'Results', text: 'Charts (long section, waterfall, time histories), checks, tables and cases; the Protect stage adds sizing and uncertainty.' },
+  { sel: '', title: 'Find anything', text: 'Ctrl+K opens the command palette: every command, element and setting by name. File opens the file screen; the logo brings you back to the start page.' },
 ];
 
 export function Tour({ onClose }: { onClose: () => void }) {
