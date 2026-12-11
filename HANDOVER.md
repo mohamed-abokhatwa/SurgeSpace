@@ -135,6 +135,11 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Script fields: valve `control_type`, `control_active`, `control_response_s`, `control_stroke_s`; `check_valve_bore_mm`;
   `set_run_settings surge_pressure_dependent_demand, gas_fraction`; command `surge_from_time` (`app/cases.ts
   surgeFromTime`, also used by the EPS panel). PE100 catalogue note points to the viscoelastic wall.
+- Speed: `runSettled` jumps straight to when the air should be gone (from its leaving rate) instead of doubling
+  repeatedly; `sizeVessel` searches at the model's run length, then checks the answer on a settled run and grows it
+  (×1.5, then narrows) if the slow part of the surge needs more.
+- Free plan (agreed Dec 2026): the air valve plan tested in surge runs on own models up to 25 pipes (examples at any
+  size) — `license/core.ts canTestAirValves`; vessel sizing, automatic air valve sizing, optimiser, Autopilot stay Pro.
 - Tests: `tests/findings.test.ts`.
 
 ## 1g. Interface redesign (4 Dec 2026)

@@ -45,8 +45,10 @@ const parseValues = (s: string): Record<string, number | string> => {
   return out;
 };
 
-export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, onOpen, canSize = true }: {
+export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, onOpen, canSize = true, canTest = () => true }: {
   canSize?: boolean;
+  /** Whether the air valve plan may be tested in surge runs on a model of this many pipes (Free: up to its limit). */
+  canTest?: (pipes: number) => boolean;
   session: IntakeSession;
   setSession: (f: (s: IntakeSession) => IntakeSession) => void;
   onClose: () => void;
@@ -212,7 +214,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
               : <PlanBuild S={S} cfg={S.netPlan ?? (mode === 'items' ? itemsCfg() : planCfg())} setCfg={(c) => set({ netPlan: c })} buildPlan={buildPlan} finishPlan={finishPlan} busy={!!busy} />}
           </>
         )}
-        {stage === 'protect' && <ProtectStage S={S} plan={plan} busy={!!busy} onOpen={onOpen} sizeVessel={sizeVessel} canSize={canSize} setMinDn={(v) => set({ avMinDn: v, plan: undefined, test: undefined })} />}
+        {stage === 'protect' && <ProtectStage S={S} plan={plan} busy={!!busy} onOpen={onOpen} sizeVessel={sizeVessel} canSize={canSize} canTest={!!S.built && canTest(S.built.net.pipes.length)} setMinDn={(v) => set({ avMinDn: v, plan: undefined, test: undefined })} />}
       </div>
       <footer className="intake-foot">
         <span className="small muted">{S.docs.length} {tr(S.docs.length === 1 ? 'document' : 'documents')} · {S.evidence.filter((e) => e.status !== 'rejected').length} {tr('items')} · {S.gaps.filter((g) => g.status === 'open').length} {tr('open questions')}</span>
@@ -521,7 +523,7 @@ function PlanBuild({ S, cfg, setCfg, buildPlan, finishPlan, busy }: { S: IntakeS
   );
 }
 
-function ProtectStage({ S, plan, busy, onOpen, sizeVessel, canSize, setMinDn }: { S: IntakeSession; plan: (test: boolean) => Promise<void>; busy: boolean; onOpen: (net: Network, notes: string[], sizeVessel: boolean) => void; sizeVessel: () => Promise<void>; canSize: boolean; setMinDn: (v: number) => void }) {
+function ProtectStage({ S, plan, busy, onOpen, sizeVessel, canSize, canTest, setMinDn }: { S: IntakeSession; plan: (test: boolean) => Promise<void>; busy: boolean; onOpen: (net: Network, notes: string[], sizeVessel: boolean) => void; sizeVessel: () => Promise<void>; canSize: boolean; canTest: boolean; setMinDn: (v: number) => void }) {
   const [vessel, setVessel] = useState(true);
   useEffect(() => { if (S.built && !S.plan && !busy) void plan(false); }, [S.built, S.avMinDn]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!S.built) return <div className="empty">{tr('Build the model first.')}</div>;
@@ -548,7 +550,7 @@ function ProtectStage({ S, plan, busy, onOpen, sizeVessel, canSize, setMinDn }: 
         <span style={{ flex: 1 }} />
         {isNet && <label className="small">{tr('Mains from')} <select value={S.avMinDn ?? 0} onChange={(e) => { setMinDn(Number(e.target.value)); }} aria-label={tr('Mains from')}>{[0, 150, 200, 250, 300, 400, 500].map((v) => <option key={v} value={v}>{v ? `DN${v}` : tr('all sizes')}</option>)}</select></label>}
         <button className="btn" disabled={busy} onClick={() => void plan(false)}>{tr('Plan again')}</button>
-        <button className="btn primary" disabled={busy || !S.plan || !canSize} title={canSize ? undefined : tr('Part of SurgeSpace Pro (start an evaluation)')} onClick={() => void plan(true)}>{tr('Test the plan in surge runs')}</button>
+        <button className="btn primary" disabled={busy || !S.plan || !canTest} title={canTest ? undefined : tr('The Free plan tests models up to 25 pipes; larger models need SurgeSpace Pro (start an evaluation)')} onClick={() => void plan(true)}>{tr('Test the plan in surge runs')}</button>
       </div>
       <table className="grid-table small">
         <thead><tr><th>{isNet ? tr('Where') : tr('Chainage')}</th><th>{tr('Level')}</th><th>{tr('Why')}</th><th>{tr('Type')}</th><th>{tr('Large orifice')}</th><th>{tr('Drain / fill flow')}</th></tr></thead>

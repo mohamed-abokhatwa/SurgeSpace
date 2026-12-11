@@ -42,6 +42,9 @@ export interface Features {
   protectionSizing: boolean;
   uncertainty: boolean;
 }
+/** The air valve plan tested in surge runs: every plan for models it may run (Free: up to its pipe limit, measured
+ *  before the plan splits pipes; built-in examples always). Vessel sizing and the rest stay with protectionSizing. */
+export const canTestAirValves = (f: Features, pipes: number, example = false) => f.protectionSizing || example || pipes <= f.maxPipes;
 export function features(plan: Plan): Features {
   if (plan === 'free') return { maxPipes: 25, exportFiles: false, protectionSizing: false, uncertainty: false };
   return { maxPipes: Infinity, exportFiles: true, protectionSizing: true, uncertainty: true };

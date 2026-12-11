@@ -10,6 +10,7 @@ import { ChecksView, ProtectionPanel } from './ui/panels';
 import { ProfileView } from './ui/ProfileView';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
 import { initLicence, planLabel } from './license/licence';
+import { canTestAirValves } from './license/core';
 import { defaultRoute, download, findPath, pressureColor, PRESSURE_STOPS } from './ui/util';
 import { MenuBar, ContextMenu, RibbonDrop, type Menu, type MenuItem } from './ui/MenuBar';
 import { Backstage } from './ui/Backstage';
@@ -576,7 +577,7 @@ export default function App() {
       try { const o = await call<{ airValves: AirValveSuggestion[] }>({ type: 'airValves', net: netRef.current }, (m) => setBusy(m)); setAirSugg(o.airValves); return o.airValves; } finally { setBusy(null); }
     },
     planAirValves: async ({ options, test }) => {
-      if (test && !licRef.current.features.protectionSizing) throw new Error('Testing the air valve plan in surge runs is part of SurgeSpace Pro; the user can start a free trial. The plan itself (without the test) is available.');
+      if (test && !canTestAirValves(licRef.current.features, netRef.current.pipes.length, isExample.current)) throw new Error(`The Free plan tests air valve plans in surge runs on models up to ${licRef.current.features.maxPipes} pipes; this one has ${netRef.current.pipes.length}. The user can start a free trial. The plan itself (without the test) is available.`);
       setBusy(test ? 'Testing the air valve plan…' : 'Planning air valves…');
       try { return await call({ type: 'avPlan', net: netRef.current, options, test }, (m) => setBusy(m)); } finally { setBusy(null); }
     },
@@ -1312,7 +1313,7 @@ export default function App() {
       {dialog === 'script' && <ScriptDialog ctx={aiCtx} onClose={() => setDialog(null)} />}
       {autopilotOpen && autopilot && <AutopilotWorkspace setup={autopilot} setSetup={setAutopilotF} onClose={() => setAutopilotOpen(false)} onOpenAccounts={() => setDialog('ai')}
         onOpen={(n, notes) => { setAutopilotOpen(false); openBuilt(n, notes, true, false, 'Autopilot'); }} />}
-      {intakeOpen && intake && <IntakeWorkspace canSize={lic.features.protectionSizing} session={intake} setSession={setIntakeF} onClose={() => setIntakeOpen(false)} onOpenAccounts={() => setDialog('ai')}
+      {intakeOpen && intake && <IntakeWorkspace canSize={lic.features.protectionSizing} canTest={(pipes) => canTestAirValves(lic.features, pipes)} session={intake} setSession={setIntakeF} onClose={() => setIntakeOpen(false)} onOpenAccounts={() => setDialog('ai')}
         onOpen={(n, notes, vessel) => { setIntakeOpen(false); openBuilt(n, notes, true, vessel, 'Model from documents'); }} />}
       {dialog === 'wizard' && <WizardDialog onClose={() => setDialog(null)} onBuilt={(n, notes, go) => openBuilt(n, notes, go, go, 'New model wizard')} />}
       {dialog === 'map' && <MapDialog net={net} setNet={setNet} onClose={() => setDialog(null)} onToast={setToast} />}

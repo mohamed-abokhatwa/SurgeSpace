@@ -17,7 +17,7 @@ The key on a computer is signed by the server (Ed25519). The app checks it itsel
 the next check-in, or within 60 days for a computer that stays offline. The app contains only the public key, so keys
 cannot be forged or edited. Winding the clock back does not extend a key.
 
-Plans in the app: **Free** (examples at any size, own models up to 25 pipes, no auto-sizing, uncertainty or export),
+Plans in the app: **Free** (examples at any size, own models up to 25 pipes, the air valve plan tested in surge runs on those models, no auto-sizing, uncertainty or export),
 **Evaluation**, **Personal** and **Company** (everything).
 
 ## Live setup

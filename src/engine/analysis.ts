@@ -104,6 +104,7 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
   const tried: VesselSizing['tried'] = [];
   let lastMinAt = '';
   let runLen = net.settings.duration;
+  let settled = false;
   const evaluate = (V: number, gf: number) => {
     const trial: Network = structuredClone(net);
     const n = trial.nodes.find((x) => x.id === nodeId)!;
@@ -112,8 +113,10 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     n.vessel = { n: 1.2, kIn: 2.5, kOut: 0.5, ...tpl, diameter: undefined, gasInput: 'volume', volume: V, gasVolume: V * gf, connDiameter: conn };
     // each size runs until its own swing is over (a larger vessel swings more slowly), starting from the longest
     // length needed so far
-    const r = runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 8000 });
-    runLen = Math.max(runLen, r.settle?.duration ?? 0);
+    // the search runs at the model's run length (fast); the answer is then checked, and grown if needed, on runs
+    // long enough for the slow parts of the surge (return swing, air leaving the high points)
+    const r = settled ? runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 30000 }) : runTransient(trial, { steady, envelopeOnly: true });
+    if (settled) runLen = Math.max(runLen, r.settle?.duration ?? 0);
     const s = summary(r);
     let ratio = 0;
     for (const e of r.envelopes) {
@@ -163,6 +166,22 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
       if (!pr.pass) continue;
       const r2 = search(gf, Math.max(0.1, probe / 3), probe, pr);
       if (r2 && r2.V < best.V) best = r2;
+    }
+  }
+  if (best) {
+    // check on a settled run; if the slow part of the surge needs more, grow the vessel (×1.5) and narrow it again
+    settled = true;
+    onProgress?.('Checking on a run long enough for the slow swings…');
+    const chk = evaluate(best.V, best.gf);
+    if (chk.pass) best = { ...best, minP: chk.minP, ratio: chk.ratio };
+    else {
+      let lo = best.V, hi = best.V * 1.5, hr = evaluate(hi, best.gf);
+      while (!hr.pass && hi < 3000) { lo = hi; hi *= 1.5; hr = evaluate(hi, best.gf); }
+      if (!hr.pass) best = null;
+      else {
+        for (let k = 0; k < 4 && hi / lo > 1.06; k++) { const mid = Math.sqrt(lo * hi), m = evaluate(mid, best.gf); if (m.pass) { hi = mid; hr = m; } else lo = mid; }
+        best = { ...best, V: hi, minP: hr.minP, ratio: hr.ratio };
+      }
     }
   }
   if (!best) return { ok: false, node: nodeId, volume: 0, gasVolume: 0, connDiameter: conn, minPressure: NaN, maxPressureRatio: NaN, tried, message: `No vessel up to 3,000 m³ meets the criteria at this location: the lowest pressure stays at ${tried.length ? tried[tried.length - 1].minPressure.toFixed(1) : '?'} m (${lastMinAt}), out of the vessel's reach. Protect that part of the network there (air valves, a feed tank or a second vessel), try another location, or a higher pipe class.` };

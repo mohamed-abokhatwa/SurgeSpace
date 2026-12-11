@@ -1589,8 +1589,18 @@ export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?
   spent += r.runtimeMs;
   let why = runTooShort(r);
   const first = why.slice();
-  while (why.length && D < maxD && spent + 2.2 * r.runtimeMs < maxMs) {
-    D = Math.min(maxD, D * 2);
+  while (why.length && D < maxD) {
+    // next length: double it; when air is still leaving at a steady rate, go straight to when it should be gone
+    let next = Math.min(maxD, D * 2);
+    const st = r.settle;
+    if (st?.airLeaving && st.airLeft > Math.max(1e-3, 0.02 * st.maxAir)) {
+      const rate = st.airLeaving / (0.1 * st.duration);
+      next = Math.min(maxD, Math.max(next, Math.ceil((st.duration + (1.25 * st.airLeft) / rate) / 60) * 60));
+    }
+    const cost = (d: number) => 1.1 * r.runtimeMs * (d / D);
+    if (spent + cost(next) > maxMs) next = Math.min(maxD, D * 2);
+    if (spent + cost(next) > maxMs) break;
+    D = next;
     r = runTransient({ ...net, settings: { ...net.settings, duration: D } }, opt);
     spent += r.runtimeMs;
     why = runTooShort(r);

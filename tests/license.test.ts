@@ -3,7 +3,7 @@
 import { readFileSync } from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as ed from '@noble/ed25519';
-import { checkCode, machineHash, machineIdFrom, normaliseLicenceCode, normaliseMachineId, readCode } from '../src/license/core';
+import { canTestAirValves, checkCode, features, machineHash, machineIdFrom, normaliseLicenceCode, normaliseMachineId, readCode } from '../src/license/core';
 import { adminRoute, appRoute, type Ctx, type Store } from '../src/license/server/logic';
 import { memoryStore } from '../src/license/server/memoryStore';
 import { d1Store, type D1Like } from '../licence-server/src/d1Store';
@@ -131,6 +131,11 @@ async function suite(label: string, store: Store) {
   t(L('"Tell us" message stored'), fb[0].message === 'run stopped' && fb[0].level === 'problem');
 }
 
+{
+  const free = features('free'), pro = features('company');
+  t('Free plan: air valve surge test on own models up to 25 pipes, examples at any size', canTestAirValves(free, 25) && !canTestAirValves(free, 26) && canTestAirValves(free, 400, true));
+  t('Free plan: vessel sizing stays Pro; licensed tests any size', !free.protectionSizing && canTestAirValves(pro, 5000));
+}
 await suite('memory', memoryStore());
 await suite('sqlite/D1 schema', d1Store(sqliteD1()));
 

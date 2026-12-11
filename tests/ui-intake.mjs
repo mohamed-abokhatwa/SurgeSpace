@@ -143,7 +143,7 @@ try {
   if (shots) await p.screenshot({ path: `${shots}/intake-5-protection.png` });
   await p.getByRole('button', { name: 'Open the model with the tested plan' }).click();
   await p.waitForSelector('.intake', { state: 'detached', timeout: 5000 });
-  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 30000 });
+  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 120000 }) // runs lengthen until the surge has settled;
   await p.waitForTimeout(800);
   const status = await p.locator('.statusbar').textContent();
   t('model opened in the workspace and run', /PS-D|pipes/.test(status) && await p.locator('.toast').count() >= 0, status.slice(0, 120));

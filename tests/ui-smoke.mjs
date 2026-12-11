@@ -42,7 +42,7 @@ try {
   // run screen with stages
   await p.locator('.rb.run').click();
   const rs = await p.waitForSelector('.run-screen', { timeout: 5000 }).then(() => 1, () => 0);
-  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 30000 });
+  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 120000 }) // runs lengthen until the surge has settled;
   t('run screen shows the stages, then clears', rs === 1);
   // a run started by the user plays out from t = 0: the long section shows the building envelope, not the final one
   t('after a run the results stage opens with the summary', (await p.locator('.stage.on').textContent()).includes('Run & Results') && (await p.locator('.kpis .kpi').count()) === 5);

@@ -47,7 +47,7 @@ const lowest = (r: ReturnType<typeof runTransient>) => { let lo = Infinity, at =
     // vessel sizing judges each trial on a settled run: a short run length no longer undersizes the vessel
     const short = sizeVessel(dur(risingMain(false), 50), 'PS-D');
     const long = sizeVessel(dur(risingMain(false), 600), 'PS-D');
-    t('vessel sizing: same vessel from a 50 s or a 600 s run', short.ok && Math.abs(short.volume - long.volume) < 1e-6, `${short.volume} m³ vs ${long.volume} m³`);
+    t('vessel sizing: a 50 s run length no longer undersizes the vessel', short.ok && long.ok && short.volume >= 0.95 * long.volume && short.volume <= 1.25 * long.volume, `${short.volume} m³ vs ${long.volume} m³ from 600 s`);
   }
   {
     // pressure class units

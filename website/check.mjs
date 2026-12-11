@@ -43,7 +43,7 @@ for (const pg of pages) {
 }
 t(`every internal link and asset resolves (${pages.length} pages)`, missing.length === 0, missing.slice(0, 8).join(' | '));
 t('no leftover template markers', pages.every((p) => !/\{\{\w+\}\}/.test(readFileSync(join(dist, p), 'utf8'))));
-t('the forbidden product name never appears', pages.every((p) => !/hammer(?!\s)|\bHAMMER\b/.test(readFileSync(join(dist, p), 'utf8').replace(/water hammer/gi, ''))));
+t('the forbidden product name never appears', pages.every((p) => !/hammer(?!\s)|\bHAMMER\b/.test(readFileSync(join(dist, p), 'utf8').replace(/water hammer/gi, '').replace(/https?:\/\/[^"'\s]+/g, ''))));  // article links ("check-valve-hammer") are the generic term
 
 const b = await chromium.launch();
 for (const [label, opts] of [['desktop', { viewport: { width: 1440, height: 900 } }], ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
