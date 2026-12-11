@@ -188,7 +188,7 @@ Replace the run's operations (what happens during the surge run). Kinds: pump_tr
 
 ## set_run_settings
 
-Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
+Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -197,6 +197,8 @@ Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressu
 | `min_pressure_m` | number |  | Lowest allowed pressure, m |
 | `max_pressure_m` | number |  | Highest allowed pressure, m |
 | `unsteady_friction` | boolean |  | Unsteady friction |
+| `surge_pressure_dependent_demand` | boolean |  | Demands follow pressure (orifice law) during the surge run |
+| `gas_fraction` | number |  | Free gas void fraction at atmospheric pressure (e.g. 1e-7) |
 | `liquid` | string |  | Liquid name |
 | `site_elevation_m` | number |  | Site elevation above sea level, m |
 | `engine` | string (wave, rigid) |  | Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation) |
@@ -270,7 +272,7 @@ Run the extended-period simulation (daily operation: tank levels, pump cycling, 
 
 ## optimise_protection
 
-Least-cost surge protection by a genetic algorithm: chooses sizes (or none) for candidate air vessels and air valves — and optionally the pressure class or diameter of the pipes — so the pressure limits are met, judging every design with a full surge run. Without candidates it uses vessels at pump discharges and air valves at high points. Applies the best design. Takes from seconds to a few minutes.
+Least-cost surge protection by a genetic algorithm: chooses sizes (or none) for candidate air vessels and air valves — and optionally the pressure class or diameter of the pipes — so the pressure limits are met, judging every design with a full surge run. Without candidates it uses vessels at pump discharges and air valves at high points. The starting gas fraction of each vessel (25–80 %) is chosen too, and the run is lengthened until the slow swings are captured. Applies the best design. Takes from seconds to a few minutes.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -307,6 +309,14 @@ Keep the current model as a case and continue in a new named copy (e.g. "Power f
 | `name` | string | yes | Name of the new case |
 | `notes` | string |  | What the case represents |
 | `inherit` | boolean |  | Child case that inherits from the current one |
+
+## surge_from_time
+
+Surge run from a moment of the daily operation: makes a new case frozen at that time (tank levels, demands, pump and valve states from the extended-period run), with no patterns or controls. Then set the operation and run. Time as hours (e.g. 7.5) or clock "7:30".
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `time` | string | yes | Time of day: hours (7.5) or "HH:MM" |
 
 ## apply_health_fixes
 

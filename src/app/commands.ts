@@ -6,13 +6,13 @@ import { designChecks, pipeForces, sizeVessel, suggestAirValves, turbineSpeeds }
 import { EXAMPLES } from '../engine/cases';
 import { estimateInertia } from '../engine/hydraulics';
 import { solveSteady } from '../engine/steady';
-import { runTransient, type TransientResult } from '../engine/transient';
+import { runSettled, type TransientResult } from '../engine/transient';
 import { allEvents, area, defaultSettings, type Network, type NetNode, type SimpleControl, type TransientEvent } from '../engine/types';
 import { defaultEPS, runEPS, type EPSResult } from '../engine/eps';
-import { applyDesign, candidates, optimiseProtection, pipeCandidates, type Design, type OptVar } from '../engine/optimise';
+import { applyDesign, candidates, GAS_FRACTIONS, optimiseProtection, pipeCandidates, type Design, type OptVar } from '../engine/optimise';
 import { skeletonise } from '../engine/skeleton';
 import { rulesFromText } from '../engine/inp';
-import { addCase } from './cases';
+import { addCase, surgeFromTime } from './cases';
 import { runQuery } from './query';
 import { FLUIDS } from './catalogues';
 import { addLink, addPipe, deleteElements, insertOnPipe, renameElement, uniqueId, DEFAULTS, type ElRef } from './edit';
@@ -375,8 +375,8 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'set_run_settings', mutates: true,
-    description: `Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, liquid (${FLUIDS.map((f) => f.name).slice(0, 5).join(', ')}…), site_elevation_m.`,
-    params: obj({ duration_s: num('Simulation time, s'), friction: str('Friction method', ['DW', 'HW']), min_pressure_m: num('Lowest allowed pressure, m'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
+    description: `Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (${FLUIDS.map((f) => f.name).slice(0, 5).join(', ')}…), site_elevation_m.`,
+    params: obj({ duration_s: num('Simulation time, s'), friction: str('Friction method', ['DW', 'HW']), min_pressure_m: num('Lowest allowed pressure, m'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), surge_pressure_dependent_demand: bool('Demands follow pressure (orifice law) during the surge run'), gas_fraction: num('Free gas void fraction at atmospheric pressure (e.g. 1e-7)'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
     run: async (ctx, a) => {
       const net = ctx.getNet();
       const s = { ...net.settings };
@@ -390,6 +390,8 @@ export const COMMANDS: Command[] = [
       if (a.min_pressure_m !== undefined) s.minPressure = a.min_pressure_m;
       if (a.max_pressure_m !== undefined) s.maxPressure = a.max_pressure_m;
       if (a.unsteady_friction !== undefined) s.unsteadyFriction = a.unsteady_friction;
+      if (a.surge_pressure_dependent_demand !== undefined) s.pressureDependentDemand = !!a.surge_pressure_dependent_demand;
+      if (a.gas_fraction !== undefined) s.gasFraction = Math.max(0, a.gas_fraction);
       if (a.site_elevation_m !== undefined) s.siteElevation = a.site_elevation_m;
       if (a.liquid) s.fluid = FLUIDS.find((f) => f.name.toLowerCase() === String(a.liquid).toLowerCase()) ?? fail(`Unknown liquid. Choose from: ${FLUIDS.map((f) => f.name).join('; ')}.`);
       ctx.apply({ ...net, settings: s }, 'AI: run settings');
@@ -499,20 +501,21 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'optimise_protection', mutates: true,
-    description: 'Least-cost surge protection by a genetic algorithm: chooses sizes (or none) for candidate air vessels and air valves — and optionally the pressure class or diameter of the pipes — so the pressure limits are met, judging every design with a full surge run. Without candidates it uses vessels at pump discharges and air valves at high points. Applies the best design. Takes from seconds to a few minutes.',
+    description: 'Least-cost surge protection by a genetic algorithm: chooses sizes (or none) for candidate air vessels and air valves — and optionally the pressure class or diameter of the pipes — so the pressure limits are met, judging every design with a full surge run. Without candidates it uses vessels at pump discharges and air valves at high points. The starting gas fraction of each vessel (25–80 %) is chosen too, and the run is lengthened until the slow swings are captured. Applies the best design. Takes from seconds to a few minutes.',
     params: obj({ candidates: { type: 'array', items: obj({ node: str('Junction id'), kind: str('Device', ['vessel', 'airValve']), options: { type: 'array', items: { type: 'number' }, description: 'Sizes: vessel m³, air valve inflow diameter m; include 0 for none' } }, ['node', 'kind']) }, pipes: str('Also choose pipe pressure classes (class) or diameters (diameter)', ['none', 'class', 'diameter']) }),
     run: async (ctx, a) => {
       const net = ctx.getNet();
       const def = candidates(net);
-      const vars: OptVar[] = a.candidates?.length ? a.candidates.map((c: OptVar) => {
+      const vars: OptVar[] = a.candidates?.length ? a.candidates.flatMap((c: OptVar): OptVar[] => {
         if (!net.nodes.some((n) => n.id === c.node && n.kind === 'junction')) fail(`No junction "${c.node}".`);
-        return { node: c.node, kind: c.kind, options: c.options?.length ? [...new Set([0, ...c.options])].sort((x, y) => x - y) : def.find((d) => d.kind === c.kind)?.options ?? (c.kind === 'vessel' ? [0, 5, 10, 20, 40] : [0, 0.05, 0.1, 0.15]) };
+        const v: OptVar = { node: c.node, kind: c.kind, options: c.options?.length ? [...new Set([0, ...c.options])].sort((x, y) => x - y) : def.find((d) => d.kind === c.kind)?.options ?? (c.kind === 'vessel' ? [0, 5, 10, 20, 40] : [0, 0.05, 0.1, 0.15]) };
+        return c.kind === 'vessel' ? [v, { node: c.node, kind: 'vesselGas', options: GAS_FRACTIONS }] : [v];
       }) : def;
       if (a.pipes === 'class' || a.pipes === 'diameter') vars.push(...pipeCandidates(net, a.pipes));
       if (!vars.length) fail('No candidate locations: give candidates.');
       const r = ctx.optimise ? await ctx.optimise(vars) : optimiseProtection(net, { vars, population: 10, generations: 6 });
       ctx.apply(applyDesign(net, vars, r.best.genes), 'AI: optimised protection');
-      return { feasible: r.best.feasible, relative_cost: r2(r.best.cost, 1), lowest_pressure_m: r2(r.best.minP, 1), highest_vs_class_pct: r2(r.best.maxRatio * 100, 0), surge_runs: r.evaluations, design: vars.map((v, k) => ({ [v.pipes ? 'pipes' : 'node']: v.pipes ? v.pipes.join(', ') : v.node, choice: v.kind, size: v.options[r.best.genes[k]], unit: v.kind === 'vessel' ? 'm³' : v.kind === 'pipeClass' ? 'm (allowed pressure head)' : v.kind === 'pipeDiameter' ? 'm (internal diameter)' : 'm (inflow diameter)' })) };
+      return { feasible: r.best.feasible, relative_cost: r2(r.best.cost, 1), lowest_pressure_m: r2(r.best.minP, 1), highest_vs_class_pct: r2(r.best.maxRatio * 100, 0), surge_runs: r.evaluations, design: vars.map((v, k) => ({ [v.pipes ? 'pipes' : 'node']: v.pipes ? v.pipes.join(', ') : v.node, choice: v.kind, size: v.options[r.best.genes[k]], unit: v.kind === 'vessel' ? 'm³' : v.kind === 'vesselGas' ? 'gas fraction of the vessel volume at the steady pressure' : v.kind === 'pipeClass' ? 'm (allowed pressure head)' : v.kind === 'pipeDiameter' ? 'm (internal diameter)' : 'm (inflow diameter)' })) };
     },
   },
   {
@@ -553,6 +556,21 @@ export const COMMANDS: Command[] = [
       const c = n2.cases!.map((x) => (x.id === n2.activeCase && a.notes ? { ...x, notes: String(a.notes) } : x));
       ctx.apply({ ...n2, cases: c }, `AI: case ${a.name}`);
       return { cases: c.map((x) => x.name), active: a.name };
+    },
+  },
+  {
+    name: 'surge_from_time', mutates: true,
+    description: 'Surge run from a moment of the daily operation: makes a new case frozen at that time (tank levels, demands, pump and valve states from the extended-period run), with no patterns or controls. Then set the operation and run. Time as hours (e.g. 7.5) or clock "7:30".',
+    params: obj({ time: str('Time of day: hours (7.5) or "HH:MM"') }, ['time']),
+    run: async (ctx, a) => {
+      const raw = String(a.time).trim();
+      const m = /^(\d{1,3}):(\d{2})$/.exec(raw);
+      const h = m ? Number(m[1]) + Number(m[2]) / 60 : Number(raw);
+      if (!Number.isFinite(h) || h < 0) fail('Give the time as hours (7.5) or "HH:MM".');
+      const net = ctx.getNet();
+      const n2 = surgeFromTime(net, Math.round(h * 3600));
+      ctx.apply(n2, `AI: surge from ${raw}`);
+      return { case: n2.cases?.find((c) => c.id === n2.activeCase)?.name, water_levels_m: Object.fromEntries(n2.nodes.filter((x) => x.kind === 'reservoir' || !!x.tank).map((x) => [x.id, x.tank?.initialLevel ?? x.head])), pumps_running: n2.pumps.filter((p) => p.on !== false).map((p) => p.id) };
     },
   },
   {
@@ -606,7 +624,7 @@ export const COMMANDS: Command[] = [
     description: 'Find high points that need air valves and the smallest standard inflow size for each (engine runs). Does not change the model.',
     params: obj({}),
     run: async (ctx) => {
-      const s = ctx.suggestAirValves ? await ctx.suggestAirValves() : suggestAirValves(ctx.getNet(), runTransient(ctx.getNet(), { envelopeOnly: true }));
+      const s = ctx.suggestAirValves ? await ctx.suggestAirValves() : suggestAirValves(ctx.getNet(), runSettled(ctx.getNet(), { envelopeOnly: true }));
       return s.map((x) => ({ node: x.node, inflow_mm: r2(x.inDiameter * 1000, 0), min_pressure_with_valve_m: r2(x.minPressure, 1) }));
     },
   },
@@ -680,7 +698,7 @@ export function localContext(start: Network): CommandContext & { net: Network; l
     net: start, log: [] as string[], last: null as RunOutput | null,
     getNet: () => c.net,
     apply: (n: Network, label: string) => { c.net = n; c.last = null; c.log.push(label); },
-    run: async () => { const steady = solveSteady(c.net); const result = runTransient(c.net, { steady, frames: 300 }); c.last = { result, checks: designChecks(c.net, result) }; return c.last; },
+    run: async () => { const steady = solveSteady(c.net); const result = runSettled(c.net, { steady, frames: 300 }); c.last = { result, checks: designChecks(c.net, result) }; return c.last; },
     getRun: () => c.last,
     runEPS: async () => runEPS(c.net),
   };

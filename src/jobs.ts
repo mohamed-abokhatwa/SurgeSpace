@@ -1,7 +1,7 @@
 // Engine jobs, shared by the background worker and the main-thread fallback.
 import { designChecks, sizeVessel, suggestAirValves, uncertainty } from './engine/analysis';
 import { solveSteady } from './engine/steady';
-import { runTransient } from './engine/transient';
+import { runSettled } from './engine/transient';
 import type { Network } from './engine/types';
 import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
@@ -29,11 +29,11 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'progress', message: 'Steady state…', data: { stage: 'steady' } });
       const steady = solveSteady(req.net);
       post({ id: req.id, type: 'progress', message: 'Surge run…', data: { stage: 'surge', frac: 0, steadyMs: Date.now() - t0, iterations: steady.iterations, steadyHeads: Object.fromEntries(steady.heads) } });
-      const result = runTransient(req.net, { steady, frames: req.net.pipes.length <= 200 ? 1500 : 600, onProgress: (p) => post({ id: req.id, type: 'progress', message: `Surge run… ${Math.round(p.frac * 100)} %`, data: { stage: 'surge', frac: p.frac, t: p.t, duration: p.duration, nodeMax: p.nodeMax, nodeMin: p.nodeMin } }) });
+      const result = runSettled(req.net, { steady, frames: req.net.pipes.length <= 200 ? 1500 : 600, onProgress: (p) => post({ id: req.id, type: 'progress', message: `Surge run… ${Math.round(p.frac * 100)} %`, data: { stage: 'surge', frac: p.frac, t: p.t, duration: p.duration, nodeMax: p.nodeMax, nodeMin: p.nodeMin } }) });
       post({ id: req.id, type: 'progress', message: 'Design checks…', data: { stage: 'checks' } });
       post({ id: req.id, type: 'done', result, checks: designChecks(req.net, result) });
     } else if (req.type === 'uncertainty') {
-      const base = runTransient(req.net, { frames: 600 });
+      const base = runSettled(req.net, { frames: 600 });
       const u = uncertainty(req.net, base, (d, t) => post({ id: req.id, type: 'progress', message: `Uncertainty run ${d + 1} of ${t}…` }));
       post({ id: req.id, type: 'done', uncertainty: { ...u, runs: u.runs.map((r) => ({ label: r.label, maxHead: r.maxHead, minPressure: r.minPressure })) }, checks: designChecks(req.net, base, u.envelopes) });
     } else if (req.type === 'sizeVessel') {
@@ -55,7 +55,7 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       const study = designProtection(req.net, scenarios, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }) });
       post({ id: req.id, type: 'done', scenarios, study });
     } else if (req.type === 'airValves') {
-      const base = runTransient(req.net, { envelopeOnly: true });
+      const base = runSettled(req.net, { envelopeOnly: true });
       post({ id: req.id, type: 'done', airValves: suggestAirValves(req.net, base, (m) => post({ id: req.id, type: 'progress', message: m })) });
     } else if (req.type === 'avPlan') {
       post({ id: req.id, type: 'progress', message: 'Air valve plan: high points, grade changes, long runs, pump discharge…' });

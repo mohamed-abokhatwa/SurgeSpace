@@ -2,7 +2,7 @@
 // design report, and a run of each with the result that matters (worst high and low pressure, vapour cavities,
 // slams, failed checks). Pure functions: the same code runs in the app's worker and in the tests.
 import { designChecks, DEFAULT_CLASS, type Check } from '../../engine/results';
-import { runTransient, type TransientResult } from '../../engine/transient';
+import { runSettled, type TransientResult } from '../../engine/transient';
 import { solveSteady } from '../../engine/steady';
 import { allEvents, type Network, type TransientEvent } from '../../engine/types';
 
@@ -191,7 +191,7 @@ export function runScenarios(net: Network, scenarios: Scenario[], onProgress?: (
   return scenarios.map((sc, i) => {
     onProgress?.(i, scenarios.length, sc.name);
     const m = scenarioNet(net, sc);
-    const r = runTransient(m, { steady: solveSteady(m), envelopeOnly: true });
+    const r = runSettled(m, { steady: solveSteady(m), envelopeOnly: true }, { maxRuntimeMs: 20000 });
     return summarise(m, sc, r);
   });
 }

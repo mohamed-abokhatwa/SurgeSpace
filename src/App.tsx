@@ -21,8 +21,9 @@ import { fmtQ, setUnits, uLabel, toShow, useUnits } from './app/units';
 import { Properties } from './ui/Properties';
 import { OperationsPanel } from './ui/Operations';
 import { CasesPanel, addCase, syncActive } from './ui/Cases';
+import { surgeFromTime } from './app/cases';
 import { epsPipeColours, type EPSColour } from './ui/epsColours';
-import { clock, networkAt, type EPSResult } from './engine/eps';
+import { clock, type EPSResult } from './engine/eps';
 import type { GeoJSON } from './app/exchange';
 import { applyDir, setLang, tr, useLang } from './app/i18n';
 import type { Design, OptVar } from './engine/optimise';
@@ -432,19 +433,14 @@ export default function App() {
       const withCase = addCase(cur, 'Optimised protection');
       const { applyDesign } = await import('./engine/optimise');
       setProject({ ...applyDesign(cur, vars, best.genes), cases: withCase.cases, activeCase: withCase.activeCase }, 'Optimise protection');
-      const lines = vars.map((v, k) => { const x = v.options[best.genes[k]]; return v.kind === 'pipeClass' ? `Pipe ${v.node}: class ${x.toFixed(0)} m (PN${Math.round(x / 10.2)})` : v.kind === 'pipeDiameter' ? `Pipe ${v.node}: DN${Math.round(x * 1000)}` : `${v.kind === 'vessel' ? 'Air vessel' : 'Air valve'} at ${v.node}: ${x ? (v.kind === 'vessel' ? `${x} m³` : `DN${Math.round(x * 1000)}`) : 'none'}`; });
+      const lines = vars.map((v, k) => { const x = v.options[best.genes[k]]; if (v.kind === 'vesselGas') { const vk = vars.findIndex((y) => y.node === v.node && y.kind === 'vessel'); return vk >= 0 && vars[vk].options[best.genes[vk]] > 0 ? `Air vessel at ${v.node}: starts ${Math.round(x * 100)} % gas` : ''; } return v.kind === 'pipeClass' ? `Pipe ${v.node}: class ${x.toFixed(0)} m (PN${Math.round(x / 10.2)})` : v.kind === 'pipeDiameter' ? `Pipe ${v.node}: DN${Math.round(x * 1000)}` : `${v.kind === 'vessel' ? 'Air vessel' : 'Air valve'} at ${v.node}: ${x ? (v.kind === 'vessel' ? `${x} m³` : `DN${Math.round(x * 1000)}`) : 'none'}`; }).filter(Boolean);
       setToast([best.feasible ? `Least-cost design meeting the limits (${evaluations} surge runs), applied as case “Optimised protection”:` : `No design met all limits; the best found (${evaluations} surge runs) is applied as case “Optimised protection”:`, ...lines, `Lowest pressure ${best.minP.toFixed(1)} m; highest ${(best.maxRatio * 100).toFixed(0)} % of the pipe class. Press Run to see it.`]);
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   const epsRef = useRef(doEPS);
   epsRef.current = doEPS;
   const surgeAt = (t: number) => {
-    const cur = netRef.current;
-    const at = networkAt(cur, t);
-    // a case frozen at that moment: demands, levels and pump states of that hour (no patterns, so they apply once)
-    const frozen = { ...at, nodes: at.nodes.map((x) => { const y = { ...x }; delete y.pattern; return y; }), patterns: undefined, controls: undefined, eps: undefined, name: `${cur.name} · surge from ${clock(t)}` };
-    const withCase = addCase(cur, `Surge from ${clock(t)}`);
-    setProject({ ...frozen, cases: withCase.cases, activeCase: withCase.activeCase }, 'Surge from time');
+    setProject(surgeFromTime(netRef.current, t), 'Surge from time');
     openTab('profile');
     setToast([`New case “Surge from ${clock(t)}”: tank levels, demands and pump states of ${clock(t)}. Set the operation and press Run. The base case keeps the daily data.`]);
   };

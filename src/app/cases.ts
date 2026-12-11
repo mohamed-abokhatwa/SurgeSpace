@@ -4,6 +4,7 @@
 // flows into every child that has not changed that same property. In memory every case also carries its resolved
 // model, so it can be run and compared directly; the file stores only the differences for child cases.
 import type { CaseDiff, ModelCase, Network } from '../engine/types';
+import { clock, networkAt } from '../engine/eps';
 
 type Model = Omit<Network, 'cases' | 'activeCase'>;
 const strip = (n: Network): Model => { const { cases: _c, activeCase: _a, ...m } = n; void _c; void _a; return structuredClone(m); };
@@ -147,4 +148,13 @@ export function deleteCase(n: Network, id: string): Network {
   cases = resolveCases(cases);
   if (id === n.activeCase) return { ...structuredClone(cases[0].model), cases, activeCase: cases[0].id } as Network;
   return { ...n, cases };
+}
+
+/** A new case frozen at time t (s) of the daily operation: tank levels, demands and pump and valve states of that
+ *  moment, with no patterns or controls, so they apply once. The base case keeps the daily data. */
+export function surgeFromTime(cur: Network, t: number): Network {
+  const at = networkAt(cur, t);
+  const frozen = { ...at, nodes: at.nodes.map((x) => { const y = { ...x }; delete y.pattern; return y; }), patterns: undefined, controls: undefined, eps: undefined, name: `${cur.name} · surge from ${clock(t)}` };
+  const withCase = addCase(cur, `Surge from ${clock(t)}`);
+  return { ...frozen, cases: withCase.cases, activeCase: withCase.activeCase };
 }

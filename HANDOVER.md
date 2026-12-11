@@ -116,6 +116,27 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Store package with these fixes: Desktop builds run 14 → `SurgeSpace_3.0.14.0.msix` (store-builds branch). Upload
   that one instead of 3.0.12.0 in the draft submission (run 13 was cancelled).
 
+## 1h. Engineer review and worked-example findings (Dec 2026)
+- First review (753b711): active PRV/PSV with feed-forward + PI (no creep at zero flow); pipe forces from every time
+  step (`env.force`); check valve fields in `schema.ts checkFields`; size-aware `cavityThreshold`; uncertainty adds
+  half time step, quasi-steady friction and free gas ÷10 when the column separates (`tests/collapse.test.ts`).
+- Run length (`transient.ts`): `settle` in the result (last growth of the extremes, device extremes, vessel/tank swing
+  = two turning points or stopped moving, air left); `runTooShort`, `runSettled` (doubles up to 1800 s within 60 s of
+  runtime), `withDuration` (only lengthens). Used by jobs (run, uncertainty, air valves), commands, airValvePlan,
+  autopilot scenarios/protect, `sizeVessel`, `suggestAirValves`, `optimiseProtection`.
+- Examples: rising main tank level 155 m → 499.5 L/s at the 74 m duty point (was 531.8 L/s), 240 s, and its vessel
+  30 → 50 m³ (25 m³ gas): with a run long enough for the air at HP2600 to leave, 30 m³ gave −10 m at 130 s (the
+  sizing finds 51.5 m³); town 160 s;
+  hydro stays 120 s (lengthened to 960 s when run). Wizard / planner: pump trips at least 120 s.
+- Pressure class: `intake.ts parseClass` (unit from the key or text; bare numbers read as PN only when a standard
+  rating, with a trace note); CSV import takes the unit from the column header.
+- Optimiser: `vesselGas` variable (GAS_FRACTIONS), settled runs with a growing run length, polish until no change
+  (tries removal and one size down, every gas fraction), final re-check at the final length.
+- Script fields: valve `control_type`, `control_active`, `control_response_s`, `control_stroke_s`; `check_valve_bore_mm`;
+  `set_run_settings surge_pressure_dependent_demand, gas_fraction`; command `surge_from_time` (`app/cases.ts
+  surgeFromTime`, also used by the EPS panel). PE100 catalogue note points to the viscoelastic wall.
+- Tests: `tests/findings.test.ts`.
+
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
 first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:

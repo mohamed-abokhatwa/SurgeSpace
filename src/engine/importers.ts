@@ -86,6 +86,9 @@ export function importTables(nodesText: string, pipesText: string): TableImport 
     const ca = col(h, 'wavespeed', 'celerity', 'a', 'wave');
     const cc = col(h, 'class', 'pressureclass', 'pn', 'rating');
     if (cf < 0 || cto < 0 || cdia < 0) throw new Error('Pipes table needs "from", "to" and "diameter" columns.');
+    // unit of the class column from its header: "PN" or "bar" → bar, "m" → metres of head, else by value
+    const ch = cc >= 0 ? h[cc].toLowerCase() : '';
+    const clsUnit = /bar|^\s*pn\b/.test(ch) ? 'bar' : /\(\s*m\s*\)|\[\s*m\s*\]|_m\b|metre|meter|head/.test(ch) ? 'm' : 'guess';
     pt.slice(1).forEach((r, k) => {
       if (!r[cf] || !r[cto]) return;
       let L = num(r[cl]);
@@ -98,10 +101,10 @@ export function importTables(nodesText: string, pipesText: string): TableImport 
       pipes.push({
         id: r[ci] || `P${k + 1}`, from: r[cf], to: r[cto], length: L, diameter: num(r[cdia]) / 1000,
         roughness: Number.isFinite(num(r[cr])) ? num(r[cr]) : 0.1, wavespeed: Number.isFinite(num(r[ca])) ? num(r[ca]) : 1000,
-        ...(Number.isFinite(cls) ? { pressureClass: cls > 0 && cls < 60 ? cls * 10.2 : cls } : {}),
+        ...(Number.isFinite(cls) ? { pressureClass: clsUnit === 'bar' || (clsUnit === 'guess' && cls > 0 && cls < 60) ? cls * 10.2 : cls } : {}),
       });
     });
-    if (cc >= 0) notes.push('Pressure class values below 60 were read as bar (PN) and converted to metres of head.');
+    if (cc >= 0) notes.push(clsUnit === 'bar' ? 'Pressure classes read as bar (PN) and converted to metres of head.' : clsUnit === 'm' ? 'Pressure classes read as metres of head.' : `The pressure class column "${h[cc]}" names no unit: values below 60 were read as bar (PN) and converted to metres of head, others as metres. Name the column "class (m)" or "PN (bar)" to set the unit.`);
     if (ca < 0) notes.push('No wave speed column: 1000 m/s used for all pipes.');
   }
   return { nodes, pipes, notes };

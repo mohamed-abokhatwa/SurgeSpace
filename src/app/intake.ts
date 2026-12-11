@@ -336,10 +336,10 @@ export interface BuildBasis { curve?: [number, number][]; profile: [number, numb
 export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name: string }[]): BuildBasis {
   const trace: BuildBasis['trace'] = [];
   const name = (e: Evidence) => `${docs.find((d) => d.id === e.source.doc)?.name ?? 'document'}${e.source.page ? `, page ${e.source.page}` : ''}${e.source.cell ? `, ${e.source.cell}` : ''}`;
-  const pick = <T,>(what: string, t: EvType, keys: string[], gapId: string, conv: (v: number | string) => T, fallback: T, unit = ''): T => {
-    for (const e of acc(ev)) if (e.type === t) for (const k of keys) if (e.values[k] !== undefined && e.values[k] !== '') { const v = conv(e.values[k]); trace.push({ what, value: `${v}${unit}`, from: name(e) }); return v; }
+  const pick = <T,>(what: string, t: EvType, keys: string[], gapId: string, conv: (v: number | string, key: string) => T, fallback: T, unit = ''): T => {
+    for (const e of acc(ev)) if (e.type === t) for (const k of keys) if (e.values[k] !== undefined && e.values[k] !== '') { const v = conv(e.values[k], k); trace.push({ what, value: `${v}${unit}`, from: name(e) }); return v; }
     const g = gaps.find((x) => x.id === gapId), v = gapValue(g);
-    if (v !== undefined && v !== '' && v !== 'estimate' && v !== 'estimate (Thorley)') { const c = conv(v); trace.push({ what, value: `${c}${unit}`, from: g!.status === 'assumed' ? 'assumed (typical value)' : 'entered by the engineer' }); return c; }
+    if (v !== undefined && v !== '' && v !== 'estimate' && v !== 'estimate (Thorley)') { const c = conv(v, 'gap'); trace.push({ what, value: `${c}${unit}`, from: g!.status === 'assumed' ? 'assumed (typical value)' : 'entered by the engineer' }); return c; }
     trace.push({ what, value: `${fallback}${unit}`, from: 'assumed (default)' });
     return fallback;
   };
@@ -360,7 +360,13 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
   if (end) { endLevel = lv(end); trace.push({ what: 'End water level', value: `${endLevel} m`, from: name(end) }); } else { const g = gaps.find((x) => x.id === 'endLevel'); const v = gapValue(g); endLevel = Number(v ?? (profile[profile.length - 1]?.[1] ?? 0) + 2); trace.push({ what: 'End water level', value: `${endLevel} m`, from: v !== undefined ? 'entered by the engineer' : 'assumed (default)' }); }
   const diameterMm = pick('Internal diameter', 'pipe', ['diameter_mm'], 'diameter', N, 300, ' mm');
   const material = pick('Material', 'pipe', ['material'], 'material', String, 'Ductile iron');
-  const classM = pick('Pressure class', 'pipe', ['class_m', 'class_bar', 'class'], 'class', (v) => { const x = N(String(v).replace(/[^0-9.]/g, '')); return x > 0 && x <= 64 ? Math.round(x * 10.197) : x || 163; }, 163, ' m');
+  let classNote = '';
+  const classM = pick('Pressure class', 'pipe', ['class_m', 'class_bar', 'class'], 'class', (v, key) => {
+    const r = parseClass(v, key);
+    classNote = r.note;
+    return r.m;
+  }, 163, ' m');
+  if (classNote) { const t = [...trace].reverse().find((x) => x.what === 'Pressure class'); if (t) t.value += ` (${classNote})`; }
   const flowLps = (() => {
     const d = first(ev, 'design', 'design_flow_lps');
     if (d !== undefined) { const e = acc(ev).find((x) => x.type === 'design' && x.values.design_flow_lps !== undefined)!; trace.push({ what: 'Design flow', value: `${d} L/s`, from: name(e) }); return N(d); }
@@ -546,3 +552,21 @@ export function chainageAt(net: Network, ch: Map<string, number>, at: { node: st
   return a <= b ? a + at.s : a - at.s;
 }
 export type { Network };
+
+/** Pressure class as allowed pressure head (m). The unit comes from the field name (class_m, class_bar) or the
+ *  engineer's answer (asked in bar), else from the text ("PN16", "16 bar", "160 m"). A bare number is read as bar
+ *  only when it is a standard PN rating, and the note says so; any other bare number is read as metres. */
+export function parseClass(v: number | string, key = 'class'): { m: number; note: string } {
+  const text = String(v).trim();
+  const x = Number(text.replace(/,/g, '.').replace(/[^0-9.]/g, ''));
+  if (!(x > 0)) return { m: 163, note: 'unreadable, PN16 assumed' };
+  const bar = (b: number, note = '') => ({ m: Math.round(b * 10.197), note });
+  if (key === 'class_m') return { m: Math.round(x), note: '' };
+  if (key === 'class_bar') return bar(x);
+  if (/\bPN\b|PN\s*\d|\bbar\b/i.test(text)) return bar(x);
+  if (/\d\s*m\b|metre|meter|mwc|m\s*head/i.test(text)) return { m: Math.round(x), note: '' };
+  if (key === 'gap') return bar(x);
+  const PN = [2.5, 4, 6, 10, 12.5, 16, 20, 25, 32, 40, 64];
+  if (PN.includes(x)) return bar(x, `"${text}" has no unit: read as PN${x} (${x} bar)`);
+  return { m: Math.round(x), note: `"${text}" has no unit: read as metres of head` };
+}

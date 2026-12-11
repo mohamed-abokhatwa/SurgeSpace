@@ -56,6 +56,7 @@ function checkFields<T>(get: (e: T) => CV | undefined, put: (e: T, s: CV) => T, 
     { key: 'check_valve_delay_s', label: 'Non-return valve: delay', type: 'number', unit: 's', ...pos, advanced: true, help: 'Delay from flow reversal to the start of closure (delay closure).', get: (e) => get(e)?.delay, set: (e, v) => upd(e, (c) => ({ ...c, delay: n(v) })) },
     { key: 'check_valve_close_s', label: 'Non-return valve: closing time', type: 'number', unit: 's', ...pos, advanced: true, help: 'Time the disc takes to close once it starts (0 = instant).', get: (e) => get(e)?.closeTime, set: (e, v) => upd(e, (c) => ({ ...c, closeTime: n(v) })) },
     { key: 'check_valve_reverse_velocity_mps', label: 'Non-return valve: reverse velocity', type: 'number', unit: 'm/s', ...pos, advanced: true, help: 'Reverse velocity at which the disc closes (velocity closure).', get: (e) => get(e)?.reverseVelocity, set: (e, v) => upd(e, (c) => ({ ...c, reverseVelocity: n(v) })) },
+    { key: 'check_valve_bore_mm', label: 'Non-return valve: bore', type: 'number', unit: 'mm', ...pos, advanced: true, help: 'Valve bore for the disc dynamics and the dynamic curve (0 = the pipe, valve or pump discharge diameter).', get: (e) => (has(e) ? (get(e)?.diameter ?? 0) * 1000 : undefined), set: (e, v) => upd(e, (c) => ({ ...c, diameter: n(v) > 0 ? n(v) / 1000 : undefined })) },
     { key: 'check_valve_open_head_m', label: 'Non-return valve: opening head', type: 'number', unit: 'm', ...pos, advanced: true, help: 'Head difference needed to open it again.', get: (e) => get(e)?.openHead, set: (e, v) => upd(e, (c) => ({ ...c, openHead: n(v) })) },
   ];
 }
@@ -92,13 +93,18 @@ export const PUMP_FIELDS: FieldDef<Pump>[] = [
   ...checkFields<Pump>((e) => e.checkSpec, (e, c) => ({ ...e, checkSpec: c }), (e) => !!e.checkValve),
 ];
 
+const needControl = (e: Valve) => { if (!e.control) throw new Error('this valve holds no set point: set control_type first'); return e.control; };
 export const VALVE_FIELDS: FieldDef<Valve>[] = [
   { key: 'label', label: 'Label', type: 'string', help: 'Free text.', get: (e) => e.label ?? '', set: (e, v) => ({ ...e, label: String(v) || undefined }) },
   { key: 'diameter_mm', label: 'Diameter', type: 'number', unit: 'mm', q: 'diameter', min: 1, help: 'Valve bore.', get: (e) => e.diameter * 1000, set: (e, v) => ({ ...e, diameter: n(v) / 1000 }) },
   { key: 'k_open', label: 'Loss coefficient open', type: 'number', ...pos, help: 'K fully open, on the bore velocity.', get: (e) => e.k0, set: (e, v) => ({ ...e, k0: n(v) }) },
   { key: 'opening', label: 'Initial stroke', type: 'number', min: 0, max: 1, help: 'Stroke in the steady state (0 shut, 1 open).', get: (e) => e.opening, set: (e, v) => ({ ...e, opening: n(v) }) },
   { key: 'characteristic', label: 'Characteristic', type: 'enum', options: ['area', 'gate', 'globe', 'ball', 'butterfly', 'needle'], help: 'How flow area follows the stroke.', get: (e) => e.law ?? 'area', set: (e, v) => ({ ...e, law: v as Valve['law'] }) },
-  { key: 'set_point', label: 'Set point', type: 'number', help: 'PRV/PSV: pressure head in m; FCV: flow in L/s.', get: (e) => (e.control ? (e.control.type === 'FCV' ? e.control.set * 1000 : e.control.set) : undefined), set: (e, v) => (e.control ? { ...e, control: { ...e.control, set: e.control.type === 'FCV' ? n(v) / 1000 : n(v) } } : e) },
+  { key: 'set_point', label: 'Set point', type: 'number', help: 'PRV/PSV: pressure head in m; FCV: flow in L/s.', get: (e) => (e.control ? (e.control.type === 'FCV' ? e.control.set * 1000 : e.control.set) : undefined), set: (e, v) => { const c = needControl(e); return { ...e, control: { ...c, set: c.type === 'FCV' ? n(v) / 1000 : n(v) } }; } },
+  { key: 'control_type', label: 'Control', type: 'enum', options: ['none', 'PRV', 'PSV', 'FCV'], help: 'Holds a set point: PRV = downstream pressure, PSV = upstream pressure, FCV = flow (then give set_point).', get: (e) => e.control?.type ?? 'none', set: (e, v) => (v === 'none' || !v ? { ...e, control: undefined } : { ...e, control: { ...e.control, type: v as 'PRV', set: e.control && (e.control.type === 'FCV') === (v === 'FCV') ? e.control.set : v === 'FCV' ? 0.05 : 30 } }) },
+  { key: 'control_active', label: 'Control acts in the surge run', type: 'boolean', help: 'true = keeps controlling during the surge run with the response below; false = locked at its steady opening.', get: (e) => (e.control ? !!e.control.active : undefined), set: (e, v) => ({ ...e, control: { ...needControl(e), active: v ? true : undefined } }) },
+  { key: 'control_response_s', label: 'Control response time', type: 'number', unit: 's', ...pos, advanced: true, help: 'Time constant of the valve response in the surge run (default 3 s).', get: (e) => (e.control ? e.control.responseTime ?? 3 : undefined), set: (e, v) => ({ ...e, control: { ...needControl(e), responseTime: n(v) } }) },
+  { key: 'control_stroke_s', label: 'Control fastest stroke', type: 'number', unit: 's', ...pos, advanced: true, help: 'Fastest full stroke, closed to open, in the surge run (default 20 s).', get: (e) => (e.control ? e.control.strokeTime ?? 20 : undefined), set: (e, v) => ({ ...e, control: { ...needControl(e), strokeTime: n(v) } }) },
   { key: 'check_valve', label: 'Non-return valve', type: 'boolean', help: 'The valve also closes on reverse flow.', get: (e) => !!e.check, set: (e, v) => ({ ...e, check: v ? true : undefined }) },
   ...checkFields<Valve>((e) => e.checkSpec, (e, c) => ({ ...e, checkSpec: c }), (e) => !!e.check),
 ];

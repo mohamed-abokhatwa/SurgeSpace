@@ -106,7 +106,9 @@ try {
   await p.locator('.menu-btn', { hasText: /^File$/ }).click();
   await p.locator('.menu-item', { hasText: 'Open example' }).hover();
   await p.locator('.menu-item', { hasText: 'Town supply' }).click();
-  await p.waitForTimeout(1500);
+  // the example runs on opening (until its vessel has swung back) and then opens the results: wait for it
+  await p.waitForFunction(() => [...document.querySelectorAll('.statusbar .sb-btn')].some((b) => /Run OK/.test(b.textContent ?? '')), null, { timeout: 60000 });
+  await p.waitForTimeout(500);
   await p.locator('.stage', { hasText: 'Operate' }).click();
   await p.locator('.dtab', { hasText: 'Daily operation' }).click();
   await p.getByRole('button', { name: /^Run \d+ h$/ }).click();

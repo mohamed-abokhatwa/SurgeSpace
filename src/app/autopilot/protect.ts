@@ -4,7 +4,7 @@
 import { sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
-import { runTransient } from '../../engine/transient';
+import { runSettled } from '../../engine/transient';
 import type { Network, TransientEvent } from '../../engine/types';
 import { applyAirValvePlan, planAirValves, testAirValvePlan } from '../airValvePlan';
 import { deviceDefaults } from '../elements';
@@ -235,7 +235,7 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
   if (best) {
     say(`Recommended: ${best.name}. Checking it against uncertain inputs (wave speed, closure time, inertia)…`);
     const gNet = scenarioNet(best.net, best.events?.[gov.id] ? { ...gov, events: best.events[gov.id] } : gov);
-    const r0 = runTransient(gNet, { steady: solveSteady(gNet), envelopeOnly: true });
+    const r0 = runSettled(gNet, { steady: solveSteady(gNet), envelopeOnly: true });
     const u = uncertainty(gNet, r0);
     let minP = Infinity, maxRatio = 0;
     for (const e of u.envelopes) {

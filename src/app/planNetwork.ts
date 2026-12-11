@@ -530,7 +530,9 @@ export function finishPlanNetwork(net: Network, roles: Record<string, EndRole>, 
   else if (n.valves.some((v) => !v.check)) { const v0 = n.valves.find((v) => !v.check)!; n = { ...n, valves: n.valves.map((v) => (v === v0 ? { ...v, opening: 1 } : v)), event: { kind: 'valveClose', targets: [v0.id], start: 1, duration: 30 } }; notes.push(`Operation: valve ${v0.id} closes in 30 s`); }
   else notes.push('No pump or valve on the drawing: set the operation to analyse under Operations');
   const L = n.pipes.reduce((s2, p) => s2 + p.length, 0), aMin = Math.min(...n.pipes.map((p) => p.wavespeed));
-  const dur = Math.max(30, Math.min(600, Math.ceil(((4 * Math.min(L, 20000)) / aMin + 30) / 10) * 10));
+  // several wave periods; after a pump trip at least 2 minutes for a vessel's return swing and air leaving the high
+  // points (every run is lengthened further when the surge has not settled)
+  const dur = Math.max(n.pumps.length ? 120 : 30, Math.min(600, Math.ceil(((4 * Math.min(L, 20000)) / aMin + 30) / 10) * 10));
   n = { ...n, settings: { ...n.settings, duration: dur } };
   notes.push(`Run ${dur} s`);
   return { net: n, notes };

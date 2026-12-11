@@ -41,15 +41,16 @@ if (process.argv.includes('--update') || !existsSync(FILE)) {
   process.exit(0);
 }
 const base = JSON.parse(readFileSync(FILE, 'utf8')) as Record<string, Rec>;
+const LIMIT = process.argv.includes('--all') ? Infinity : 25;
 let bad = 0, n = 0;
 for (const [ex, rec] of Object.entries(base)) {
   for (const [k, v] of Object.entries(rec)) {
     n++;
     const now = out[ex]?.[k];
     const tol = k.includes('flow') || k.includes('Gas') ? Math.max(TOL, Math.abs(v) * 1e-4) : TOL;
-    if (now === undefined || !(Math.abs(now - v) <= tol)) { bad++; if (bad <= 25) console.log(`CHANGED ${ex} ${k}: ${v} → ${now}`); }
+    if (now === undefined || !(Math.abs(now - v) <= tol)) { bad++; if (bad <= LIMIT) console.log(`CHANGED ${ex} ${k}: ${v} → ${now}`); }
   }
-  for (const k of Object.keys(out[ex] ?? {})) if (!(k in rec)) { bad++; if (bad <= 25) console.log(`NEW ${ex} ${k}`); }
+  for (const k of Object.keys(out[ex] ?? {})) if (!(k in rec)) { bad++; if (bad <= LIMIT) console.log(`NEW ${ex} ${k}`); }
 }
 console.log(bad ? `\n${bad} of ${n} baseline values changed` : `\nall ${n} baseline values unchanged`);
 process.exit(bad ? 1 : 0);

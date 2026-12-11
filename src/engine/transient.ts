@@ -74,6 +74,9 @@ export interface TransientResult {
   steady: { heads: Record<string, number>; flows: Record<string, number> };
   warnings: string[];
   runtimeMs: number;
+  /** Whether the run was long enough: when the highest or lowest pressure (anywhere) last grew by a meaningful step,
+   *  when each vessel and tank last reached a new extreme, and the air still in the pipe at the end. */
+  settle?: { tLastExtreme: number; tLastDevice: number; airLeft: number; maxAir: number; duration: number; swingOpen?: number; airLeaving?: number };
 }
 
 export interface RunOptions {
@@ -669,6 +672,24 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
     return Math.max(0, Math.min(1, e.open + d));
   };
 
+  // run-length check: the last time the extremes grew (pressure anywhere, vessels, tanks)
+  let gMaxP = -Infinity, gMinP = Infinity, tLastExtreme = 0, tLastDevice = 0;
+  // a vessel or tank has finished its swing when it has turned twice (out to its first extreme, back through its
+  // return extreme — the return swing often sets the highest pressure at the pumps), or when it has stopped moving
+  // by the end of the run (an overdamped one drifts to its new level without turning back)
+  const swing = new Map<string, { v0: number; amp: number; dir: number; ext: number; turns: number; v: number; v90?: number; scale: number }>();
+  const swingStep = (key: string, v0: number, v: number, scale: number, t: number) => {
+    let sw = swing.get(key);
+    if (!sw) { sw = { v0, amp: 0, dir: 0, ext: v0, turns: 0, v, scale }; swing.set(key, sw); }
+    sw.v = v;
+    sw.amp = Math.max(sw.amp, Math.abs(v - sw.v0));
+    const h = Math.max(1e-3 * scale, 0.1 * sw.amp);
+    if (sw.dir === 0) { if (Math.abs(v - sw.v0) > h) { sw.dir = Math.sign(v - sw.v0); sw.ext = v; } }
+    else if ((v - sw.ext) * sw.dir > 0) sw.ext = v;
+    else if (Math.abs(v - sw.ext) > h) { sw.turns++; sw.dir = -sw.dir; sw.ext = v; }
+    if (sw.v90 === undefined && t >= 0.9 * st.duration) sw.v90 = v;
+  };
+  const swingOpen = () => [...swing.values()].filter((w) => w.amp > 1e-3 * w.scale && w.turns < 2 && Math.abs(w.v - (w.v90 ?? w.v0)) > 0.01 * w.amp).length;
   // ── node residual pieces ───────────────────────────────────────────────
   const Sc = new Float64Array(NN);
   const Sb = new Float64Array(NN);
@@ -1100,9 +1121,11 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
 
   const prog = opt.onProgress ? { every: Math.max(1, Math.floor(steps / 50)), max: Float32Array.from(Hn), min: Float32Array.from(Hn) } : null;
   let huBuf = new Float64Array(16);
+  let air90 = -1;
   for (let step = 1; step <= steps; step++) {
     const t = step * dt;
     tNow = t;
+    if (air90 < 0 && t >= 0.9 * st.duration) air90 = airv.reduce((sum, a) => sum + (a ? a.V : 0), 0);
     // events
     elements.forEach((e) => {
       const ev = e.kind === 'pump' ? pumpEv.get(e.ids[0]) : undefined;
@@ -1269,6 +1292,8 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
         Vg = Math.min(Vg, vs.VgMax);
         vs.Vg = Math.max(Vg, 1e-6);
         vs.Qs = q;
+        if (vs.Vg < vs.minGas - 1e-3 * vs.cfg.volume || vs.Vg > vs.maxGas + 1e-3 * vs.cfg.volume) tLastDevice = t;
+        swingStep(`v${i}`, vs.Vg0, vs.Vg, vs.cfg.volume, t);
         vs.minGas = Math.min(vs.minGas, vs.Vg);
         vs.maxGas = Math.max(vs.maxGas, vs.Vg);
       }
@@ -1294,6 +1319,8 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
         tk.z = Math.max(z, tk.cfg.bottomElev);
         tk.As = tk.areaAt(tk.z);
         tk.Qt = q;
+        if (tk.z < tk.minZ - 0.01 || tk.z > tk.maxZ + 0.01) tLastDevice = t;
+        if (!tk.oneWay) swingStep(`t${i}`, tk.z, tk.z, 10, t);
         tk.minZ = Math.min(tk.minZ, tk.z);
         tk.maxZ = Math.max(tk.maxZ, tk.z);
       }
@@ -1421,8 +1448,8 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
       const env = p.env;
       for (let i = 0; i <= N; i++) {
         const h = p.H[i];
-        if (h > env.hMax[i]) { env.hMax[i] = h; env.tMax[i] = t; }
-        if (h < env.hMin[i]) { env.hMin[i] = h; env.tMin[i] = t; }
+        if (h > env.hMax[i]) { env.hMax[i] = h; env.tMax[i] = t; const pr = h - p.z[i]; if (pr > gMaxP + 0.05) { if (gMaxP > -Infinity) tLastExtreme = t; gMaxP = pr; } }
+        if (h < env.hMin[i]) { env.hMin[i] = h; env.tMin[i] = t; const pr = h - p.z[i]; if (pr < gMinP - 0.05) { if (gMinP < Infinity) tLastExtreme = t; gMinP = pr; } }
         if (p.V[i] > env.cavMax[i]) env.cavMax[i] = p.V[i];
       }
       // pipe forces at every step (a short pulse between two saved frames is still caught)
@@ -1533,7 +1560,44 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
     steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries(steady.flows) },
     warnings,
     runtimeMs: performance.now() - t0,
+    settle: { swingOpen: swingOpen(), airLeaving: Math.abs(air90 - airv.reduce((sum, a) => sum + (a ? a.V : 0), 0)), tLastExtreme, tLastDevice, airLeft: airv.reduce((sum, a) => sum + (a ? a.V : 0), 0), maxAir: airv.reduce((m, a) => Math.max(m, a ? a.maxAir : 0), 0), duration: st.duration },
   };
+}
+
+/** Why a run is too short to trust (empty = long enough): the extremes were still growing near the end, a vessel or
+ *  tank had not finished its swing, or air was still being expelled at an air valve. */
+export function runTooShort(r: TransientResult): string[] {
+  const s = r.settle;
+  if (!s) return [];
+  const out: string[] = [];
+  const late = 0.75 * s.duration;
+  if (s.tLastExtreme > late) out.push(`the highest or lowest pressure was still growing at ${s.tLastExtreme.toFixed(0)} s`);
+  if (s.tLastDevice > late) out.push(`a vessel or tank was still reaching new levels at ${s.tLastDevice.toFixed(0)} s`);
+  if (s.swingOpen) out.push(`${s.swingOpen === 1 ? 'a vessel or tank had' : `${s.swingOpen} vessels or tanks had`} not swung back yet`);
+  // air in the pipe matters while it is still moving in or out (a pocket held behind a closed valve does not change)
+  if (s.airLeft > Math.max(1e-3, 0.02 * s.maxAir) && (s.airLeaving === undefined || s.airLeaving > Math.max(1e-4, 0.01 * s.maxAir))) out.push(`${(s.airLeft * 1000).toFixed(0)} L of air was still in the pipe`);
+  return out;
+}
+
+/** Run, and lengthen the run (doubling, up to `maxDuration`) until it is long enough: the slow parts of a surge (an air
+ *  pocket expelled through a small orifice, a vessel's return swing, a surge tank's oscillation) can bring the
+ *  lowest or highest pressure long after the first waves. The result says by how much the run was lengthened. */
+export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?: number; maxRuntimeMs?: number } = {}): TransientResult {
+  const maxD = o.maxDuration ?? 1800, maxMs = o.maxRuntimeMs ?? 60000;
+  let D = net.settings.duration, spent = 0;
+  let r = runTransient(net, opt);
+  spent += r.runtimeMs;
+  let why = runTooShort(r);
+  const first = why.slice();
+  while (why.length && D < maxD && spent + 2.2 * r.runtimeMs < maxMs) {
+    D = Math.min(maxD, D * 2);
+    r = runTransient({ ...net, settings: { ...net.settings, duration: D } }, opt);
+    spent += r.runtimeMs;
+    why = runTooShort(r);
+  }
+  if (D > net.settings.duration) r.warnings.unshift(`Run lengthened from ${net.settings.duration} s to ${D} s because ${first.join(' and ')}. Set this length in Run Setup to keep it.`);
+  if (why.length) r.warnings.unshift(`The run may still be too short: ${why.join(' and ')}. Lengthen it in Run Setup.`);
+  return r;
 }
 
 /** Change of reservoir head from its steady level at time t. Starts at zero, so the steady state is unchanged. */
@@ -1549,3 +1613,6 @@ export function schedHead(s: import('./types').HeadSchedule, t: number): number 
   for (let k = 1; k < tb.length; k++) if (t <= tb[k][0]) { const [t0, h0] = tb[k - 1], [t1, h1] = tb[k]; return h0 + ((h1 - h0) * (t - t0)) / Math.max(t1 - t0, 1e-12); }
   return tb[tb.length - 1][1];
 }
+
+/** The model with a run length of at least `d` seconds (none: unchanged). */
+export const withDuration = (net: Network, d: number | undefined): Network => (d && d > net.settings.duration ? { ...net, settings: { ...net.settings, duration: d } } : net);

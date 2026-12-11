@@ -3,10 +3,10 @@
 // at the least cost. Every candidate design is judged by
 // a full surge run, so the answer respects column separation, device interaction and the real network.
 import { solveSteady } from './steady';
-import { runTransient } from './transient';
+import { runSettled, withDuration } from './transient';
 import type { Network } from './types';
 
-export type DeviceKind = 'vessel' | 'airValve' | 'pipeClass' | 'pipeDiameter';
+export type DeviceKind = 'vessel' | 'vesselGas' | 'airValve' | 'pipeClass' | 'pipeDiameter';
 export interface OptVar {
   /** Junction id (devices) or a label for a pipe group (pipe variables). */
   node: string;
@@ -14,7 +14,8 @@ export interface OptVar {
   /** Pipes set together by a pipe variable. */
   pipes?: string[];
   /** Choices: vessel volume m³, air valve inflow diameter m (0 = no device); pipe class as allowed pressure head m;
-   *  pipe internal diameter m. */
+   *  pipe internal diameter m; vessel gas fraction at the steady pressure (vesselGas, paired with the vessel at the
+   *  same node). */
   options: number[];
 }
 export interface OptimiseOptions {
@@ -37,6 +38,7 @@ export interface OptimiseResult { best: Design; evaluations: number; history: { 
 export const PIPE_CLASSES = [61, 102, 163, 255, 408];
 
 export const defaultCost = (kind: DeviceKind, size: number, v?: OptVar, net?: Network) => {
+  if (kind === 'vesselGas') return 0;
   if (kind === 'pipeClass' || kind === 'pipeDiameter') {
     const ps = (net?.pipes ?? []).filter((p) => v?.pipes?.includes(p.id));
     return ps.reduce((s, p) => {
@@ -78,6 +80,9 @@ export function pipeCandidates(net: Network, what: 'class' | 'diameter'): OptVar
   });
 }
 
+/** Gas fractions a vessel may start with at the steady pressure. */
+export const GAS_FRACTIONS = [0.25, 0.35, 0.5, 0.65, 0.8];
+
 /** Candidate devices: air vessels at pump discharges, air valves at high points of the drawing's junctions. */
 export function candidates(net: Network): OptVar[] {
   const out: OptVar[] = [];
@@ -85,7 +90,7 @@ export function candidates(net: Network): OptVar[] {
   for (const p of net.pipes) { nb.set(p.from, [...(nb.get(p.from) ?? []), p.to]); nb.set(p.to, [...(nb.get(p.to) ?? []), p.from]); }
   for (const id of new Set(net.pumps.map((p) => p.to))) {
     const n = net.nodes.find((x) => x.id === id);
-    if (n?.kind === 'junction') out.push({ node: id, kind: 'vessel', options: [0, 2, 5, 10, 15, 20, 30, 45, 60, 80] });
+    if (n?.kind === 'junction') out.push({ node: id, kind: 'vessel', options: [0, 2, 5, 10, 15, 20, 30, 45, 60, 80] }, { node: id, kind: 'vesselGas', options: GAS_FRACTIONS });
   }
   for (const n of net.nodes) {
     if (n.kind !== 'junction' || out.some((v) => v.node === n.id)) continue;
@@ -116,7 +121,9 @@ export function applyDesign(net: Network, vars: OptVar[], genes: number[]): Netw
       const v = vars[k], size = v.options[genes[k]];
       if (v.kind === 'vessel') {
         if (size <= 0) { const m = { ...n }; delete m.vessel; return m; }
-        return { ...n, vessel: { n: 1.2, kIn: 2.5, kOut: 0.5, ...(n.vessel ?? {}), volume: size, gasVolume: size * 0.5, connDiameter: Math.min(pipeD(n.id), Math.max(0.1, Math.cbrt(size) * 0.12)), gasInput: 'volume', diameter: undefined } };
+        const g = vars.findIndex((x) => x.node === n.id && x.kind === 'vesselGas');
+        const frac = g >= 0 ? vars[g].options[genes[g]] : 0.5;
+        return { ...n, vessel: { n: 1.2, kIn: 2.5, kOut: 0.5, ...(n.vessel ?? {}), volume: size, gasVolume: size * frac, connDiameter: Math.min(pipeD(n.id), Math.max(0.1, Math.cbrt(size) * 0.12)), gasInput: 'volume', diameter: undefined } };
       }
       if (size <= 0) { const m = { ...n }; delete m.airValve; return m; }
       return { ...n, airValve: { ...(n.airValve ?? {}), inDiameter: size, outDiameter: size / 4, smallDiameter: undefined } };
@@ -136,6 +143,9 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
   const cache = new Map<string, Design>();
   let evals = 0;
   const total = pop * (gens + 1);
+  // Run length: long enough for the slow parts of the surge (a vessel's return swing, air expelled through a small
+  // orifice). Starts from the settled length of the unprotected system and grows when a design needs longer.
+  let runLen = runSettled(net, { steady, envelopeOnly: true }, { maxRuntimeMs: 30000 }).settle?.duration ?? net.settings.duration;
   const evaluate = (genes: number[]): Design => {
     const key = genes.join(',');
     const hit = cache.get(key);
@@ -143,7 +153,8 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
     evals++;
     o.onProgress?.(`Design ${evals}`, Math.min(evals / total, 1));
     const trial = applyDesign(net, vars, genes);
-    const r = runTransient(trial, { steady: steady ?? solveSteady(trial), envelopeOnly: true });
+    const r = runSettled(withDuration(trial, runLen), { steady: steady ?? solveSteady(trial), envelopeOnly: true }, { maxRuntimeMs: 20000 });
+    runLen = Math.max(runLen, r.settle?.duration ?? runLen);
     let minP = Infinity, ratio = 0;
     for (const e of r.envelopes) {
       const cls = o.maxPressure ?? trial.pipes.find((p) => p.id === e.id)?.pressureClass ?? 160;
@@ -176,16 +187,29 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
     popn = next;
   }
   popn.sort((a, b) => a.score - b.score);
-  // local polish: try one size smaller for each device of the best feasible design
+  // local polish, repeated until nothing improves: for each device or pipe, try removing it and one size smaller
+  // (a vessel with every gas fraction), keeping any cheaper design that still meets the limits.
   let best = popn[0];
-  for (let pass = 0; pass < 2 && best.feasible; pass++) {
+  const gasOf = (k: number) => vars.findIndex((x) => x.node === vars[k].node && x.kind === 'vesselGas');
+  for (let pass = 0, improved = true; improved && best.feasible && pass < 25; pass++) {
+    improved = false;
     for (let k = 0; k < vars.length; k++) {
-      if (best.genes[k] === 0) continue;
-      const tryG = best.genes.slice(); tryG[k]--;
-      const d = evaluate(tryG);
-      if (d.feasible && d.cost < best.cost) best = d;
+      if (vars[k].kind === 'vesselGas' || best.genes[k] === 0) continue;
+      const g = vars[k].kind === 'vessel' ? gasOf(k) : -1;
+      for (const c of [...new Set([0, best.genes[k] - 1])]) {
+        const gasTries = g >= 0 && c > 0 ? vars[g].options.map((_, i) => i) : [g >= 0 ? best.genes[g] : 0];
+        for (const gi of gasTries) {
+          const tryG = best.genes.slice(); tryG[k] = c; if (g >= 0) tryG[g] = gi;
+          const d = evaluate(tryG);
+          if (d.feasible && d.cost < best.cost - 1e-9) { best = d; improved = true; break; }
+        }
+        if (improved) break;
+      }
     }
   }
+  // the run may have grown since the best design was judged: judge it again at the final length
+  cache.delete(best.genes.join(','));
+  best = evaluate(best.genes);
   history.push({ gen: gens, best: best.cost, feasible: best.feasible });
   return { best, evaluations: evals, history, vars, apply: (n) => applyDesign(n, vars, best.genes) };
 }

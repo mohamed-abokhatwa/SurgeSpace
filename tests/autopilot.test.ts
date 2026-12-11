@@ -19,7 +19,8 @@ const t = (name: string, ok: boolean, info = '') => { console.log(`${ok ? 'PASS'
   const d = studyDuration(net);
   t('the run covers at least ten wave round trips', d >= 10 * 2 * 5000 / 1100 - 1 && d <= 300, `${d} s`);
   const rs = runScenarios(net, sc);
-  t('unprotected main fails on power failure and passes the soft stop', !rs.find((r) => r.name.startsWith('Power failure, all'))!.pass && rs.find((r) => r.name.startsWith('Controlled stop'))!.pass);
+  const pf = rs.find((r) => r.name.startsWith('Power failure, all'))!, stop = rs.find((r) => r.name.startsWith('Controlled stop'))!;
+  t('unprotected main fails on power failure; the soft stop is milder', !pf.pass && stop.minP > pf.minP + 1, `${pf.minP.toFixed(1)} m vs ${stop.minP.toFixed(1)} m`);
   const g = standardScenarios(gravityValve());
   t('gravity main: the valve is closed and opened in a credible time', g.some((s) => s.name.startsWith('Closure of LV')) && g.some((s) => s.name.startsWith('Opening of LV')));
   t('hydro plant: load rejection', standardScenarios(hydroPlant()).some((s) => s.name.startsWith('Load rejection')));

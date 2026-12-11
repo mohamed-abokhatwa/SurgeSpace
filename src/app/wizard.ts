@@ -100,9 +100,10 @@ export async function buildFromWizard(s: WizardSpec): Promise<{ net: Network; no
     await run('set_operations', { operations: [{ kind: 'valve_close', targets: [vid], start_s: 1, duration_s: s.closureS ?? 30, exponent: 1 }] });
     notes.push(`Valve ${vid} (butterfly) closes in ${s.closureS ?? 30} s`);
   }
-  // run long enough for several wave periods
+  // run long enough for several wave periods and, after a pump trip, for a vessel's slow return swing and for air
+  // to leave the high points (every run is lengthened further when the surge has not settled)
   const L = Math.abs(s.profile[s.profile.length - 1][0] - s.profile[0][0]);
-  const dur = Math.max(30, Math.ceil(((8 * L) / a + (s.kind === 'gravity' ? s.closureS ?? 30 : 0)) / 10) * 10);
+  const dur = s.kind === 'gravity' ? Math.max(30, Math.ceil(((8 * L) / a + (s.closureS ?? 30)) / 10) * 10) : Math.min(600, Math.max(120, Math.ceil(((8 * L) / a + 60) / 10) * 10));
   await run('set_run_settings', { duration_s: dur, friction: 'DW' });
   notes.unshift(`DN${s.diameterMm} ${m.name}, wave speed ${a} m/s, ${(L / 1000).toFixed(2)} km, run ${dur} s`);
   // air valves at the high points of the long section

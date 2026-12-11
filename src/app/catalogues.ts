@@ -52,7 +52,7 @@ export const PIPE_MATERIALS: PipeMaterial[] = [
   { id: 'ci', name: 'Grey cast iron (old)', E: 110, poisson: 0.25, roughness: 0.26, hwC: 100, wallRatio: 0.03 },
   { id: 'pvcu', name: 'PVC-U', E: 3.3, poisson: 0.45, roughness: 0.0015, hwC: 150, wallRatio: 0.06 },
   { id: 'pvco', name: 'PVC-O (oriented)', E: 4.0, poisson: 0.45, roughness: 0.0015, hwC: 150, wallRatio: 0.035 },
-  { id: 'pe100', name: 'PE100 (HDPE)', E: 1.1, poisson: 0.46, roughness: 0.007, hwC: 150, wallRatio: 0.09, note: 'Short-term modulus; viscoelastic damping is not modelled.' },
+  { id: 'pe100', name: 'PE100 (HDPE)', E: 1.1, poisson: 0.46, roughness: 0.007, hwC: 150, wallRatio: 0.09, note: 'Short-term modulus for the wave speed. For the damping and slower waves of PE, add wall creep under Pipe → Viscoelastic wall (needs the wall thickness).' },
   { id: 'grp', name: 'GRP / GRE', E: 25, poisson: 0.3, roughness: 0.03, hwC: 145, wallRatio: 0.015 },
   { id: 'pccp', name: 'Prestressed concrete (PCCP)', E: 35, poisson: 0.2, roughness: 0.3, hwC: 120, wallRatio: 0.08 },
   { id: 'rc', name: 'Reinforced concrete', E: 30, poisson: 0.2, roughness: 0.5, hwC: 110, wallRatio: 0.1 },

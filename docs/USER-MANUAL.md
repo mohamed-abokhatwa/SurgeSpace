@@ -170,12 +170,20 @@ the day colours the drawing hour by hour with the tank levels.
      oscillation, long runs and quick screening. It handles models of thousands of pipes.
    - *Demand model*: demand-driven (demands always met) or pressure-driven (EPANET 2.2: a junction gets its full demand
      above the required pressure and none below the minimum), for the steady state and daily operation.
+   - *Simulation time*: every run checks itself and is lengthened (doubling, up to 30 min) when it stopped too
+     early: the highest or lowest pressure still growing near the end, a vessel or tank that has not swung out and
+     back, or air still being expelled at an air valve. The run log says by how much; set that length in Run Setup to
+     keep it. Vessel sizing, air valve sizing, uncertainty and the optimiser judge every trial on such a settled run.
+   - *Demands during the surge run* can follow pressure (orifice law); from a script: `set_run_settings`
+     `surge_pressure_dependent_demand`.
 3. **Run** (F5). Results: the map coloured by maximum, minimum or steady pressure, or animated; the long-section
    profile with envelopes, vapour pressure and pipe class; graphs at any element; result tables; design checks with
    the element at fault; the run log.
 4. **Protection:** size an air vessel or air valves automatically (Protection sizing), let the genetic algorithm find
    the least-cost set of devices — optionally choosing the pipe pressure classes or diameters at the same time
    (Analysis → Optimise protection and pipe classes / diameters) — or ask the Copilot to design the protection.
+   The optimiser also chooses each vessel's starting gas fraction (25–80 %), and its final polish keeps going until
+   no device can be removed or made smaller.
 5. **Uncertainty:** re-runs with wave speed ±10 %, stroke ±20 % and inertia ±15 %, and reports the worst case and
    the range. Where the water column separates it also re-runs at half the time step, with quasi-steady friction and
    with ten times less free gas: the peak when a cavity collapses depends on these modelling choices (unsteady

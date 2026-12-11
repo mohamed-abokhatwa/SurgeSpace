@@ -12,11 +12,11 @@ export function risingMain(withVessel = true): Network {
     nodes: [
       { id: 'SUMP', kind: 'reservoir', x: 0, y: 220, elev: 95, head: 100 },
       { id: 'PS-S', kind: 'junction', x: 60, y: 220, elev: 95 },
-      { id: 'PS-D', kind: 'junction', x: 140, y: 220, elev: 96, ...(withVessel ? { vessel: { volume: 30, gasVolume: 15, n: 1.2, connDiameter: 0.4, kIn: 2.5, kOut: 0.5 } } : {}) },
+      { id: 'PS-D', kind: 'junction', x: 140, y: 220, elev: 96, ...(withVessel ? { vessel: { volume: 50, gasVolume: 25, n: 1.2, connDiameter: 0.4, kIn: 2.5, kOut: 0.5 } } : {}) },
       { id: 'CH1200', kind: 'junction', x: 340, y: 150, elev: 121 },
       { id: 'HP2600', kind: 'junction', x: 560, y: 60, elev: 146, airValve: { inDiameter: 0.1, outDiameter: 0.025 } },
       { id: 'CH3800', kind: 'junction', x: 760, y: 110, elev: 138 },
-      { id: 'TANK', kind: 'reservoir', x: 960, y: 80, elev: 147, head: 150 },
+      { id: 'TANK', kind: 'reservoir', x: 960, y: 80, elev: 147, head: 155 },
     ],
     pipes: [
       { id: 'SUC', from: 'SUMP', to: 'PS-S', length: 15, diameter: 0.7, roughness: 0.1, wavespeed: 1100, pressureClass: 160 },
@@ -31,7 +31,8 @@ export function risingMain(withVessel = true): Network {
     })),
     valves: [],
     event: { kind: 'pumpTrip', targets: ['PU1', 'PU2'], start: 1 },
-    settings: { ...defaultSettings(), duration: 60 },
+    // long enough for the air pocket at the high point to be expelled: the lowest pressure comes at about 130 s
+    settings: { ...defaultSettings(), duration: 240 },
   };
 }
 
@@ -197,7 +198,8 @@ export function townSupply(): Network {
     pumps,
     valves: [],
     event: { kind: 'pumpTrip', targets: ['PU1', 'PU2'], start: 1 },
-    settings: { ...defaultSettings(), duration: 40 },
+    // long enough for the vessel's swing out and back
+    settings: { ...defaultSettings(), duration: 160 },
     patterns: [{ id: 'Day', factors: [0.5, 0.4, 0.35, 0.35, 0.4, 0.6, 1.1, 1.5, 1.4, 1.2, 1.1, 1.05, 1.1, 1.0, 0.95, 0.95, 1.0, 1.2, 1.45, 1.5, 1.3, 1.0, 0.8, 0.6] }],
     controls: [
       { link: 'PU1', status: 'open', node: 'TANK', op: 'below', value: 2 },

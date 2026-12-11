@@ -11,7 +11,7 @@
 import { CD_AIR, orificeMassFlow } from '../engine/devices';
 import { HB, RHO, G, type AirValve, type Network, type Pipe } from '../engine/types';
 import { solveSteady, type SteadyResult } from '../engine/steady';
-import { runTransient, type TransientResult } from '../engine/transient';
+import { runSettled, withDuration, type TransientResult } from '../engine/transient';
 import { splitPipe } from './edit';
 
 export interface AirValvePlanItem {
@@ -245,12 +245,12 @@ const worst = (net: Network, r: TransientResult) => {
  *  and run again. */
 export function testAirValvePlan(net: Network, plan: AirValvePlanItem[], onProgress?: (m: string) => void): AirValvePlanTest {
   onProgress?.('Surge run without the new air valves…');
-  const r0 = runTransient(net, { envelopeOnly: true });
+  const r0 = runSettled(net, { envelopeOnly: true });
   const before = worst(net, r0);
   let p = plan.map((it) => ({ ...it }));
   let applied = applyAirValvePlan(net, p);
   onProgress?.('Surge run with the planned air valves…');
-  let r = runTransient(applied.net, { envelopeOnly: true });
+  let r = runSettled(withDuration(applied.net, r0.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs: 15000 });
   const antiSlam: string[] = [];
   const slamNodes = new Set(r.slams.filter((s) => s.kind === 'airValve' && s.joukowsky > 5).map((s) => s.node));
   if (slamNodes.size) {
@@ -258,7 +258,7 @@ export function testAirValvePlan(net: Network, plan: AirValvePlanItem[], onProgr
     p = p.map((it) => (slamNodes.has(applied.nodes.get(it.id) ?? '') && it.type !== 'threeStage' ? (antiSlam.push(applied.nodes.get(it.id)!), { ...it, type: 'threeStage' as const, existing: false, reasons: [...it.reasons, it.existing ? 'Replace with anti-slam: the surge run showed a slam at this valve' : 'Anti-slam: the surge run showed a slam at this valve'] }) : it));
     onProgress?.('Surge run with anti-slam valves where they slammed…');
     applied = applyAirValvePlan(net, p);
-    r = runTransient(applied.net, { envelopeOnly: true });
+    r = runSettled(withDuration(applied.net, r.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs: 15000 });
   }
   const after = worst(applied.net, r);
   return { plan: p, before, after, antiSlam, net: applied.net };

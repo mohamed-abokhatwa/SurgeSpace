@@ -1,6 +1,6 @@
 // Uncertainty envelopes and automatic surge-protection sizing (each runs the engines several times).
 import { solveSteady } from './steady';
-import { runTransient, type PipeEnvelope, type RunOptions, type TransientResult } from './transient';
+import { runSettled, runTransient, withDuration, type PipeEnvelope, type RunOptions, type TransientResult } from './transient';
 import { allEvents, type Network } from './types';
 import { DEFAULT_CLASS, cavityThreshold } from './results';
 export * from './results';
@@ -58,7 +58,7 @@ export function uncertainty(net: Network, base: TransientResult, onProgress?: (d
   const runs: UncertaintyRun[] = [{ label: 'Base case', ...(() => { const s = summary(base); return { maxHead: s.maxH, minPressure: s.minP }; })(), result: base }];
   variants.forEach((v, k) => {
     onProgress?.(k, variants.length);
-    const r = runTransient(v.net ? v.net(net) : net, { ...v.opt, steady, envelopeOnly: true });
+    const r = runTransient(withDuration(v.net ? v.net(net) : net, base.settle?.duration), { ...v.opt, steady, envelopeOnly: true });
     const s = summary(r);
     runs.push({ label: v.label, maxHead: s.maxH, minPressure: s.minP, result: r });
   });
@@ -103,13 +103,17 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
   const conn = Math.max(0.1, Math.min(1.0, Math.round(Math.sqrt((4 * qMain) / (Math.PI * 3)) * 20) / 20)); // ~3 m/s at full main flow
   const tried: VesselSizing['tried'] = [];
   let lastMinAt = '';
+  let runLen = net.settings.duration;
   const evaluate = (V: number, gf: number) => {
     const trial: Network = structuredClone(net);
     const n = trial.nodes.find((x) => x.id === nodeId)!;
     // keep the tank type the user chose (shape, bladder, dip tube, connection, losses); only size and gas change
     const tpl = node.vessel;
     n.vessel = { n: 1.2, kIn: 2.5, kOut: 0.5, ...tpl, diameter: undefined, gasInput: 'volume', volume: V, gasVolume: V * gf, connDiameter: conn };
-    const r = runTransient(trial, { steady, envelopeOnly: true });
+    // each size runs until its own swing is over (a larger vessel swings more slowly), starting from the longest
+    // length needed so far
+    const r = runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 8000 });
+    runLen = Math.max(runLen, r.settle?.duration ?? 0);
     const s = summary(r);
     let ratio = 0;
     for (const e of r.envelopes) {
@@ -194,7 +198,7 @@ export function suggestAirValves(net: Network, base: TransientResult, onProgress
     for (const d of sizes) {
       const trial: Network = structuredClone(net);
       trial.nodes.find((x) => x.id === c.id)!.airValve = { inDiameter: d, outDiameter: Math.max(0.01, d / 4) };
-      const r = runTransient(trial, { steady, envelopeOnly: true });
+      const r = runSettled(trial, { steady, envelopeOnly: true }, { maxRuntimeMs: 8000 });
       const p = r.nodeMin[c.id] - c.elev;
       if (p >= lim || d === sizes[sizes.length - 1]) {
         out.push({ node: c.id, minPressure: p, inDiameter: d });
