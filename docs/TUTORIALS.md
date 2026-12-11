@@ -16,11 +16,15 @@ Each tutorial starts from a built-in example (File → Open example) and takes 1
    limits, judged by full surge runs.
 8. File → **Detailed report** (English or العربية) → Print / Save as PDF.
 
+> Read alongside: [sizing the surge vessel](https://abokhatwa.com/surge-vessel.html), [air valves on a rising main](https://abokhatwa.com/air-admission-networks.html), [check valve slam](https://abokhatwa.com/check-valve-hammer.html), [choosing surge protection](https://abokhatwa.com/choosing-surge-protection.html).
+
 ## 2. Valve closure on a gravity main
 1. Open **Gravity main · valve closure**. Run.
 2. Left pane → **Operations**: change the closure time and the closure law (gate, butterfly or a stroke curve);
    run each time, or use Tools → **Script console** → Example to run four closure times in one go.
 3. Select the main and look at **Unbalanced axial forces** in the report for thrust-block design.
+
+> Read alongside: [control valve closure time](https://abokhatwa.com/water-hammer-control-valve.html), [FCVs and PRVs in a surge run](https://abokhatwa.com/control-valve-transients-hammer.html), [transient forces on pipe supports](https://abokhatwa.com/transient-forces-pipe-supports.html).
 
 ## 3. Daily operation, water quality and a surge run from the worst hour
 1. Open **Town supply · daily operation**. Results dock → **Daily operation** → **Run 48 h**.
@@ -31,6 +35,8 @@ Each tutorial starts from a built-in example (File → Open example) and takes 1
 4. Live data tab: import a historian CSV (time + tag columns), map tags to elements, compare, and **Calibrate**
    roughness and demand.
 
+> Read alongside: [the downstream end of a surge model](https://abokhatwa.com/boundary-conditions-reservoir-tank.html), [surge and SCADA](https://abokhatwa.com/transient-analysis-scada.html).
+
 ## 4. From GIS to a report, with the copilot
 1. File → **Import GIS layer (GeoJSON)** (or QGIS / ArcGIS plug-ins in `plugins/`). Fields such as diameter,
    material and elevation are matched by name.
@@ -40,3 +46,7 @@ Each tutorial starts from a built-in example (File → Open example) and takes 1
 4. AI → **AI accounts**: connect your AI account. In the Copilot tab: *Scope the surge cases* → agree → it creates the
    cases; *Design the protection*; *Draft the report narrative* → Use in report.
 5. File → **Export results workbook (Excel)** and **Export drawing to scale (SVG A3)** for the submission.
+
+## More worked examples
+
+Every surge article on abokhatwa.com ends with a **Run it in SurgeSpace** box: a Script console script that builds the article's model and prints the numbers the article quotes. The [surge analysis course](https://abokhatwa.com/surge-course.html) lists them in reading order, one exercise per module.

@@ -183,6 +183,8 @@ the day colours the drawing hour by hour with the tank levels.
    its own changes: a correction made later in its parent (a pipe length, a pump curve, the run setup) flows into it
    unless the child changed that same property. Detach turns it into an independent copy.
 
+> **Worked examples** on abokhatwa.com, each with a Script console run and the numbers it prints: [which scenario governs](https://abokhatwa.com/surge-scenarios-pump-stations.html), [wave speed](https://abokhatwa.com/wave-speed-surge-analysis.html), [pump trip data](https://abokhatwa.com/pump-trip-data-inertia-specific-speed.html), [time step and convergence](https://abokhatwa.com/surge-model-time-step-convergence.html), [sizing a vessel](https://abokhatwa.com/surge-vessel.html), [air valves](https://abokhatwa.com/air-admission-networks.html), [choosing protection](https://abokhatwa.com/choosing-surge-protection.html), [sensitivity and uncertainty](https://abokhatwa.com/surge-sensitivity-uncertainty.html), [pressure limits](https://abokhatwa.com/surge-envelope-pipe-pressure-limits.html). The whole reading order is the [surge analysis course](https://abokhatwa.com/surge-course.html).
+
 ## 5. Daily operation (extended period) and water quality
 
 Results dock → Daily operation.
@@ -196,6 +198,8 @@ Results dock → Daily operation.
   coloured by pressure, demand or quality at any hour; **Surge run from this hour** creates a case with the levels,
   demands and pump states of that hour.
 
+> **Worked example:** [reservoir, tank or demand at the downstream end](https://abokhatwa.com/boundary-conditions-reservoir-tank.html) shows how much the end condition of a surge run moves the peak.
+
 ## 6. Live and field data
 
 Results dock → Live data.
@@ -205,6 +209,8 @@ Results dock → Live data.
 - **Set model to live state:** source and tank levels, pumps running and speeds from the latest values.
 - **Historian CSV:** compare the daily-operation model with field records (bias, RMS, correlation), use a measured
   level as a source's head during a surge run, and calibrate roughness (all pipes or per material) and demand.
+
+> **Worked examples:** [surge and SCADA](https://abokhatwa.com/transient-analysis-scada.html) (what a historian records of a pump trip, and the vessel air alarm) and [field validation of a surge model](https://abokhatwa.com/surge-model-field-validation.html).
 
 ## 7. Reports and exchange
 
@@ -217,6 +223,8 @@ Results dock → Live data.
 - **Export:** EPANET .inp (with daily-operation data), GeoJSON with results, DXF with result layers, Excel workbook
   with all tables and time histories, envelope CSV.
 - **Plug-ins** (`plugins/`): QGIS, ArcGIS Pro (Python toolbox), AutoCAD/BricsCAD (AutoLISP); MicroStation through DXF.
+
+> **Worked example:** [the surge study report and its review checklist](https://abokhatwa.com/surge-study-report-review-checklist.html).
 
 ## 8. AI copilot
 
