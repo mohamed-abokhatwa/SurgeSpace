@@ -27,7 +27,7 @@ Copy each block into Partner Center → SurgeSpace → Submission → the matchi
 | Website | https://engspace.app |
 | Support contact info | https://surgespace-licences.engspace.app/support (or support@engspace.app) |
 | Game settings / Display mode | Not applicable |
-| Product declarations | **Tick "This app allows users to make purchases, but does not use the Microsoft Store commerce system"** (required since Nov 2026: licences are sold on engspace.app; policy 10.8.2). Tick "tested to meet accessibility guidelines" only if you have checked it. **New in 3.0: tick "This product incorporates generative AI features"** (the AI copilot and document reading generate text through the user's own AI account). Leave the others as they are |
+| Product declarations | **Tick "This app allows users to make purchases, but does not use the Microsoft Store commerce system"** (required since Nov 2026: licences are sold on engspace.app; policy 10.8.2). Tick "tested to meet accessibility guidelines" only if you have checked it. **Keep "This product incorporates generative AI features" ticked** (the AI copilot and document reading generate text through the user's own AI account). Leave the others as they are |
 | System requirements, minimum | Windows 10 version 1809 or later, 64-bit; 8 GB RAM; DirectX 9 graphics; 1366×768 display; keyboard and mouse |
 | System requirements, recommended | Windows 11, 16 GB RAM, 1920×1080 display |
 
@@ -45,12 +45,12 @@ Expected rating: **3+ / Everyone**.
 
 ## 4. Packages
 
-Upload **`SurgeSpace_3.0.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
-2.0.11.0). It is built by GitHub Actions → Desktop builds (tag `v3.0.0`), saved as the artifact
+Upload **`SurgeSpace_3.1.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
+3.0.14.0). It is built by GitHub Actions → Desktop builds when the tag `v3.1.0` is pushed, saved as the artifact
 **SurgeSpace-MicrosoftStore** and copied to the `store-builds` branch.
 
 - Device family: **Windows 10/11 Desktop** only.
-- Remove the older 2.0.x package from the submission so only 3.0 is offered.
+- Remove the older 3.0.x package from the submission so only 3.1 is offered.
 - The package declares *runFullTrust* (a standard desktop app) and *internetClient* (licence checks and the AI
   account the user connects). If certification asks why, use the note in section 7.
 
@@ -71,7 +71,14 @@ SurgeSpace is a complete transient (water hammer) and network analysis workspace
 
 Draw the system, import it, or let the AI build it from your drawings. Define what happens (pumps trip, valves close, a turbine rejects its load) and SurgeSpace shows the pressure waves travelling through every pipe, the worst pressures, the vapour cavities and slams, and the protection that fixes them. Then run the system through the day: tank levels, pump switching, pressures and water quality.
 
-NEW IN 3.0: BUILD THE MODEL FROM YOUR DOCUMENTS
+NEW IN 3.1: AUTOPILOT
+• Describe the system in your own words (English or Arabic) and drop the documents.
+• SurgeSpace reads them, asks only what blocks the model, builds it and checks it against the documents.
+• It runs every credible surge case, designs the protection, ranks the options by cost and checks the choice against uncertain inputs.
+• The report is written in your language, ready for your review, and the study opens as a project with every case.
+• Runs lengthen themselves until the surge has settled, so late low pressures are not missed.
+
+BUILD THE MODEL FROM YOUR DOCUMENTS
 • Drop your drawings (PDF or images), long sections, pump data sheets, Excel schedules and CAD plans (DXF).
 • Your own AI account reads them; every value is shown where it came from on the page, for you to accept, edit or reject.
 • Spreadsheets of nodes, pipes, long sections and pump curves are read without AI. Pump curves on any graph can be digitised by hand.
@@ -85,7 +92,7 @@ AN AI COPILOT WITH YOUR OWN ACCOUNT
 • One-click tasks: explain the results, review the model, design the protection, plan the air valves, scope the surge cases, review daily operation, draft the report narrative.
 
 A FULL ENGINEERING WORKSPACE
-• Start page with your recent projects, a one-minute tour, command palette (Ctrl+K), menu bar, tool ribbon, Model Explorer, Properties panel, results dock, light or dark theme, English or Arabic.
+• Five workflow stages (Build, Operate, Run & Results, Protect, Report), each with its own ribbon and results; a summary strip of every run; start page with your recent projects, a one-minute tour, command palette (Ctrl+K), Model Explorer, Properties panel, light or dark theme, English or Arabic.
 • Undo and redo, find, data sheets with Excel paste, bulk edit, libraries of pumps, valves, air valves, vessels and pipe types.
 • SI or US units. Model Health Check with one-click fixes before every run.
 
@@ -103,7 +110,7 @@ SEE THE SURGE
 • Long sections with envelopes linked to the drawing, a waterfall (3D) view of pressure over time, graphs of any variable, slams on the drawing, and the surge animation exported as a video.
 
 DESIGN THE PROTECTION
-• Automatic air vessel sizing, air valve planning and sizing, least-cost protection by genetic algorithm (vessels, air valves, pipe classes or diameters), uncertainty analysis, pipe forces for thrust blocks.
+• Automatic air vessel sizing, air valve planning and sizing, least-cost protection by genetic algorithm (vessels with their gas volume, air valves, pipe classes or diameters), uncertainty analysis with the range of collapse peaks, pipe forces for thrust blocks.
 • Design checks against pipe class, minimum pressure, column separation, device limits and turbine overspeed.
 
 WORKS WITH YOUR DATA
@@ -115,45 +122,44 @@ AN ENGINE YOU CAN TRUST
 • Checked against EPANET 2.2, published benchmarks, TSNet and independent ODE solutions; plan reading checked on a real 1,156-pipe distribution network. Validation summary in the theory manual.
 
 FREE AND LICENSED
-SurgeSpace is free to download. The Free plan runs all built-in examples and your own models up to 25 pipes. A 14-day evaluation unlocks everything. Licences (personal or company) are available from Engineering Workspace at engspace.app; request one from inside the app. AI features use your own AI account and are billed by your AI provider.
+SurgeSpace is free to download. The Free plan runs all built-in examples and your own models up to 25 pipes, including the air valve plan tested in surge runs. A 14-day evaluation unlocks everything. Licences (personal or company) are available from Engineering Workspace at engspace.app; request one from inside the app. AI features use your own AI account and are billed by your AI provider.
 
 **What's new in this version** (up to 1,500 characters)
 
-SurgeSpace 3.0:
-• Model from documents: drop drawings, long sections, data sheets, Excel schedules or CAD plans; your AI reads them, you check every value against the page, SurgeSpace asks for what is missing, builds the model, checks it and protects it.
-• Plan drawings and schedules become whole networks; pump curves from data sheets or digitised from any graph.
-• Air valve plan by AWWA M51 practice, tested in surge runs, and automatic air vessel sizing.
-• AI copilot with your own AI account (13 providers or a free local model).
-• Daily operation: tanks, patterns, controls and rules, leakage, pressure-driven demand, energy and water quality.
-• Rigid-column engine, four-quadrant pumps, variable-speed drives, motor starters, turbine governors, differential surge tanks, viscoelastic pipes.
-• Least-cost protection, calibration, live plant data, GIS and CAD links.
-• New start page, run screen, tour, command palette, waterfall view, video export, Arabic interface.
+SurgeSpace 3.1:
+• Autopilot: describe the system in your own words (English or Arabic) and drop the documents. SurgeSpace reads them, asks only what blocks the model, builds and checks it, runs every credible surge case, designs and ranks the protection by cost, and writes the report in your language.
+• A new, calmer workspace: five stages (Build, Operate, Run & Results, Protect, Report), a ribbon for each stage, a results summary strip, a File screen, and clearer pressure colours.
+• Runs check themselves and lengthen until the surge has settled (a vessel's return swing, air leaving the high points), so late low pressures are no longer missed. Vessel sizing, the optimiser and the Autopilot use these runs.
+• Least-cost protection also chooses each vessel's starting gas volume.
+• Pressure control valves hold their set point down to zero flow; pipe forces from every time step; collapse peaks reported as a range.
+• Free plan: test the air valve plan in surge runs on your own models up to 25 pipes.
+• Clearer pressure-class units when reading documents; more settings available to the copilot and scripts.
 
 **Product features** (up to 20, each up to 200 characters)
-1. Build the model from your drawings, long sections, data sheets, Excel schedules and CAD plans with AI, checking every value against the page
-2. Plan drawings (DXF) and schedules become whole networks with levels, sizes, pumps, valves and tanks
-3. AI copilot with your own AI account: builds, runs, explains and designs the protection
-4. Air valve plan by AWWA M51 practice, tested in surge runs, with anti-slam valves where they slam
-5. Automatic air vessel sizing and least-cost protection by genetic algorithm
-6. Watch pressure waves, vapour cavities and slams travel through the network
-7. Two surge engines: wave (column separation) and rigid column for large networks
-8. Daily operation: tanks, patterns, controls, rules, leakage, energy and water quality
-9. Pumps with inertia, four-quadrant data, variable-speed drives and motor starters
-10. Hydro turbines with governors and runner characteristics
-11. Air vessels, air valves, surge tanks, feed tanks, anticipator and relief valves
-12. Long sections with envelopes, waterfall (3D) view and graphs of any variable
-13. Cases: keep variants, run them all and compare
-14. Pump curves digitised from any graph, by hand or by AI
-15. EPANET, Excel, GIS (QGIS, ArcGIS Pro) and CAD (DXF, AutoCAD) exchange
-16. Live plant data (MQTT, OPC UA, Modbus) and calibration to field data
-17. SI and US units, English and Arabic
-18. Model Health Check with one-click fixes
+1. Autopilot: describe the system and drop the documents; it builds, checks, runs every surge case, designs the protection and writes the report
+2. Build the model from your drawings, long sections, data sheets, Excel schedules and CAD plans with AI, checking every value against the page
+3. Plan drawings (DXF) and schedules become whole networks with levels, sizes, pumps, valves and tanks
+4. AI copilot with your own AI account: builds, runs, explains and designs the protection
+5. Air valve plan by AWWA M51 practice, tested in surge runs, with anti-slam valves where they slam
+6. Automatic air vessel sizing and least-cost protection by genetic algorithm
+7. Watch pressure waves, vapour cavities and slams travel through the network
+8. Two surge engines: wave (column separation) and rigid column for large networks
+9. Daily operation: tanks, patterns, controls, rules, leakage, energy and water quality
+10. Pumps with inertia, four-quadrant data, variable-speed drives and motor starters
+11. Hydro turbines with governors and runner characteristics
+12. Air vessels, air valves, surge tanks, feed tanks, anticipator and relief valves
+13. Long sections with envelopes, waterfall (3D) view and graphs of any variable
+14. Cases: keep variants, run them all and compare
+15. Pump curves digitised from any graph, by hand or by AI
+16. EPANET, Excel, GIS (QGIS, ArcGIS Pro) and CAD (DXF, AutoCAD) exchange
+17. Live plant data (MQTT, OPC UA, Modbus) and calibration to field data
+18. SI and US units, English and Arabic
 19. Complete report with the basis of the model and every assumption
 20. Checked against EPANET 2.2, published benchmarks and independent solutions
 
-**Screenshots** (upload in this order; each is 1920×1080; caption for each; remove the old ones). Files in `store/images/v3/`.
-1. `01-start-page.png`: "Start with a new model, the wizard, your recent projects, or build a model from your drawings with AI"
-2. `02-network-surge.png`: "Watch the pressure waves travel through the network after the pumps trip"
+**Screenshots** (upload in this order; each is 1920×1080; caption for each; remove the old ones). Files in `store/images/v31/` (the 3.1 interface).
+1. `01-start-page.png`: "Start a full surge study with the Autopilot, a new model, the wizard, your recent projects or an example"
+2. `02-network-surge.png`: "Watch the pressure waves travel through the network after the pumps trip, with vapour cavities shown where they form"
 3. `03-waterfall.png`: "Pressure along the main over time in the waterfall view, with the long section and envelopes"
 4. `04-ai-copilot.png`: "An AI copilot with your own AI account: it reads the model, runs the engines and explains the results"
 5. `05-documents-review.png`: "Build the model from your drawings: every value the AI reads is shown where it came from"
@@ -172,8 +178,8 @@ Publishing hold options: "Publish as soon as possible" (or manual, if you want t
 ## 7. Notes for certification
 
 > SurgeSpace is a free engineering desktop app (Tauri / WebView2). It needs runFullTrust as a standard desktop
-> application. No sign-in is required: all features can be tested with the built-in examples (Examples menu). To test
-> licensed features, press the plan badge next to the SurgeSpace name, then "Start 14-day evaluation". The app
+> application. No sign-in is required: all features can be tested with the built-in examples (start page, or File → Open example). To test
+> licensed features, press the plan badge at the top right of the window (it reads "Free"), then "Start 14-day evaluation". The app
 > connects to surgespace-licences.engspace.app only for licence checks, the evaluation and optional messages.
 > Licences are sold outside the app; there are no in-app purchases. AI features are optional: they use an AI
 > account that the user connects with their own key (sent only to the provider the user chooses); the rest of the

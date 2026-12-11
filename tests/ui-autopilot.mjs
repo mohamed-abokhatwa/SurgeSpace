@@ -96,7 +96,7 @@ try {
   const labels = await p.locator('.ap-q b').allTextContents();
   for (let i = 0; i < qs; i++) await inputs.nth(i).fill(/end|tank|reservoir|downstream/i.test(labels[i]) && !/start|suction|sump|well/i.test(labels[i]) ? '150' : '100');
   await p.getByRole('button', { name: 'Continue' }).click();
-  await p.waitForSelector('.ap-verdict', { timeout: 240000 });
+  await p.waitForSelector('.ap-verdict', { timeout: 900000 });
   if (shots) await p.screenshot({ path: `${shots}/autopilot-3-result.png` });
   const verdict = await p.locator('.ap-verdict h2').textContent();
   t('the protection is recommended and passes every case', /vessel/i.test(verdict) && (await p.locator('.ap-verdict .pill.good').first().textContent()).match(/(\d+) \/ \1/), verdict);

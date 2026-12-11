@@ -12,7 +12,7 @@ hostname). Never mix the two.
 
 - Repository: `github.com/mohamed-abokhatwa/SurgeSpace` (branch `main`)
 - Owner / commit identity: `git -c user.email=mohamed.abokhatwa@hotmail.com -c user.name="Mohamed"`
-- Version: **3.0.0** on `main` (tag `v3.0.0`, 12 Nov 2026; MSIX builds are `<major>.<minor>.<run>.0`). The 3.0 Store package is
+- Version: **3.1.0** (tag `v3.1.0`, Dec 2026); 3.0.0 on `main` (tag `v3.0.0`, 12 Nov 2026; MSIX builds are `<major>.<minor>.<run>.0`). The 3.0 Store package is
   **SurgeSpace_3.0.12.0.msix** (Desktop builds run 12, on the `store-builds` branch). Listing text and screenshots for 3.0:
   `store/microsoft-store-listing.md`, `store/images/v3/` (made by `scripts/store-shots.mjs`). Last version in the Store before
   it: 2.0.11.0.
@@ -141,6 +141,14 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Free plan (agreed Dec 2026): the air valve plan tested in surge runs on own models up to 25 pipes (examples at any
   size) — `license/core.ts canTestAirValves`; vessel sizing, automatic air valve sizing, optimiser, Autopilot stay Pro.
 - Tests: `tests/findings.test.ts`.
+- **Version 3.1.0** (Dec 2026): release notes `docs/RELEASE-NOTES-3.1.md`; Store listing text updated
+  (`store/microsoft-store-listing.md`: What's new, Autopilot in the description, features, certification note);
+  screenshots of the new interface in `store/images/v31/` (`scripts/store-shots.mjs`, also the website shots and
+  social card). Tag `v3.1.0` builds `SurgeSpace_3.1.<run>.0.msix` (Desktop builds → artifact and `store-builds`).
+- Open: the Autopilot takes several minutes on mains where the air valve plan splits pipes at arbitrary points —
+  the exact-geometry time step then falls about twenty-fold. Snapping the valves to the surge grid was tried and
+  reverted: it changed the cavity results (26 → 49 L on the rising main). A better fix is a time-step choice that
+  tolerates short odd pieces (interpolation in those pipes only).
 
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing

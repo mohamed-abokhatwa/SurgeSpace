@@ -1,4 +1,4 @@
-// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.0, taken from the demo build.
+// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.1, taken from the demo build.
 //   npm run build:demo && node scripts/store-shots.mjs store/images/v3
 // The AI steps use a stand-in AI server inside the browser (no account needed), as in the interface tests.
 import { chromium } from 'playwright';
@@ -85,7 +85,11 @@ try {
   await p.locator('.seg-btn', { hasText: /^Surge$/ }).first().click().catch(() => {});
   // play the surge for a moment and pause on the waves
   await p.locator('.canvas-wrap').click({ position: { x: 40, y: 40 } }).catch(() => {});
-  await p.keyboard.press('Space'); await p.waitForTimeout(2600); await p.keyboard.press('Space');
+  // the run plays from t = 0 by itself: let the waves spread, pause, then jump to the deepest drop
+  await p.waitForFunction(() => +(document.querySelector('.timeline')?.getAttribute('aria-valuenow') ?? 0) >= 3, null, { timeout: 60000 }).catch(() => {});
+  await p.keyboard.press('Space');
+  await p.locator('button[title="Jump to the deepest drop"]').click().catch(() => {});
+  await p.waitForTimeout(600);
   await p.mouse.move(5, 1075);
   await shot('02-network-surge.png', 'Watch the pressure waves travel through the network after the pumps trip, with vapour cavities shown where they form');
 
@@ -148,7 +152,10 @@ try {
 
   // 9. daily operation
   await menu('File', 'Open example', 'Town supply');
-  await p.waitForTimeout(1500);
+  // the example runs on opening and then shows its results: wait, then go to Operate → Daily operation
+  await p.waitForFunction(() => [...document.querySelectorAll('.statusbar .sb-btn')].some((b) => /Run OK/.test(b.textContent ?? '')), null, { timeout: 120000 });
+  await p.waitForTimeout(500);
+  await p.locator('.stage', { hasText: 'Operate' }).click();
   await p.locator('.dtab', { hasText: 'Daily operation' }).click();
   await p.getByRole('button', { name: /^Run \d+ h$/ }).click();
   await p.waitForSelector('text=Tank levels', { timeout: 90000 });
