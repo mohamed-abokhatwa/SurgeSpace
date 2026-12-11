@@ -22,7 +22,9 @@ discharging C·p^γ at every step.
 - Boundary conditions solved implicitly with the connected characteristics: pumps (homologous head and torque,
   inertia run-down, controlled ramps, starts, variable-speed PI control), four-quadrant pumps (generic odd/even form
   fitted to the pump curve, or tabulated Suter WH/WB), valves (stroke laws, manufacturer curves, active control
-  valves with response time), check valves (ideal, delay, reverse velocity, dynamic characteristic), air vessels
+  valves with response time: the target opening meets the set point at the present flow and is corrected by the error
+  of the controlled pressure or flow, so a PRV or PSV keeps its set point as the flow falls to zero and closes rather
+  than letting the zone creep up; neither passes reverse flow), check valves (ideal, delay, reverse velocity, dynamic characteristic), air vessels
   (polytropic gas, shape, bladder, dip tube, bypass), air valves (isentropic air flow, three-stage, curves), open
   and one-way tanks, anticipator, relief, outlets and burst discs, turbines (gate operation and speed).
 - Differential (Johnson) surge tanks: the riser follows the pipe head (with its connection loss); the chamber fills
@@ -83,3 +85,13 @@ wall reactions with mass transfer (Sherwood number), completely mixed tanks, boo
 | Pump curve fitted to points | an exact quadratic | recovered exactly at shut-off, duty and end |
 
 Reference data and generators: `validation/data/` (WNTR scripts and JSON results).
+
+## Pipe forces and collapse peaks
+- Pipe forces (unbalanced axial force between bends and pipe ends, ρgA·Δp) are evaluated at every time step inside
+  the engine, so a short pulse between two saved animation frames is not missed. Checked against ρ·a·V·A for a fast
+  closure, and with 9 saved frames against 2,000 (`tests/forces.test.ts`).
+- Vapour cavity collapse peaks (discrete gas cavity model) depend on the grid, the wall-shear model and the free gas
+  assumed. On a laboratory column-separation case the peak moves from 123 m (unsteady friction, default) to 129 m
+  (quasi-steady friction) and lower or higher with the grid and the gas fraction. The uncertainty analysis runs each of
+  these and reports the range (`tests/collapse.test.ts`); quote collapse peaks as a range, not one number.
+

@@ -1232,7 +1232,7 @@ export default function App() {
                     {bottom === 'checks' && <ChecksView checks={checks} onFocus={(c) => { if (c.where?.pipe) setSelected([{ type: 'pipe', id: c.where.pipe }]); else if (c.where?.node) setSelected([{ type: 'node', id: c.where.node }]); setMode(c.title.toLowerCase().includes('minimum') || c.title.toLowerCase().includes('column') ? 'min' : 'max'); }} />}
                     {bottom === 'uncertainty' && (
                       <div>
-                        <p className="small muted" style={{ marginTop: 0 }}>Inputs are never exact. SurgeSpace re-runs the case with wave speed ±10 %, valve stroke ±20 % or pump inertia ±15 %, and at half the time step when the water column separates, then reports the worst case. The profile and drawing show the worst-case envelope once this has run.</p>
+                        <p className="small muted" style={{ marginTop: 0 }}>Inputs are never exact. SurgeSpace re-runs the case with wave speed ±10 %, valve stroke ±20 % or pump inertia ±15 %, and, when the water column separates, at half the time step, with quasi-steady friction and with less free gas (the collapse peaks depend on these modelling choices), then reports the worst case and the range. The profile and drawing show the worst-case envelope once this has run.</p>
                         <button className="btn primary" disabled={!!busy} onClick={doUncertainty}>Run uncertainty analysis</button>
                         {unc && (
                           <>

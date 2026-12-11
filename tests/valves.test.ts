@@ -97,6 +97,19 @@ function line(v: Partial<Valve>, opt: { H1?: number; H2?: number; demandM?: numb
   t('PRV active: downstream pressure returns to the set point after the disturbance', Math.abs(end(a) - 50) < 0.3 && Math.abs(end(l) - 50) > 3, `active ${end(a).toFixed(2)} m, locked ${end(l).toFixed(2)} m`);
 }
 
+{
+  // active PRV as the flow falls to zero: a slow downstream closure must not let the zone creep up toward the
+  // upstream head (it did, to about 120 m with a 60 m set point, before the controller had pressure feedback)
+  const n = line({ control: { type: 'PRV', set: 60, active: true, responseTime: 3, strokeTime: 20 } }, { H1: 150, H2: 10, dur: 500 });
+  n.nodes.push({ id: 'Q', kind: 'junction', x: 1500, y: 0, elev: 0, demand: 0 });
+  n.pipes[1] = { ...n.pipes[1], to: 'Q' };
+  n.valves.push({ id: 'V2', from: 'Q', to: 'R2', diameter: 0.3, k0: 0.5, opening: 1, law: 'butterfly' });
+  n.event = { kind: 'valveClose', targets: ['V2'], start: 2, curve: [[0, 1], [150, 0.3], [270, 0.05], [300, 0]] };
+  const r = runTransient(n, { frames: 500 });
+  const m = r.nodeHead.M, k90 = r.times.findIndex((tt) => tt > 272);
+  t('PRV active, slow closure to zero flow: the zone stays near its set point', m[k90] < 63 && Math.max(...m) < 72 && m.at(-1)! < 70, `at 90 % of the closure ${m[k90].toFixed(1)} m, highest ${Math.max(...m).toFixed(1)} m, at the end ${m.at(-1)!.toFixed(1)} m (set 60 m)`);
+}
+
 // ── valve operating curve ──
 {
   const curve: [number, number][] = [[0, 1], [2, 0.3], [6, 0.1], [10, 0]];

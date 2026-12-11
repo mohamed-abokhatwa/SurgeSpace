@@ -285,7 +285,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'set_properties', mutates: true,
-    description: 'Change fields of one or more elements of the same type. Node fields: label, x, y, elevation, demand_lps, water_level_m, kind. Pipe: length_m, diameter_mm, roughness, wavespeed_mps, pressure_class_m, minor_loss_k, material, wall_mm, closed, check_valve. Pump: curve ("L/s:m, …"), efficiency_pct, speed_rpm, inertia_kgm2, check_valve, running. Valve: diameter_mm, k_open, opening, characteristic, set_point.',
+    description: 'Change fields of one or more elements of the same type. Node fields: label, x, y, elevation, demand_lps, water_level_m, kind. Pipe: length_m, diameter_mm, roughness, wavespeed_mps, pressure_class_m, minor_loss_k, material, wall_mm, closed, check_valve. Pump: curve (\"L/s:m, …\"), efficiency_pct, speed_rpm, inertia_kgm2, check_valve, running. Valve: diameter_mm, k_open, opening, characteristic, set_point, check_valve. Non-return valves on pipes, pumps and valves: check_valve_mode (ideal, delay, velocity, dynamic), check_valve_dynamic (\"deceleration m/s²:reverse velocity m/s, …\" from the manufacturer), check_valve_delay_s, check_valve_close_s, check_valve_reverse_velocity_mps, check_valve_open_head_m.',
     params: obj({ type: str('Element type', ['node', 'pipe', 'pump', 'valve']), ids: { type: 'array', items: { type: 'string' }, description: 'Element ids' }, values: { type: 'object', description: 'Field → value' } }, ['type', 'ids', 'values']),
     run: async (ctx, a) => {
       let net = ctx.getNet();

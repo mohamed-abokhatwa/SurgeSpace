@@ -2,7 +2,7 @@
 import { solveSteady } from './steady';
 import { runTransient, type PipeEnvelope, type RunOptions, type TransientResult } from './transient';
 import { allEvents, type Network } from './types';
-import { DEFAULT_CLASS } from './results';
+import { DEFAULT_CLASS, cavityThreshold } from './results';
 export * from './results';
 
 export interface UncertaintyRun {
@@ -35,7 +35,7 @@ const interp = (xs: Float64Array, ys: Float64Array, x: number) => {
 
 /** Re-run with the uncertain inputs varied and return the worst-case envelope. */
 export function uncertainty(net: Network, base: TransientResult, onProgress?: (done: number, total: number) => void): Uncertainty {
-  const variants: { label: string; opt: RunOptions }[] = [
+  const variants: { label: string; opt: RunOptions; net?: (n: Network) => Network }[] = [
     { label: 'Wave speed −10 %', opt: { waveFactor: 0.9 } },
     { label: 'Wave speed +10 %', opt: { waveFactor: 1.1 } },
   ];
@@ -46,13 +46,19 @@ export function uncertainty(net: Network, base: TransientResult, onProgress?: (d
   if (kinds.has('pumpTrip')) {
     variants.push({ label: 'Pump inertia −15 %', opt: { inertiaFactor: 0.85 } }, { label: 'Pump inertia +15 %', opt: { inertiaFactor: 1.15 } });
   }
-  const hasCavity = base.envelopes.some((e) => e.cavMax.some((v) => v > 1e-4));
-  if (hasCavity) variants.push({ label: 'Half time step (cavity collapse sensitivity)', opt: { dtMax: base.dt / 2 } });
+  const hasCavity = base.envelopes.some((e) => { const th = cavityThreshold(net.pipes.find((p) => p.id === e.id), e); return e.cavMax.some((v) => v > th); });
+  if (hasCavity) {
+    // the peak when a vapour cavity collapses depends on the model as much as on the inputs: the grid, the wall-shear
+    // (unsteady friction damps the spikes; most series codes use quasi-steady friction) and the free gas assumed
+    variants.push({ label: 'Half time step (cavity collapse sensitivity)', opt: { dtMax: base.dt / 2 } });
+    if (net.settings.unsteadyFriction) variants.push({ label: 'Quasi-steady friction (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } }) });
+    variants.push({ label: 'Free gas ÷10 (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, gasFraction: n.settings.gasFraction / 10 } }) });
+  }
   const steady = solveSteady(net);
   const runs: UncertaintyRun[] = [{ label: 'Base case', ...(() => { const s = summary(base); return { maxHead: s.maxH, minPressure: s.minP }; })(), result: base }];
   variants.forEach((v, k) => {
     onProgress?.(k, variants.length);
-    const r = runTransient(net, { ...v.opt, steady, envelopeOnly: true });
+    const r = runTransient(v.net ? v.net(net) : net, { ...v.opt, steady, envelopeOnly: true });
     const s = summary(r);
     runs.push({ label: v.label, maxHead: s.maxH, minPressure: s.minP, result: r });
   });

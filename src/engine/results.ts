@@ -13,15 +13,23 @@ export interface Check {
 
 export const DEFAULT_CLASS = 100; // m, when a pipe has no pressure class
 
+/** A vapour cavity worth reporting: 0.1 L, or 0.1 % of the local reach volume in small (laboratory) pipes — above the
+ *  free gas the model carries, which only expands a little at low pressure. */
+export function cavityThreshold(pipe: { diameter: number } | undefined, e: PipeEnvelope): number {
+  const dx = e.s.length > 1 ? e.s[1] - e.s[0] : 1;
+  return Math.max(1e-8, Math.min(1e-4, pipe ? 1e-3 * area(pipe.diameter) * dx : 1e-4));
+}
+
 export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
   const out: Check[] = [];
   const minLim = net.settings.minPressure;
   // maximum pressure vs pipe class
   let worstMax = { ratio: 0, pipe: '', s: 0, p: 0, cls: 0 };
   let worstMin = { p: Infinity, pipe: '', s: 0 };
-  let cav = { v: 0, pipe: '', s: 0 };
+  let cav = { v: 0, pipe: '', s: 0, sig: false };
   for (const e of envs) {
     const pipe = net.pipes.find((p) => p.id === e.id)!;
+    const th = cavityThreshold(pipe, e);
     // a project-wide maximum (Run Setup → Design limits) tightens the pipe class where it is lower
     const cls = Math.min(pipe.pressureClass ?? DEFAULT_CLASS, net.settings.maxPressure ?? Infinity);
     for (let i = 0; i < e.s.length; i++) {
@@ -29,7 +37,8 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
       const pMin = e.hMin[i] - e.z[i];
       if (pMax / cls > worstMax.ratio) worstMax = { ratio: pMax / cls, pipe: e.id, s: e.s[i], p: pMax, cls };
       if (pMin < worstMin.p) worstMin = { p: pMin, pipe: e.id, s: e.s[i] };
-      if (e.cavMax[i] > cav.v) cav = { v: e.cavMax[i], pipe: e.id, s: e.s[i] };
+      if (e.cavMax[i] > cav.v) cav = { v: e.cavMax[i], pipe: e.id, s: e.s[i], sig: cav.sig || e.cavMax[i] > th };
+      else if (e.cavMax[i] > th) cav.sig = true;
     }
   }
   const fmt = (x: number) => x.toFixed(1);
@@ -45,8 +54,8 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
       ? { level: 'fail', title: 'Minimum pressure below the limit', detail: `${fmt(worstMin.p)} m in ${worstMin.pipe} at ${fmt(worstMin.s)} m (limit ${fmt(minLim)} m).`, where: { pipe: worstMin.pipe, s: worstMin.s } }
       : { level: 'pass', title: 'Minimum pressure above the limit', detail: `Lowest ${fmt(worstMin.p)} m in ${worstMin.pipe} (limit ${fmt(minLim)} m).`, where: { pipe: worstMin.pipe, s: worstMin.s } },
   );
-  if (cav.v > 1e-4)
-    out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${(cav.v * 1000).toFixed(0)} L in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge.`, where: { pipe: cav.pipe, s: cav.s } });
+  if (cav.sig)
+    out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${cav.v >= 1e-3 ? `${(cav.v * 1000).toFixed(0)} L` : `${(cav.v * 1e6).toFixed(1)} mL`} in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge; their height depends on the grid, the friction model and the free gas assumed, so run Uncertainty for the range (it re-runs at half the time step, with quasi-steady friction and with less free gas).`, where: { pipe: cav.pipe, s: cav.s } });
   for (const [id, v] of Object.entries(r.vessels)) {
     const reserve = v.minWater > 1e-9 ? ` (dip tube keeps ${v.minWater.toFixed(2)} m³)` : '';
     if (v.emptied) out.push({ level: 'fail', title: `Air vessel ${id} empties`, detail: `The usable water ran out${reserve}. Increase its volume or its initial water volume (less gas or a lower pre-charge).`, where: { node: id } });
@@ -195,7 +204,11 @@ export interface PipeForce { id: string; maxForce: number; tMax: number; steadyF
 export function pipeForces(net: Network, r: TransientResult): PipeForce[] {
   const out: PipeForce[] = [];
   const nf = r.times.length;
+  const envF = new Map(r.envelopes.filter((e) => e.force).map((e) => [e.id, e.force!]));
   for (const p of net.pipes) {
+    // the engine follows the forces at every time step; saved frames are only the fallback (older results)
+    const ef = envF.get(p.id);
+    if (ef) { out.push({ id: p.id, maxForce: ef.max, tMax: ef.t, steadyForce: ef.steady, maxDelta: ef.maxDelta, sections: ef.sections }); continue; }
     const s = r.frameSamples[p.id], H = r.frameHeads[p.id];
     if (!s || !H || s.length < 2) continue;
     const ns = s.length;

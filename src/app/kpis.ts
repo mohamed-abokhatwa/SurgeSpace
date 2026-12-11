@@ -1,6 +1,6 @@
 // The figures at the top of the results: highest and lowest pressure (with where and how they compare with the
 // limits), vapour cavities, slams and design checks. Each points to the place on the drawing.
-import type { Check } from '../engine/results';
+import { cavityThreshold, type Check } from '../engine/results';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
 
@@ -20,12 +20,13 @@ export function resultKpis(net: Network, r: TransientResult, checks: Check[]): K
   for (const e of r.envelopes) {
     const pipe = net.pipes.find((p) => p.id === e.id);
     const cls = Math.min(pipe?.pressureClass ?? DEFAULT_CLASS, net.settings.maxPressure ?? Infinity);
+    const th = cavityThreshold(pipe, e);
     for (let i = 0; i < e.s.length; i++) {
       const pMax = e.hMax[i] - e.z[i], pMin = e.hMin[i] - e.z[i];
       if (pMax > maxP) { maxP = pMax; maxPipe = e.id; maxS = e.s[i]; }
       if (pMax / cls > maxRatio) { maxRatio = pMax / cls; maxCls = cls; }
       if (pMin < minP) { minP = pMin; minPipe = e.id; minS = e.s[i]; }
-      if (e.cavMax[i] > 1e-4) cav.add(e.id);
+      if (e.cavMax[i] > th) cav.add(e.id);
     }
   }
   const counted = checks.filter((c) => c.level !== 'info');

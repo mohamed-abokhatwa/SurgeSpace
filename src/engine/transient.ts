@@ -27,6 +27,10 @@ export interface PipeEnvelope {
   hMax: Float64Array;
   hMin: Float64Array;
   cavMax: Float64Array; // largest cavity volume seen at each point, m³
+  /** Unbalanced axial force between the pipe's bends (profile break points and ends), followed at every time step,
+   *  so short pulses are not missed: largest force (kN, signed), its time, the steady force in that section and the
+   *  largest change from steady. */
+  force?: { max: number; t: number; steady: number; maxDelta: number; sections: number };
   tMax: Float64Array; // time of maximum head
   tMin: Float64Array;
 }
@@ -158,6 +162,9 @@ interface PipeState {
   env: PipeEnvelope;
   samples: Int32Array;
   pipeIndex: number;
+  /** Section ends for the pipe forces (computational point indices) and the steady force in each section, kN. */
+  cuts: number[];
+  fSteady: Float64Array;
   /** Viscoelastic creep: compliances (1/Pa), decay factors e^(−dt/τ), retarded strains per element and point,
    *  steady heads, and the stress per metre of head ρ g D / 2e. */
   ve?: { J: Float64Array; decay: Float64Array; eps: Float64Array; H0: Float64Array | null; fac: number; alpha: number };
@@ -269,6 +276,8 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
       const r = (s - prof[m].s) / Math.max(prof[m + 1].s - prof[m].s, 1e-9);
       z[i] = prof[m].z + r * (prof[m + 1].z - prof[m].z);
     }
+    // sections for the pipe forces: between the bends (profile break points) and the ends
+    const cuts = [...new Set([0, ...prof.slice(1, -1).map((q) => Math.min(N, Math.max(0, Math.round(q.s / dx)))), N])].sort((x, y) => x - y);
     const C3 = new Float64Array(N + 1);
     for (let i = 1; i < N; i++) C3[i] = alpha0 * A * dx * HB;
     nodeC3[from] += alpha0 * A * (dx / 2) * HB;
@@ -295,8 +304,9 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
       fR: new Float64Array(N + 1).fill((frictionF(p, q0, st.friction) * dx) / (2 * G * p.diameter * A * A) + (p.minorLoss ?? 0) / (2 * G * A * A) / N),
       Hn: new Float64Array(N + 1), Qun: new Float64Array(N + 1), Qdn: new Float64Array(N + 1),
       from, to, CP: 0, CM: 0,
-      env: { id: p.id, s, z, hSteady: H.slice(), hMax: H.slice(), hMin: H.slice(), cavMax: new Float64Array(N + 1), tMax: new Float64Array(N + 1), tMin: new Float64Array(N + 1) },
-      samples, pipeIndex: net.pipes.indexOf(p),
+      env: { id: p.id, s, z, hSteady: H.slice(), hMax: H.slice(), hMin: H.slice(), cavMax: new Float64Array(N + 1), tMax: new Float64Array(N + 1), tMin: new Float64Array(N + 1), force: { max: 0, t: 0, steady: 0, maxDelta: 0, sections: cuts.length - 1 } },
+      samples, pipeIndex: net.pipes.indexOf(p), cuts,
+      fSteady: Float64Array.from(cuts.slice(1), (j, c) => (RHO * G * A * ((H[cuts[c]] - z[cuts[c]]) - (H[j] - z[j]))) / 1000),
       ...(p.viscoelastic?.J.length && p.wall ? { ve: {
         J: Float64Array.from(p.viscoelastic.J, (j) => j * 1e-9),
         decay: Float64Array.from(p.viscoelastic.tau, (tau) => Math.exp(-dt / Math.max(tau, 1e-9))),
@@ -633,14 +643,26 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
     return Math.max(0, (gate * fac.flow) / u.f0);
   };
   /** Active control valve: the opening moves toward the one that meets the set point, with its response time
-   *  and stroke-speed limit. */
+   *  and stroke-speed limit. The target is the opening that would meet the set point at the present flow (feed-
+   *  forward) corrected by the error of the controlled quantity itself (proportional and integral feedback), so the
+   *  valve keeps its set point as the flow falls to zero: a PRV closes fully when the zone it feeds stops drawing
+   *  and its pressure rises above the set point, instead of letting the zone creep up to the upstream head; a PSV
+   *  likewise, upstream. Neither passes reverse flow. */
+  const ctrlI = new Map<number, number>();
   const controlStep = (e: Extract<Element, { kind: 'valve' }>) => {
     const c = net.valves[e.idx].control!;
     const zi = nodes[e.i].elev, zj = nodes[e.j].elev;
-    const target = c.type === 'PRV' ? controlArea(e.kq, e.Q, Hprev[e.i] - (c.set + zj))
-      : c.type === 'PSV' ? controlArea(e.kq, e.Q, c.set + zi - Hprev[e.j])
-      : controlArea(e.kq, c.set, Hprev[e.i] - Hprev[e.j]);
     const tau = Math.max(c.responseTime ?? 3, 1e-6);
+    let ff: number, rel: number;
+    if (c.type === 'PRV') { ff = controlArea(e.kq, e.Q, Hprev[e.i] - (c.set + zj)); rel = ((c.set + zj) - Hprev[e.j]) / Math.max(Math.abs(c.set), 5); }
+    else if (c.type === 'PSV') { ff = controlArea(e.kq, e.Q, c.set + zi - Hprev[e.j]); rel = (Hprev[e.i] - (c.set + zi)) / Math.max(Math.abs(c.set), 5); }
+    else { ff = controlArea(e.kq, c.set, Hprev[e.i] - Hprev[e.j]); rel = (c.set - e.Q) / Math.max(Math.abs(c.set), 1e-3); }
+    const I = Math.max(-1, Math.min(1, (ctrlI.get(e.idx) ?? 0) + (rel * dt) / tau));
+    ctrlI.set(e.idx, I);
+    let target = Math.max(0, Math.min(1, ff + 2 * rel + I));
+    // pressure valves do not pass reverse flow, and close when the controlled side is above the set point with
+    // (almost) no flow through them
+    if (c.type !== 'FCV' && (e.Q < 0 || (rel < 0 && e.Q <= 1e-6))) target = 0;
     let d = (target - e.open) * (1 - Math.exp(-dt / tau));
     const lim = dt / Math.max(c.strokeTime ?? 20, 1e-6);
     d = Math.max(-lim, Math.min(lim, d));
@@ -1402,6 +1424,16 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
         if (h > env.hMax[i]) { env.hMax[i] = h; env.tMax[i] = t; }
         if (h < env.hMin[i]) { env.hMin[i] = h; env.tMin[i] = t; }
         if (p.V[i] > env.cavMax[i]) env.cavMax[i] = p.V[i];
+      }
+      // pipe forces at every step (a short pulse between two saved frames is still caught)
+      const fo = env.force!, cu = p.cuts, kA = (RHO * G * p.A) / 1000;
+      for (let c = 1; c < cu.length; c++) {
+        const i0 = cu[c - 1], i1 = cu[c];
+        if (i0 === i1) continue;
+        const f = kA * ((p.H[i0] - p.z[i0]) - (p.H[i1] - p.z[i1]));
+        if (Math.abs(f) > Math.abs(fo.max)) { fo.max = f; fo.t = t; fo.steady = p.fSteady[c - 1]; }
+        const dlt = Math.abs(f - p.fSteady[c - 1]);
+        if (dlt > fo.maxDelta) fo.maxDelta = dlt;
       }
       // node cavities shown at pipe ends
       const vF = airv[p.from] ? 0 : nodeV[p.from];
