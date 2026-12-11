@@ -176,8 +176,10 @@ the day colours the drawing hour by hour with the tank levels.
 4. **Protection:** size an air vessel or air valves automatically (Protection sizing), let the genetic algorithm find
    the least-cost set of devices — optionally choosing the pipe pressure classes or diameters at the same time
    (Analysis → Optimise protection and pipe classes / diameters) — or ask the Copilot to design the protection.
-5. **Uncertainty:** re-runs with wave speed ±10 %, stroke ±20 %, inertia ±15 % and a finer step at column separation,
-   and reports the worst case.
+5. **Uncertainty:** re-runs with wave speed ±10 %, stroke ±20 % and inertia ±15 %, and reports the worst case and
+   the range. Where the water column separates it also re-runs at half the time step, with quasi-steady friction and
+   with ten times less free gas: the peak when a cavity collapses depends on these modelling choices (unsteady
+   friction damps the spikes; most series codes use quasi-steady friction and give higher peaks), so quote the range.
 6. **Cases:** keep variants side by side (with/without a vessel, closure times, one or two pumps…). Run all cases
    compares them in one table; the cases run in parallel on the spare processor cores. A **child case** keeps only
    its own changes: a correction made later in its parent (a pipe length, a pump curve, the run setup) flows into it

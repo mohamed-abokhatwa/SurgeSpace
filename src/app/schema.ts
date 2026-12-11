@@ -40,6 +40,26 @@ export const NODE_FIELDS: FieldDef<NetNode>[] = [
   { key: 'kind', label: 'Type', type: 'enum', options: ['junction', 'reservoir'], help: 'Junction or fixed-level source.', get: (e) => e.kind, set: (e, v) => (v === 'reservoir' ? { ...e, kind: 'reservoir', head: e.head ?? e.elev + 5 } : { ...e, kind: 'junction', headSchedule: undefined }) },
 ];
 
+
+// ── check valve details (pipes, pumps, valves): how the disc closes, including the manufacturer's dynamic curve ──
+type CV = import('../engine/types').CheckValveSpec;
+const parseDyn = (v: unknown): [number, number][] => {
+  const pts = String(v).split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).map((x) => x.split(/[:\s]+/).map(Number));
+  if (pts.length < 2 || pts.some((q) => q.length !== 2 || !q.every(Number.isFinite) || q[0] < 0 || q[1] < 0)) throw new Error('give at least two points "deceleration m/s² : reverse velocity m/s", e.g. "0:0, 2:0.15, 5:0.35"');
+  return pts.sort((a, b) => a[0] - b[0]) as [number, number][];
+};
+function checkFields<T>(get: (e: T) => CV | undefined, put: (e: T, s: CV) => T, has: (e: T) => boolean): FieldDef<T>[] {
+  const upd = (e: T, f: (s: CV) => CV) => { if (!has(e)) throw new Error('this element has no non-return valve: set check_valve first'); return put(e, f(get(e) ?? { mode: 'ideal' })); };
+  return [
+    { key: 'check_valve_mode', label: 'Non-return valve: closure', type: 'enum', options: ['ideal', 'delay', 'velocity', 'dynamic'], advanced: true, help: 'ideal = closes at flow reversal; delay = after a delay and closing time; velocity = at a reverse velocity; dynamic = from the manufacturer\'s dynamic curve (check_valve_dynamic).', get: (e) => (has(e) ? get(e)?.mode ?? 'ideal' : undefined), set: (e, v) => upd(e, (c) => ({ ...c, mode: v as CV['mode'] })) },
+    { key: 'check_valve_dynamic', label: 'Non-return valve: dynamic curve', type: 'string', advanced: true, help: 'Manufacturer\'s dynamic characteristic as "deceleration m/s² : reverse velocity at closure m/s, …" (sets the closure to dynamic).', get: (e) => get(e)?.dynamic?.map(([a, b]) => `${a}:${b}`).join(', ') ?? '', set: (e, v) => upd(e, (c) => ({ ...c, mode: 'dynamic', dynamic: parseDyn(v) })) },
+    { key: 'check_valve_delay_s', label: 'Non-return valve: delay', type: 'number', unit: 's', ...pos, advanced: true, help: 'Delay from flow reversal to the start of closure (delay closure).', get: (e) => get(e)?.delay, set: (e, v) => upd(e, (c) => ({ ...c, delay: n(v) })) },
+    { key: 'check_valve_close_s', label: 'Non-return valve: closing time', type: 'number', unit: 's', ...pos, advanced: true, help: 'Time the disc takes to close once it starts (0 = instant).', get: (e) => get(e)?.closeTime, set: (e, v) => upd(e, (c) => ({ ...c, closeTime: n(v) })) },
+    { key: 'check_valve_reverse_velocity_mps', label: 'Non-return valve: reverse velocity', type: 'number', unit: 'm/s', ...pos, advanced: true, help: 'Reverse velocity at which the disc closes (velocity closure).', get: (e) => get(e)?.reverseVelocity, set: (e, v) => upd(e, (c) => ({ ...c, reverseVelocity: n(v) })) },
+    { key: 'check_valve_open_head_m', label: 'Non-return valve: opening head', type: 'number', unit: 'm', ...pos, advanced: true, help: 'Head difference needed to open it again.', get: (e) => get(e)?.openHead, set: (e, v) => upd(e, (c) => ({ ...c, openHead: n(v) })) },
+  ];
+}
+
 export const PIPE_FIELDS: FieldDef<Pipe>[] = [
   { key: 'label', label: 'Label', type: 'string', help: 'Free text shown on the drawing.', get: (e) => e.label ?? '', set: (e, v) => ({ ...e, label: String(v) || undefined }) },
   { key: 'length_m', label: 'Length', type: 'number', unit: 'm', q: 'length', ...pos, help: 'Pipe length (independent of the drawing).', get: (e) => e.length, set: (e, v) => ({ ...e, length: n(v) }) },
@@ -52,6 +72,7 @@ export const PIPE_FIELDS: FieldDef<Pipe>[] = [
   { key: 'wall_mm', label: 'Wall thickness', type: 'number', unit: 'mm', advanced: true, ...pos, help: 'Wall thickness (wave speed calculator).', get: (e) => e.wall, set: (e, v) => ({ ...e, wall: n(v) || undefined }) },
   { key: 'closed', label: 'Closed', type: 'boolean', help: 'Pipe closed (no flow).', get: (e) => !!e.closed, set: (e, v) => ({ ...e, closed: v ? true : undefined }) },
   { key: 'check_valve', label: 'Non-return valve', type: 'boolean', help: 'Ideal non-return valve at the start of the pipe.', get: (e) => !!e.checkValve, set: (e, v) => ({ ...e, checkValve: v ? e.checkValve ?? { mode: 'ideal', kOpen: 1 } : undefined }) },
+  ...checkFields<Pipe>((e) => e.checkValve, (e, c) => ({ ...e, checkValve: c }), (e) => !!e.checkValve),
 ];
 
 export const PIPE_VISCO_FIELD: FieldDef<Pipe> = { key: 'viscoelastic', label: 'Viscoelastic creep', type: 'string', help: 'PE/PVC wall creep as "J1/τ1, J2/τ2" (J in 1/GPa, τ in s), "" = elastic. Needs wall_mm.', get: (e) => (e.viscoelastic ? e.viscoelastic.J.map((j, k) => `${j}/${e.viscoelastic!.tau[k]}`).join(', ') : ''), set: (e, v) => { const pairs = String(v).split(',').map((x) => x.split('/').map(Number)).filter((x) => x.length === 2 && x.every(Number.isFinite)); return { ...e, viscoelastic: pairs.length ? { J: pairs.map((x) => x[0]), tau: pairs.map((x) => x[1]) } : undefined }; } };
@@ -68,6 +89,7 @@ export const PUMP_FIELDS: FieldDef<Pump>[] = [
   { key: 'vsd_set_pressure_m', label: 'Variable-speed drive: set pressure', type: 'number', unit: 'm', help: 'Pressure held at the controlled node (needs vsd_node).', get: (e) => e.vsd?.setPressure ?? NaN, set: (e, v) => (e.vsd ? { ...e, vsd: { ...e.vsd, setPressure: n(v) } } : e) },
   { key: 'starter', label: 'Motor starter', type: 'enum', options: ['ramp', 'dol', 'starDelta', 'soft'], help: 'How a pump start operation runs up: ramp = speed set linearly over the start time; dol, starDelta, soft = speed from the motor torque curve and the inertia.', get: (e) => e.motor?.starter ?? (e.motor ? 'dol' : 'ramp'), set: (e, v) => ({ ...e, motor: v === 'ramp' ? undefined : { ...e.motor, starter: v as 'dol' | 'starDelta' | 'soft' } }) },
   { key: 'four_quadrant', label: 'Four-quadrant behaviour', type: 'enum', options: ['off', 'generic', 'suter'], help: 'Reverse flow and reverse rotation after a trip (pumps without a non-return valve). generic = derived from the curve; suter = manufacturer data.', get: (e) => e.fourQuadrant ?? 'off', set: (e, v) => ({ ...e, fourQuadrant: v === 'off' ? undefined : (v as 'generic' | 'suter') }) },
+  ...checkFields<Pump>((e) => e.checkSpec, (e, c) => ({ ...e, checkSpec: c }), (e) => !!e.checkValve),
 ];
 
 export const VALVE_FIELDS: FieldDef<Valve>[] = [
@@ -77,6 +99,8 @@ export const VALVE_FIELDS: FieldDef<Valve>[] = [
   { key: 'opening', label: 'Initial stroke', type: 'number', min: 0, max: 1, help: 'Stroke in the steady state (0 shut, 1 open).', get: (e) => e.opening, set: (e, v) => ({ ...e, opening: n(v) }) },
   { key: 'characteristic', label: 'Characteristic', type: 'enum', options: ['area', 'gate', 'globe', 'ball', 'butterfly', 'needle'], help: 'How flow area follows the stroke.', get: (e) => e.law ?? 'area', set: (e, v) => ({ ...e, law: v as Valve['law'] }) },
   { key: 'set_point', label: 'Set point', type: 'number', help: 'PRV/PSV: pressure head in m; FCV: flow in L/s.', get: (e) => (e.control ? (e.control.type === 'FCV' ? e.control.set * 1000 : e.control.set) : undefined), set: (e, v) => (e.control ? { ...e, control: { ...e.control, set: e.control.type === 'FCV' ? n(v) / 1000 : n(v) } } : e) },
+  { key: 'check_valve', label: 'Non-return valve', type: 'boolean', help: 'The valve also closes on reverse flow.', get: (e) => !!e.check, set: (e, v) => ({ ...e, check: v ? true : undefined }) },
+  ...checkFields<Valve>((e) => e.checkSpec, (e, c) => ({ ...e, checkSpec: c }), (e) => !!e.check),
 ];
 
 /** Device fields on a junction (values in SI as written in the key). */

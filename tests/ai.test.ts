@@ -46,6 +46,16 @@ const empty = (): Network => ({ name: 'x', nodes: [], pipes: [], pumps: [], valv
     t('set_properties: limits enforced', !lim.ok);
     const okp = await execute(ctx, 'set_properties', { type: 'pipe', ids: [ctx.net.pipes[0].id], values: { diameter_mm: 700 } });
     t('set_properties: value set in mm', okp.ok && Math.abs(ctx.net.pipes[0].diameter - 0.7) < 1e-12);
+    // the check valve's dynamic curve and closure are set from a script / the copilot like any other field
+    const pu = ctx.net.pumps[0].id;
+    const cvd = await execute(ctx, 'set_properties', { type: 'pump', ids: [pu], values: { check_valve_dynamic: '0:0, 2:0.12, 5:0.3, 10:0.55', check_valve_open_head_m: 0.5 } });
+    const spec = ctx.net.pumps[0].checkSpec;
+    t('set_properties: check valve dynamic curve from a script', cvd.ok && spec?.mode === 'dynamic' && spec.dynamic?.length === 4 && spec.dynamic[2][1] === 0.3 && spec.openHead === 0.5, JSON.stringify(spec));
+    const cvBad = await execute(ctx, 'set_properties', { type: 'pump', ids: [pu], values: { check_valve_dynamic: 'fast' } });
+    t('set_properties: a bad dynamic curve is explained', !cvBad.ok && String((cvBad.output as { error: string }).error).includes('deceleration'));
+    const cvPipe = await execute(ctx, 'set_properties', { type: 'pipe', ids: [ctx.net.pipes[0].id], values: { check_valve_mode: 'velocity' } });
+    t('set_properties: check valve fields need a check valve first', !cvPipe.ok && String((cvPipe.output as { error: string }).error).includes('check_valve first'));
+    await execute(ctx, 'set_properties', { type: 'pump', ids: [pu], values: { check_valve_mode: 'ideal' } });
     const run1 = await execute(ctx, 'run_analysis', {});
     const s1 = run1.output as { lowest_pressure_m: { value: number } };
     t('run_analysis returns a summary from the engine', run1.ok && typeof s1.lowest_pressure_m.value === 'number', JSON.stringify(s1.lowest_pressure_m));

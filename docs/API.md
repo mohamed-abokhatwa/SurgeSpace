@@ -123,7 +123,7 @@ Split a pipe and insert a junction, a link (pump, valve…) or a protection devi
 
 ## set_properties
 
-Change fields of one or more elements of the same type. Node fields: label, x, y, elevation, demand_lps, water_level_m, kind. Pipe: length_m, diameter_mm, roughness, wavespeed_mps, pressure_class_m, minor_loss_k, material, wall_mm, closed, check_valve. Pump: curve ("L/s:m, …"), efficiency_pct, speed_rpm, inertia_kgm2, check_valve, running. Valve: diameter_mm, k_open, opening, characteristic, set_point.
+Change fields of one or more elements of the same type. Node fields: label, x, y, elevation, demand_lps, water_level_m, kind. Pipe: length_m, diameter_mm, roughness, wavespeed_mps, pressure_class_m, minor_loss_k, material, wall_mm, closed, check_valve. Pump: curve ("L/s:m, …"), efficiency_pct, speed_rpm, inertia_kgm2, check_valve, running. Valve: diameter_mm, k_open, opening, characteristic, set_point, check_valve. Non-return valves on pipes, pumps and valves: check_valve_mode (ideal, delay, velocity, dynamic), check_valve_dynamic ("deceleration m/s²:reverse velocity m/s, …" from the manufacturer), check_valve_delay_s, check_valve_close_s, check_valve_reverse_velocity_mps, check_valve_open_head_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -200,6 +200,10 @@ Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressu
 | `liquid` | string |  | Liquid name |
 | `site_elevation_m` | number |  | Site elevation above sea level, m |
 | `engine` | string (wave, rigid) |  | Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation) |
+| `demand_model` | string (DDA, PDA) |  | Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven) |
+| `pda_min_m` | number |  | PDA: no supply below this pressure, m |
+| `pda_required_m` | number |  | PDA: full demand above this pressure, m |
+| `emitter_exponent` | number |  | Emitter exponent (default 0.5) |
 
 ## set_eps
 
@@ -336,6 +340,16 @@ Find the smallest air vessel at a junction that keeps every point above the mini
 ## suggest_air_valves (read only)
 
 Find high points that need air valves and the smallest standard inflow size for each (engine runs). Does not change the model.
+
+## plan_air_valves
+
+Air valve plan for the mains (AWWA M51 practice): high points, decreases in upward slope and increases in downward slope, long ascending or descending runs (spacing), pump discharge, points where the steady grade line is below the pipe. Each valve sized so the inflow at 35 kPa vacuum passes the gravity draining flow and the outflow at 14 kPa passes the filling flow. With test=true the plan is tested in surge runs (before and after; valves that slam become anti-slam). With apply=true the valves are added to the model (pipes split at in-pipe locations).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `spacing_m` | number |  | Largest distance between air valves on a long run (default 600) |
+| `test` | boolean |  | Test the plan in surge runs (default false) |
+| `apply` | boolean |  | Add the valves to the model (default false) |
 
 ## select_elements (read only)
 

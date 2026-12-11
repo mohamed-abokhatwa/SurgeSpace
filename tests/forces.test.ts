@@ -24,5 +24,11 @@ const A = Math.PI / 4 * 0.09, V = s.flows.get('VL')! / A;
 const expect = 998.2 * 1000 * V * A / 1000; // kN (ρ a V A)
 t('fast closure: force on the straight pipe ≈ ρ·a·V·A', Math.abs(f.maxDelta - expect) / expect < 0.12, `${f.maxDelta.toFixed(1)} kN vs ${expect.toFixed(1)} kN, at ${f.tMax.toFixed(2)} s`);
 t('steady force is small (friction only)', Math.abs(f.steadyForce) < 0.2 * expect, `${f.steadyForce.toFixed(2)} kN`);
+// a short pulse between two saved frames: the engine follows the forces at every step, so few frames lose nothing
+{
+  const few = runTransient(net, { steady: s, frames: 9 });
+  const g = pipeForces(net, few)[0];
+  t('forces are followed at every step, not only at saved frames', Math.abs(g.maxDelta - f.maxDelta) / f.maxDelta < 0.02, `${g.maxDelta.toFixed(1)} kN with 9 frames vs ${f.maxDelta.toFixed(1)} kN with 2000`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
