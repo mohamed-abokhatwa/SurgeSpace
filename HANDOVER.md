@@ -145,6 +145,10 @@ and a local server, not live accounts; the v3 Store release has not been made (`
   (`store/microsoft-store-listing.md`: What's new, Autopilot in the description, features, certification note);
   screenshots of the new interface in `store/images/v31/` (`scripts/store-shots.mjs`, also the website shots and
   social card). Tag `v3.1.0` builds `SurgeSpace_3.1.<run>.0.msix` (Desktop builds → artifact and `store-builds`).
+  Released 12 Dec 2026: pushed to `main`/`v3-program` (website live with 3.1), tag `v3.1.0` → Desktop builds run 15 →
+  **SurgeSpace_3.1.15.0.msix** (also on `store-builds`) and an unsigned Mac DMG; copies in the owner's
+  `SurgeSpace/release-3.1.0` folder. Left for the owner: upload the MSIX and listing in Partner Center and submit.
+  The Mac clone has a `github` remote (gh credentials) for pushing.
 - Open: the Autopilot takes several minutes on mains where the air valve plan splits pipes at arbitrary points —
   the exact-geometry time step then falls about twenty-fold. Snapping the valves to the surge grid was tried and
   reverted: it changed the cavity results (26 → 49 L on the rising main). A better fix is a time-step choice that
