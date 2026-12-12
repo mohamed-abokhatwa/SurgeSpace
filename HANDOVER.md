@@ -147,8 +147,15 @@ and a local server, not live accounts; the v3 Store release has not been made (`
   social card). Tag `v3.1.0` builds `SurgeSpace_3.1.<run>.0.msix` (Desktop builds → artifact and `store-builds`).
   Released 12 Dec 2026: pushed to `main`/`v3-program` (website live with 3.1), tag `v3.1.0` → Desktop builds run 15 →
   **SurgeSpace_3.1.15.0.msix** (also on `store-builds`) and an unsigned Mac DMG; copies in the owner's
-  `SurgeSpace/release-3.1.0` folder. Left for the owner: upload the MSIX and listing in Partner Center and submit.
-  The Mac clone has a `github` remote (gh credentials) for pushing.
+  `SurgeSpace/release-3.1.0` folder. The Mac clone has a `github` remote (gh credentials) for pushing.
+- Store: Submission 4 sent for certification on 12 Dec 2026 (3.1.15.0 replacing 3.0.12.0, the 3.1 listing text, the
+  10 v31 screenshots with captions, certification notes updated under Additional Testing Information).
+- Mac signing: the owner's Mac keychain holds a Developer ID Application certificate (team TV85G974U4). A signed
+  universal build is made there with `APPLE_SIGNING_IDENTITY` set to that identity and
+  `npx tauri build --target universal-apple-darwin --bundles app,dmg` (hardened runtime; copy in release-3.1.0/mac,
+  installed in /Applications). Not notarized yet: the owner creates a notarytool keychain profile once
+  (`xcrun notarytool store-credentials surgespace --team-id TV85G974U4 …`), then `xcrun notarytool submit <dmg>
+  --keychain-profile surgespace --wait` and `xcrun stapler staple <dmg>`. GitHub signing secrets are still empty.
 - Open: the Autopilot takes several minutes on mains where the air valve plan splits pipes at arbitrary points —
   the exact-geometry time step then falls about twenty-fold. Snapping the valves to the surge grid was tried and
   reverted: it changed the cavity results (26 → 49 L on the rising main). A better fix is a time-step choice that
