@@ -153,9 +153,10 @@ and a local server, not live accounts; the v3 Store release has not been made (`
 - Mac signing: the owner's Mac keychain holds a Developer ID Application certificate (team TV85G974U4). A signed
   universal build is made there with `APPLE_SIGNING_IDENTITY` set to that identity and
   `npx tauri build --target universal-apple-darwin --bundles app,dmg` (hardened runtime; copy in release-3.1.0/mac,
-  installed in /Applications). Not notarized yet: the owner creates a notarytool keychain profile once
-  (`xcrun notarytool store-credentials surgespace --team-id TV85G974U4 …`), then `xcrun notarytool submit <dmg>
-  --keychain-profile surgespace --wait` and `xcrun stapler staple <dmg>`. GitHub signing secrets are still empty.
+  installed in /Applications). Notarized 12 Dec 2026 with the keychain profile `surgespace` (the owner's
+  app-specific password, stored by notarytool): `xcrun notarytool submit <dmg> --keychain-profile surgespace --wait`,
+  then `xcrun stapler staple` on the DMG and the app; Gatekeeper: "Notarized Developer ID". Result:
+  release-3.1.0/mac/SurgeSpace_3.1.0_universal_notarized.dmg. GitHub signing secrets are still empty (CI DMG unsigned).
 - Open: the Autopilot takes several minutes on mains where the air valve plan splits pipes at arbitrary points —
   the exact-geometry time step then falls about twenty-fold. Snapping the valves to the surge grid was tried and
   reverted: it changed the cavity results (26 → 49 L on the rising main). A better fix is a time-step choice that
