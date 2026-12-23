@@ -45,7 +45,7 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
     const why = w.seen.length ? ` It waited for: ${w.seen.slice(-4).join('; ')}.` : '';
     if (w.pending.length) out.push({ level: 'warn', title: 'The run may be too short', detail: `After ${Math.round(w.at)} s: ${w.pending.join('; ')}. A later pressure could be higher or lower than shown. Allow a longer run in Run Setup.` });
     else if (w.beyond.length) out.push({ level: 'warn', title: 'Something still happens after the run', detail: `${w.beyond.join('; ')}. The longest run allowed is ${net.settings.maxDuration ?? 3600} s.` });
-    else out.push({ level: 'pass', title: 'The run is long enough', detail: `${Math.round(w.at)} s were simulated. The highest and lowest pressures last changed at ${Math.round(w.calm)} s and nothing that is still to come can change them.${why}` });
+    else out.push({ level: 'pass', title: 'The run is long enough', detail: `${Math.round(w.at)} s were simulated${r.times.length && r.times[r.times.length - 1] < w.at - 6 ? `, the first ${Math.round(r.times[r.times.length - 1])} s again with the finer time step` : ''}. The highest and lowest pressures last changed at ${Math.round(w.calm)} s and nothing that is still to come can change them.${why}` });
   } else if (runTooShort(r).length) out.push({ level: 'warn', title: 'The run may be too short', detail: `${runTooShort(r).join('; ')}. Let the program choose the length in Run Setup.` });
   if (a?.change) {
     const d = Math.max(a.change.high, a.change.low), last = a.rows[a.rows.length - 1], thin = low - net.settings.minPressure;

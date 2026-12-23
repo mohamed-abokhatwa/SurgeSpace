@@ -68,7 +68,8 @@ export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string
   }
   const r = last === first ? runTransient(run, o) : last;
   if (watch && r.settle) r.settle.watch = watch;
-  r.runtimeMs = spent; r.warnings.unshift(...first.warnings.filter((w) => /^(Run lengthened|The run may)/.test(w)));
+  r.runtimeMs = spent; const shown = run.settings.duration;
+  r.warnings.unshift(...first.warnings.filter((w) => /^(Run lengthened|The run may|Not simulated)/.test(w)).map((w) => (/^Run lengthened/.test(w) && shown < D - 1 ? `${w} The first ${shown} s, past the last change of the extremes, were then repeated with the finer time step and are shown.` : w)));
   r.accuracy = { level, rows, change, target, ok: change ? Math.max(change.high, change.low) <= target : undefined, note };
   return r;
 }

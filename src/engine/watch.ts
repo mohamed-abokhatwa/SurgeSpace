@@ -18,7 +18,7 @@ export interface WatchPlan {
   /** Wave travel time across the system (one way), s. */
   travel: number;
   minPressure: number;
-  /** The line empties by gravity after the stop: air that goes on growing is expected and is not waited for. */
+  /** The line empties by gravity after the stop: air that goes on growing steadily is expected and is not waited for. */
   drains: boolean;
   spinning: () => boolean;
   pipes: WatchPipe[];
@@ -52,13 +52,13 @@ export class SettleWatch {
   /** How fast things moved lately: one that stands still at its turning point is not at rest. */
   private readonly past = new Map<string, [number, number][]>();
   private lately(key: string, t: number, v: number): number { const h = this.past.get(key) ?? []; h.push([t, Math.abs(v)]); while (h.length > 1 && h[0][0] < 0.65 * t) h.shift(); this.past.set(key, h); return Math.max(...h.map((x) => x[1])); }
-  private readonly pk: { q: number; V: number; V0: number; top: number; each?: Float64Array }[]; private snapAt = 0; private readonly seen: string[] = []; pending: string[] = []; private beyond: string[] = []; private calm = 0; private why = ''; private readonly p: WatchPlan;
+  private readonly pk: { q: number; V: number; V0: number; top: number; /** Growth in the last look, m³/s, and looks in a row that it grew steadily. */ r: number; steady: number; each?: Float64Array }[]; private snapAt = 0; private readonly seen: string[] = []; pending: string[] = []; private beyond: string[] = []; private calm = 0; private why = ''; private readonly p: WatchPlan;
   constructor(p: WatchPlan) {
     this.p = p; this.W = Math.max(4 * p.travel, 2); this.next = Math.max(p.opsEnd, 0) + this.W;
     const like = (f: (q: WatchPipe) => ArrayLike<number>) => p.pipes.map((q) => Float64Array.from(f(q)));
     this.snapMax = like((q) => q.hMax); this.snapMin = like((q) => q.hMin); this.wMax = like((q) => q.H); this.wMin = like((q) => q.H);
     for (const s of p.stores) { const v = s.v(); this.sw.set(s.key, { v0: v, amp: 0, dir: 0, ext: v, turns: 0, tTurn: 0, period: 0, wLo: v, wHi: v, run: 0 }); }
-    this.pk = p.pockets.map((k) => { const V = k.V(); return { q: 0, V, V0: V, top: V, each: k.each?.().slice() }; });
+    this.pk = p.pockets.map((k) => { const V = k.V(); return { q: 0, V, V0: V, top: V, r: 0, steady: 0, each: k.each?.().slice() }; });
   }
   /** Call once a step; true = the run may stop. */
   step(t: number, dt: number): boolean {
@@ -120,6 +120,9 @@ export class SettleWatch {
     // air on its way out: the last of it closes with a blow
     P.pockets.forEach((k, i) => {
       const s = this.pk[i], V0 = s.V0, q = Math.max(s.q, this.lately(`q${i}`, t, s.q)), going = this.lately(`r${i}`, t, (s.V - V0) / W) * 0.5 * t > 0.02 * s.top; s.q = 0; s.V0 = s.V;
+      // a line that empties by gravity draws in air for good, but only when nothing slows it: a column that slows down turns, and comes back
+      const r = (s.V - V0) / W, turn = r < s.r ? (r * W) / (s.r - r) : Infinity; s.steady = r > 0 && s.V >= 0.999 * s.top && t + turn > P.max ? s.steady + 1 : 0; s.r = r;
+      const drains = P.drains && s.steady >= 3;
       if (s.V < (k.vapour ? 1e-6 : 1e-4) || q <= 0) { if (k.each) s.each = k.each().slice(); return; }
       let grows = s.V > V0 * 1.02, te = (s.V * W) / Math.max(V0 - s.V, 1e-12);
       if (k.each) { // the first of its voids to close
@@ -129,8 +132,8 @@ export class SettleWatch {
       }
       const blow = k.B * q, h = k.node();
       if (blow < 0.3 || (h + blow <= k.max() + 0.3 && (k.vapour || h - blow >= k.min() - 0.3) && blow <= room() + 0.3)) return; // harmless even at its hardest
-      if (!grows && t + te > P.max && going && s.V > 0.98 * V0 && !P.drains) { open.push(k.vapour ? `a vapour cavity in ${k.name} had not come to rest` : `the air at ${k.name} had not come to rest`); return; }
-      if (grows) { if (!P.drains) open.push(k.vapour ? `a vapour cavity in ${k.name} was still growing` : `air was still being drawn in at ${k.name}`); return; }
+      if (!grows && t + te > P.max && going && s.V > 0.98 * V0 && !drains) { open.push(k.vapour ? `a vapour cavity in ${k.name} had not come to rest` : `the air at ${k.name} had not come to rest`); return; }
+      if (grows) { if (!drains) open.push(k.vapour ? `a vapour cavity in ${k.name} was still growing` : `air was still being drawn in at ${k.name}`); return; }
       if (t + te <= P.max) open.push(k.vapour ? `a vapour cavity in ${k.name} had not closed yet` : `air was still leaving at ${k.name}`);
       else if (t + te < 10 * P.max) beyond.push(k.vapour ? `a vapour cavity in ${k.name} closes only after ${hm(t + te)}` : `the last air at ${k.name} leaves only after about ${hm(t + te)}, with a blow of up to ${blow.toFixed(1)} m`);
 
