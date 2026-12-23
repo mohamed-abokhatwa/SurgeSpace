@@ -15,6 +15,8 @@ export interface ElementDefaults {
   material?: string;
   autoLength: boolean; // new pipes take their length from the drawing
   elevation: number; // m, for new junctions when no neighbour is known
+  /** Mark the automatic values of new elements as assumed until the engineer enters or confirms them (drawing tools). */
+  guess?: boolean;
 }
 export const DEFAULTS: ElementDefaults = { pipeDiameter: 0.3, pipeRoughness: 0.1, wavespeed: 1000, pressureClass: 100, autoLength: true, elevation: 0 };
 
@@ -87,6 +89,7 @@ export function addNode(net: Network, q: XY, kind: ElementKind, d: ElementDefaul
   const elev = Math.round(nearElev(net, q, d) * 100) / 100;
   let node: NetNode = { id, kind: isRes ? 'reservoir' : 'junction', x: q.x, y: q.y, elev, ...(isRes ? { head: elev + 5 } : { demand: 0 }) };
   if (kind === 'levelSource') node = { ...node, headSchedule: { mode: 'sine', amplitude: 1, period: 30, phase: 0 } };
+  if (d.guess) node.guess = isRes ? ['head', 'elev'] : ['elev'];
   if (!isRes && kind !== 'junction') node = { ...node, ...deviceDefaults(kind, node, d.pipeDiameter) };
   return { net: { ...net, nodes: [...net.nodes, node] }, id };
 }
@@ -97,6 +100,7 @@ export function addPipe(net: Network, from: string, to: string, vertices: XY[] =
   const n2 = { ...net, pipes: [...net.pipes, p] };
   const L = pipeLengthFromDrawing(n2, p);
   p.length = d.autoLength && L > 0.01 ? Math.round(L * 100) / 100 : 100;
+  if (d.guess) p.guess = ['length', 'diameter', ...(d.material ? [] : ['material'])];
   return { net: n2, id };
 }
 
@@ -105,7 +109,7 @@ export function addLink(net: Network, kind: ElementKind, from: string, to: strin
   if (kind === 'pump') {
     const id = uniqueId(net, 'PU-');
     const like = net.pumps.at(-1);
-    const pump: Pump = like ? { ...like, id, from, to, label: undefined } : { id, from, to, curve: [[0, 60], [0.1, 45], [0.15, 32]], efficiency: 0.8, speed: 1480, inertia: 2, checkValve: true, on: true };
+    const pump: Pump = like ? { ...like, id, from, to, label: undefined } : { id, from, to, curve: [[0, 60], [0.1, 45], [0.15, 32]], efficiency: 0.8, speed: 1480, inertia: 2, checkValve: true, on: true, ...(d.guess ? { guess: ['curve', 'inertia'] } : {}) };
     return { net: { ...net, pumps: [...net.pumps, pump] }, id };
   }
   if (kind === 'turbine') {
@@ -119,6 +123,7 @@ export function addLink(net: Network, kind: ElementKind, from: string, to: strin
   const prefix = kind === 'nrv' ? 'NRV-' : kind === 'prv' ? 'PRV-' : kind === 'psv' ? 'PSV-' : kind === 'fcv' ? 'FCV-' : kind === 'orifice' ? 'OR-' : 'V-';
   const id = uniqueId(net, prefix);
   const v: Valve = { id, from, to, diameter: d.pipeDiameter, k0: kind === 'orifice' ? 5 : 0.3, opening: 1, law: kind === 'lineValve' ? 'gate' : undefined };
+  if (d.guess && kind === 'lineValve') v.guess = ['diameter'];
   if (kind === 'nrv') { v.check = true; v.checkSpec = { mode: 'ideal', kOpen: 1 }; v.k0 = 1; }
   if (kind === 'orifice') v.orifice = true;
   if (kind === 'prv') v.control = { type: 'PRV', set: 30, active: true, responseTime: 3, strokeTime: 20 };
@@ -146,8 +151,8 @@ export function splitPipe(net: Network, pipeId: string, u: number, d: ElementDef
   const newId = uniqueId({ ...net, nodes: [...net.nodes, { id: node } as NetNode] }, 'P-');
   const a: Pipe = { ...p, to: node, length: Math.round(s * 1000) / 1000, vertices: v1.length ? v1 : undefined, profile: prof1.length ? prof1 : undefined };
   const b: Pipe = { ...p, id: newId, from: node, length: Math.round((p.length - s) * 1000) / 1000, vertices: v2.length ? v2 : undefined, profile: prof2.length ? prof2 : undefined, checkValve: undefined, label: undefined };
-  const junction: NetNode = { id: node, kind: 'junction', x: at.x, y: at.y, elev, demand: 0 };
-  void d;
+  const unsure = d.guess && [p.from, p.to].some((id) => net.nodes.find((x) => x.id === id)?.guess?.includes('elev'));
+  const junction: NetNode = { id: node, kind: 'junction', x: at.x, y: at.y, elev, demand: 0, ...(unsure ? { guess: ['elev'] } : {}) };
   return {
     net: { ...net, nodes: [...net.nodes, junction], pipes: net.pipes.flatMap((x) => (x.id === pipeId ? [a, b] : [x])) },
     node, newPipe: newId,
@@ -206,12 +211,12 @@ export function replaceNodeWithLink(net: Network, nodeId: string, kind: ElementK
     if (l > 1e-9) dir = { x: dx / l, y: dy / l };
   }
   const bId = uniqueId(net, 'J-');
-  const b: NetNode = { id: bId, kind: 'junction', x: node.x + dir.x * gap, y: node.y + dir.y * gap, elev: node.elev, demand: 0 };
+  const b: NetNode = { id: bId, kind: 'junction', x: node.x + dir.x * gap, y: node.y + dir.y * gap, elev: node.elev, demand: 0, ...(node.guess ? { guess: ['elev'] } : {}) };
   const downIds = new Set(down.map((p) => p.id));
   let n: Network = { ...net, nodes: [...net.nodes, b], pipes: net.pipes.map((p) => (downIds.has(p.id) ? (p.from === nodeId ? { ...p, from: bId } : { ...p, to: bId }) : p)) };
   const D = at[0]?.diameter ?? d.pipeDiameter;
   const r = addLink(n, kind, nodeId, bId, { ...d, pipeDiameter: D });
-  n = r.net;
+  n = drawnLengths(r.net);
   return { net: n, id: r.id, type: kind === 'pump' ? 'pump' : 'valve' };
 }
 
@@ -219,17 +224,17 @@ export function replaceNodeWithLink(net: Network, nodeId: string, kind: ElementK
 export function placeLinkStandalone(net: Network, q: XY, kind: ElementKind, gap: number, d: ElementDefaults = DEFAULTS): { net: Network; id: string; type: ElRef['type'] } {
   const elev = Math.round(nearElev(net, q, d) * 100) / 100;
   const aId = uniqueId(net, 'J-');
-  const n1: Network = { ...net, nodes: [...net.nodes, { id: aId, kind: 'junction', x: q.x - gap / 2, y: q.y, elev, demand: 0 }] };
+  const n1: Network = { ...net, nodes: [...net.nodes, { id: aId, kind: 'junction', x: q.x - gap / 2, y: q.y, elev, demand: 0, ...(d.guess ? { guess: ['elev'] } : {}) }] };
   const bId = uniqueId(n1, 'J-');
-  const n2: Network = { ...n1, nodes: [...n1.nodes, { id: bId, kind: 'junction', x: q.x + gap / 2, y: q.y, elev, demand: 0 }] };
+  const n2: Network = { ...n1, nodes: [...n1.nodes, { id: bId, kind: 'junction', x: q.x + gap / 2, y: q.y, elev, demand: 0, ...(d.guess ? { guess: ['elev'] } : {}) }] };
   const r = addLink(n2, kind, aId, bId, d);
   return { net: r.net, id: r.id, type: kind === 'pump' ? 'pump' : 'valve' };
 }
 
 /** A fixed- or varying-level source put on a junction turns the junction into the source (its pipes stay). */
-export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource'): { net: Network; id: string } {
+export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource', guess = false): { net: Network; id: string } {
   const n = { ...net, nodes: net.nodes.map((x) => (x.id !== nodeId || x.kind === 'reservoir' ? x : {
-    id: x.id, kind: 'reservoir' as const, x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}),
+    id: x.id, kind: 'reservoir' as const, x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}), ...(x.guess || guess ? { guess: ['head', ...(x.guess ?? [])] } : {}),
     ...(kind === 'levelSource' ? { headSchedule: { mode: 'sine' as const, amplitude: 1, period: 30, phase: 0 } } : {}),
   })) };
   return matchName(n, nodeId);
@@ -296,11 +301,17 @@ export function renameElement(net: Network, type: ElRef['type'], from: string, t
 /** Move nodes (and pipe bends between two moved nodes) by dx, dy. */
 export function moveNodes(net: Network, ids: string[], dx: number, dy: number): Network {
   const s = new Set(ids);
-  return {
+  return drawnLengths({
     ...net,
     nodes: net.nodes.map((n) => (s.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)),
     pipes: net.pipes.map((p) => (p.vertices && s.has(p.from) && s.has(p.to) ? { ...p, vertices: p.vertices.map((v) => ({ x: v.x + dx, y: v.y + dy })) } : p)),
-  };
+  });
+}
+
+/** Pipes whose length is still only what the drawing shows keep in step with the drawing. */
+function drawnLengths(net: Network): Network {
+  if (!net.pipes.some((p) => p.guess?.includes('length'))) return net;
+  return { ...net, pipes: net.pipes.map((p) => { if (!p.guess?.includes('length')) return p; const L = Math.round(pipeLengthFromDrawing(net, p) * 100) / 100; return L > 0.01 && L !== p.length ? { ...p, length: L } : p; }) };
 }
 
 /** Set pipe lengths from the drawing (all pipes, or the listed ones). */
@@ -337,3 +348,18 @@ export const missingTargets = (net: Network) => {
   const ids = new Set([...net.pumps.map((p) => p.id), ...net.valves.map((v) => v.id)]);
   return allEvents(net).flatMap((e) => e.targets.filter((t) => !ids.has(t)));
 };
+
+/** A tank drawn beside the line and joined to nothing: put it on the nearest open end (or junction). The junction goes,
+ *  its pipes end at the tank. Null when the tank is connected or there is no junction to join. */
+export function joinTank(net: Network, tankId: string): { net: Network; at: string } | null {
+  const tank = net.nodes.find((n) => n.id === tankId);
+  const links = [...net.pipes, ...net.pumps, ...net.valves], deg = (id: string) => links.filter((l) => l.from === id || l.to === id).length;
+  if (!tank || tank.kind !== 'reservoir' || deg(tankId)) return null;
+  const near = (list: NetNode[]) => list.reduce<NetNode | null>((b, n) => (!b || Math.hypot(n.x - tank.x, n.y - tank.y) < Math.hypot(b.x - tank.x, b.y - tank.y) ? n : b), null);
+  const js = net.nodes.filter((n) => n.kind === 'junction' && deg(n.id) > 0);
+  const j = near(js.filter((n) => deg(n.id) === 1)) ?? near(js);
+  if (!j) return null;
+  const r = (s: string) => (s === j.id ? tankId : s), re = <T extends { from: string; to: string }>(l: T): T => (l.from === j.id || l.to === j.id ? { ...l, from: r(l.from), to: r(l.to) } : l);
+  const level = !j.guess?.includes('elev') && tank.guess?.includes('elev'); // the level of the line there is known
+  return { at: j.id, net: { ...net, nodes: net.nodes.filter((n) => n.id !== j.id).map((n) => (n.id === tankId ? { ...n, x: j.x, y: j.y, ...(level ? { elev: j.elev, guess: n.guess!.filter((g) => g !== 'elev').length ? n.guess!.filter((g) => g !== 'elev') : undefined } : {}) } : n)), pipes: net.pipes.map(re), pumps: net.pumps.map(re), valves: net.valves.map(re) } };
+}

@@ -274,7 +274,7 @@ export function ProjectDialog({ net, setNet, onClose }: { net: Network; setNet: 
 export const SHORTCUTS: [string, string][] = [
   ['Ctrl/⌘ + Z', 'Undo'], ['Ctrl/⌘ + Shift + Z, Ctrl + Y', 'Redo'], ['Ctrl/⌘ + S', 'Save project'], ['Ctrl/⌘ + O', 'Open project'], ['Ctrl/⌘ + N', 'New project'],
   ['F5 or Ctrl/⌘ + Enter', 'Run'], ['Delete / Backspace', 'Delete selection'], ['Ctrl/⌘ + A', 'Select all'], ['Ctrl/⌘ + D', 'Duplicate selected nodes'], ['Ctrl/⌘ + F', 'Find element'],
-  ['Esc', 'Stop drawing, then back to Select'], ['S', 'Select tool'], ['H', 'Pan tool'], ['P', 'Draw pipes'], ['J', 'Junction'], ['R', 'Fixed-level source'], ['U', 'Pump'], ['V', 'Line valve'], ['N', 'Non-return valve'], ['A', 'Air vessel'], ['K', 'Air valve'],
+  ['Esc', 'Stop drawing, then back to Select'], ['S', 'Select tool'], ['H', 'Pan tool'], ['P', 'Draw pipes'], ['J', 'Junction'], ['R', 'Reservoir / tank'], ['U', 'Pump'], ['V', 'Line valve'], ['N', 'Non-return valve'], ['A', 'Air vessel'], ['K', 'Air valve'],
   ['Shift + click (pipe tool)', 'Add a bend while drawing'], ['Double-click a pipe', 'Add a bend (Select tool)'], ['Shift + drag', 'Box select'], ['Right-click', 'Element menu'],
   ['Space', 'Play / pause the animation'], ['← / →', 'Step one frame (Shift: 10)'], ['F', 'Zoom to fit'],
 ];

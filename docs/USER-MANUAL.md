@@ -110,7 +110,7 @@ US customary; the model is always stored in SI). Every change can be undone (Ctr
      the smallest vessel at the pump discharge that keeps every point above the minimum pressure and within class,
      with the plan in place. Open the model with the plan and the vessel.
   The documents session stays while the app is open. The basis of the model appears in the report (section 3.6).
-- **Draw:** place a Fixed-Level Source (R), pick Pipe (P) and click from point to point; Shift+click adds bends.
+- **Draw:** place a Reservoir / Tank (R), pick Pipe (P) and click from point to point; Shift+click adds bends.
   Placing a pump, turbine or valve: click a **junction** to put it in the junction's place (the junction becomes the
   inlet; a new outlet node takes the downstream pipes, by the steady flow after a run, else the pipes drawn leaving
   it), click a **pipe** to split it there, or click **empty space** for the element on its own with an inlet and an
@@ -141,7 +141,7 @@ US customary; the model is always stored in SI). Every change can be undone (Ctr
 
 | Element | Key data |
 |---|---|
-| Fixed-level source | Water level; optionally a head schedule (tide, upstream station) or, for daily operation, a storage tank (levels, diameter) |
+| Reservoir / tank | Water level; optionally a head schedule (tide, upstream station) or, for daily operation, a storage tank (levels, diameter) |
 | Junction | Elevation, demand (with a pattern for daily operation), emitter (leakage, sprinkler, hydrant: Q = C·p^γ), protection devices |
 | Pipe | Length, internal diameter, roughness (ε or C), wave speed (calculator in Tools → Catalogues), pressure class, long section, non-return valve, viscoelastic creep (PE/PVC) |
 | Pump | Head curve (shut-off, duty, run-out), efficiency, speed, inertia (Thorley estimate offered), non-return valve, variable-speed drive holding a pressure, four-quadrant behaviour (generic or Suter data), motor start (direct on line, star–delta or soft starter, with a torque–speed curve) |
@@ -213,7 +213,7 @@ the day colours the drawing hour by hour with the tank levels.
 ## 5. Daily operation (extended period) and water quality
 
 Results dock → Daily operation.
-- **Tanks:** turn fixed-level sources into storage tanks (levels above the bottom, diameter).
+- **Tanks:** turn reservoirs into storage tanks (levels above the bottom, diameter).
 - **Patterns:** demand multipliers per step (a typical residential day is offered); assign them to junctions or set
   a default pattern.
 - **Controls:** switch pumps, pipes and valves at a time, every day at a clock time, or when a tank level or a node

@@ -177,7 +177,11 @@ export interface SurgeAnticipationValve {
   closeTime: number;
 }
 
-export interface NetNode {
+/** Fields of an element that still hold an automatic value (a drawing default), neither entered nor confirmed by the
+ *  engineer. The run uses them, but the results are marked as preliminary (see app/guess.ts). */
+export type Guessed = { guess?: string[] };
+
+export interface NetNode extends Guessed {
   id: string;
   kind: NodeKind;
   x: number;
@@ -304,7 +308,7 @@ export interface EPSSettings {
   ruleStep?: number;
 }
 
-export interface Pipe {
+export interface Pipe extends Guessed {
   id: string;
   from: string;
   to: string;
@@ -389,7 +393,7 @@ export interface Outlet {
   burstHead?: number;
 }
 
-export interface Pump {
+export interface Pump extends Guessed {
   id: string;
   label?: string;
   from: string; // suction node
@@ -454,7 +458,7 @@ export interface VSDControl {
   active?: boolean;
 }
 
-export interface Valve {
+export interface Valve extends Guessed {
   id: string;
   from: string;
   to: string;

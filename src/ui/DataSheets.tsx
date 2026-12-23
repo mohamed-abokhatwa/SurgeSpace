@@ -49,7 +49,7 @@ function sheets(): Sheet<any>[] { // eslint-disable-line @typescript-eslint/no-e
       { key: 'dev', label: 'Devices', get: (r) => [r.vessel && 'vessel', r.airValve && 'air valve', r.tank && (r.tank.oneWay ? 'feed tank' : 'standpipe'), r.sav && 'anticipator', r.relief && 'relief', r.outlet && (r.outlet.trigger === 'pressure' ? 'burst disc' : 'blow-off')].filter(Boolean).join(', '), type: 'text' }],
   };
   const sources: Sheet<NetNode> = {
-    key: 'sources', label: 'Sources', id: (r) => r.id, ref: (r) => ({ type: 'node', id: r.id }), write: writeNodes,
+    key: 'sources', label: 'Tanks', id: (r) => r.id, ref: (r) => ({ type: 'node', id: r.id }), write: writeNodes,
     rows: (n) => n.nodes.filter((x) => x.kind === 'reservoir'),
     cols: () => [...nodeBase, { key: 'head', label: 'Water level', q: 'head', get: (r) => r.head ?? r.elev, set: (r, v) => ({ ...r, head: num(v) }) },
       { key: 'sched', label: 'Varies', get: (r) => (r.headSchedule ? (r.headSchedule.mode === 'sine' ? `sine ±${r.headSchedule.amplitude} m, ${r.headSchedule.period} s` : 'table') : '—'), type: 'text' }],

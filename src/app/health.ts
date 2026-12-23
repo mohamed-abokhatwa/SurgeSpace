@@ -3,7 +3,8 @@ import { estimateInertia } from '../engine/hydraulics';
 // element each one concerns so the user can jump to it.
 import { allEvents, type Network } from '../engine/types';
 import type { ElRef } from './edit';
-import { pipeLengthFromDrawing } from './edit';
+import { joinTank, pipeLengthFromDrawing } from './edit';
+import { assumptions } from './guess';
 
 /** A problem found in the model; `fix` (when given) is the usual correction, applied as one undo step. */
 export interface Issue { level: 'error' | 'warn' | 'info'; title: string; detail?: string; ref?: ElRef; fix?: { label: string; apply: (n: Network) => Network } }
@@ -19,7 +20,7 @@ export function healthCheck(net: Network): Issue[] {
   nodeIds.forEach((c, id) => c > 1 && out.push({ level: 'error', title: `Duplicate node id ${id}`, detail: `${c} nodes share this id.`, ref: { type: 'node', id } }));
   linkIds.forEach((c, id) => c > 1 && out.push({ level: 'error', title: `Duplicate link id ${id}`, detail: `${c} pipes, pumps or valves share this id.` }));
 
-  if (!net.nodes.some((n) => n.kind === 'reservoir')) out.push({ level: 'error', title: 'No fixed-level source', detail: 'Add at least one source (reservoir, sump or tank) to set the heads.' });
+  if (!net.nodes.some((n) => n.kind === 'reservoir')) out.push({ level: 'error', title: 'No reservoir or tank', detail: 'Add at least one reservoir, sump or tank to set the heads.' });
   if (!net.pipes.length) out.push({ level: 'error', title: 'No pipes', detail: 'Draw at least one pipe.' });
 
   const degree = new Map<string, number>();
@@ -35,7 +36,7 @@ export function healthCheck(net: Network): Issue[] {
     }
     if (l.from === l.to) out.push({ level: 'error', title: `${l.id} starts and ends at the same node`, ref: { type: l.type, id: l.id } });
   }
-  for (const n of net.nodes) if (!degree.get(n.id)) out.push({ level: 'warn', title: `Node ${n.id} is not connected`, detail: 'It is ignored by the solver; connect it or delete it.', ref: { type: 'node', id: n.id }, fix: { label: 'Delete it', apply: (m) => ({ ...m, nodes: m.nodes.filter((x) => x.id !== n.id) }) } });
+  for (const n of net.nodes) if (!degree.get(n.id)) out.push({ level: 'warn', title: `Node ${n.id} is not connected`, detail: 'It is ignored by the solver; connect it or delete it.', ref: { type: 'node', id: n.id }, ...(joinTank(net, n.id) ? { fix: { label: `Join it to ${joinTank(net, n.id)!.at}`, apply: (m: Network) => joinTank(m, n.id)?.net ?? m } } : {}), fix: { label: 'Delete it', apply: (m) => ({ ...m, nodes: m.nodes.filter((x) => x.id !== n.id) }) } });
 
   // islands without a source
   const adj = new Map<string, string[]>();
@@ -113,6 +114,8 @@ export function healthCheck(net: Network): Issue[] {
   const lastStart = Math.max(0, ...evs.map((e) => e.start + (e.duration ?? 0)));
   if (net.pipes.length && net.settings.duration < lastStart + 4 * longest) out.push({ level: 'warn', title: 'Run may be too short', detail: `Allow at least a few wave periods after the last operation (≥ ${(lastStart + 4 * longest).toFixed(0)} s).`, fix: { label: `Run ${Math.ceil(lastStart + 6 * longest)} s`, apply: (m) => ({ ...m, settings: { ...m.settings, duration: Math.ceil(lastStart + 6 * longest) } }) } });
 
+  const assumed = assumptions(net);
+  if (assumed.length) out.push({ level: 'warn', title: `${assumed.length} value${assumed.length > 1 ? 's are' : ' is'} still assumed`, detail: `Nobody entered ${assumed.length > 1 ? 'them' : 'it'} yet, so the results are preliminary: ${assumed.slice(0, 8).map((a) => `${a.ref.id} ${a.label.toLowerCase()}`).join(', ')}${assumed.length > 8 ? '…' : ''}.`, ref: assumed[0].ref });
   if (!out.some((i) => i.level !== 'info')) out.unshift({ level: 'info', title: 'No problems found', detail: `${net.nodes.length} nodes, ${net.pipes.length} pipes, ${net.pumps.length} pumps, ${net.valves.length} valves.` });
   return out;
 }

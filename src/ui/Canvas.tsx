@@ -210,7 +210,7 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, padT = result && mode !== 'plain' && size.w < 980 ? 96 : 58, padB = 36 + bottomInset;
+    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, padT = result && mode !== 'plain' && size.w < 980 ? 96 : 58, padB = (size.h < 330 ? 36 : 66) + bottomInset;
     let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
@@ -982,7 +982,7 @@ export function Canvas({
         const n0 = net.nodes.find((x) => x.id === hit.ref.id);
         if ((t === 'reservoir' || t === 'levelSource') && n0 && n0.kind !== 'reservoir') {
           let nid = hit.ref.id;
-          onEdit((n) => { const r = nodeToSource(n, hit.ref.id, t); nid = r.id; return r.net; }, undefined, `Make ${hit.ref.id} a ${info.name.toLowerCase()}`);
+          onEdit((n) => { const r = nodeToSource(n, hit.ref.id, t, !!defaults.guess); nid = r.id; return r.net; }, undefined, `Make ${hit.ref.id} a ${info.name.toLowerCase()}`);
           setTimeout(() => onSelect([{ type: 'node', id: nid }]), 0);
           return;
         }
@@ -1094,7 +1094,7 @@ export function Canvas({
       const n = net.nodes.find((x) => x.id === sel.id);
       if (!n) return null;
       const devs = nodeDevices(n).map((k) => EL[k].short);
-      title = `${n.kind === 'reservoir' ? (n.headSchedule ? 'Varying-level source' : 'Source') : devs.length ? devs.join(' + ') : 'Junction'} ${n.id}`;
+      title = `${n.kind === 'reservoir' ? (n.headSchedule ? 'Tank with varying level' : 'Reservoir / tank') : devs.length ? devs.join(' + ') : 'Junction'} ${n.id}`;
       lines.push(['Elevation', fmtQ(n.elev, 'elevation', 2, u)]);
       if (n.kind === 'reservoir') lines.push(['Water level', fmtQ(n.head ?? n.elev, 'head', 2, u)]);
       else if (n.demand) lines.push(['Demand', fmtQ(n.demand, 'flow', 2, u)]);

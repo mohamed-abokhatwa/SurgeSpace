@@ -3,10 +3,13 @@ import { useMemo, useState } from 'react';
 import { PIPE_MATERIALS } from '../app/catalogues';
 import { buildFromWizard, wizardDutyHead, wizardWaveSpeed, type WizardSpec } from '../app/wizard';
 import type { Network } from '../engine/types';
+import { parseRows } from '../app/section';
+import { Fill } from './Chart';
+import { SectionPlot } from './SectionEditor';
 import { Modal } from './Dialogs';
 import { Ic } from './Icons';
 
-const parseProfile = (s: string): [number, number][] => s.split(/\n/).map((l) => l.trim().split(/[\s,;\t]+/).map(Number)).filter((r) => r.length >= 2 && r.every(Number.isFinite)).map(([a, b]) => [a, b] as [number, number]).sort((a, b) => a[0] - b[0]);
+const parseProfile = parseRows;
 
 export function WizardDialog({ onClose, onBuilt }: { onClose: () => void; onBuilt: (net: Network, notes: string[], designProtection: boolean) => void }) {
   const [step, setStep] = useState(0);
@@ -61,9 +64,16 @@ export function WizardDialog({ onClose, onBuilt }: { onClose: () => void; onBuil
       )}
       {step === 1 && (
         <div className="grid2">
-          <label className="field" style={{ gridColumn: '1 / -1' }}><span>Long section: chainage m and pipe level m, one point per line (paste from a spreadsheet)</span>
-            <textarea rows={7} value={profileText} onChange={(e) => setProfileText(e.target.value)} />
-          </label>
+          <div className="wiz-sec">
+            <label className="field"><span>Chainage (m) and pipe level (m): paste two columns</span>
+              <textarea value={profileText} onChange={(e) => setProfileText(e.target.value)} />
+            </label>
+            <div className="wiz-plot">{profile.length >= 2 && L > 0 ? <Fill>{(h, w) => <SectionPlot w={w} h={h} pts={profile.map(([c, z]) => ({ ch: c - profile[0][0], z, node: 'p' }))}
+              hgl={[{ ch: 0, h: kind === 'pumped' ? startLevel + wizardDutyHead(spec) : startLevel }, { ch: L, h: endLevel }]}
+              marks={kind === 'pumped' ? [{ ch: 0, id: 'Pumps', type: 'pump' }] : [{ ch: L, id: 'Valve', type: 'valve' }]}
+              water={[{ ch: 0, level: startLevel, side: -1 }, { ch: L, level: endLevel, side: 1 }]}
+              onDrag={(i, z) => setProfileText(profile.map(([c, q], k) => `${c}\t${k === i ? +z.toFixed(2) : q}`).join('\n'))} />}</Fill> : <div className="empty">Paste at least two points to see the line.</div>}</div>
+          </div>
           <label className="field"><span>{kind === 'pumped' ? 'Sump water level' : 'Upstream water level'} <em className="unit">m</em></span><input type="number" value={startLevel} onChange={(e) => setStartLevel(num(e.target.value, startLevel))} /></label>
           <label className="field"><span>{kind === 'pumped' ? 'Tank water level' : 'Downstream water level'} <em className="unit">m</em></span><input type="number" value={endLevel} onChange={(e) => setEndLevel(num(e.target.value, endLevel))} /></label>
           <p className="hint" style={{ gridColumn: '1 / -1' }}>{profile.length} points, {(L / 1000).toFixed(2)} km. High points get air valves automatically.</p>

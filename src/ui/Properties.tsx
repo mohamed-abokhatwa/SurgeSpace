@@ -10,6 +10,7 @@ import { DeviceEditors, DeviceDatalists } from './DeviceEditors';
 import { CheckValveEditor, PairsField, ValveLinkEditor } from './ValveEditors';
 import { CurveEditor } from './CurveEditor';
 import { EL, nodeDevices, nodeKind, valveKind } from '../app/elements';
+import { dutyCurve, isAssumed } from '../app/guess';
 import { matchName, pipeLengthFromDrawing, renameElement, reversePipe, type ElRef } from '../app/edit';
 import { fmtQ, unitOf, useUnits, type Quantity } from '../app/units';
 import { DEFAULT_FLUID, PIPE_MATERIALS, waveSpeed } from '../app/catalogues';
@@ -23,14 +24,14 @@ const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
 const nz = (x: number) => (Math.abs(x) < 0.5 ? 0 : x);
 
 /** Number field in display units; the model value is SI. */
-export function QNum({ label, q, value, onChange, digits = 3, step, placeholder, disabled }: { label: string; q: Quantity; value: number | undefined; onChange: (v: number | undefined) => void; digits?: number; step?: number; placeholder?: string; disabled?: boolean }) {
+export function QNum({ label, q, value, onChange, digits = 3, step, placeholder, disabled, assumed }: { assumed?: boolean; label: string; q: Quantity; value: number | undefined; onChange: (v: number | undefined) => void; digits?: number; step?: number; placeholder?: string; disabled?: boolean }) {
   const units = useUnits();
   const { f, u } = unitOf(q, units);
   const shown = value === undefined || !Number.isFinite(value) ? '' : String(+(value * f).toFixed(digits));
   const [txt, setTxt] = useState(shown);
   useEffect(() => setTxt(shown), [shown]);
   return (
-    <label className="field"><span>{label}{u ? <em className="unit"> {u}</em> : null}</span>
+    <label className={`field ${assumed ? 'assumed' : ''}`}><span>{label}{u ? <em className="unit"> {u}</em> : null}{assumed && <i className="as-dot" title={tr('Assumed value: enter the real one')} />}</span>
       <input type="number" step={step ?? 'any'} value={txt} placeholder={placeholder} disabled={disabled}
         onChange={(e) => { setTxt(e.target.value); const v = num(e.target.value); onChange(Number.isFinite(v) ? v / f : undefined); }} />
     </label>
@@ -85,7 +86,7 @@ function DutyQuick({ fQ, fH, onMake }: { fQ: { f: number; u: string }; fH: { f: 
   const ok = Number(q) > 0 && Number(h) > 0;
   return (
     <div className="duty-quick">
-      <span className="dq-l">Only know the duty point?</span>
+      <span className="dq-l">The flow and head the pump is bought for</span>
       <label className="field"><span>Flow <em className="unit">{fQ.u}</em></span><input type="number" value={q} onChange={(e) => setQ(e.target.value)} placeholder="duty" /></label>
       <label className="field"><span>Head <em className="unit">{fH.u}</em></span><input type="number" value={h} onChange={(e) => setH(e.target.value)} placeholder="duty" /></label>
       <button type="button" className="btn small primary" disabled={!ok} onClick={() => { onMake(Number(q) / fQ.f, Number(h) / fH.f); setQ(''); setH(''); }}>Make the curve</button>
@@ -93,8 +94,11 @@ function DutyQuick({ fQ, fH, onMake }: { fQ: { f: number; u: string }; fH: { f: 
   );
 }
 
-export function Properties({ net, setNet, selected, result, onSelect, fails = 0, stale = false, onStep }: { net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void; fails?: number; stale?: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
+export function Properties({ net, setNet, selected, result, onSelect, overview, fails = 0, stale = false, onStep }: { overview?: ReactNode; net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void; fails?: number; stale?: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
   const units = useUnits();
+  // an element deleted or undone since it was selected is no selection
+  selected = selected.filter((r) => (r.type === 'node' ? net.nodes : r.type === 'pipe' ? net.pipes : r.type === 'pump' ? net.pumps : net.valves).some((x) => x.id === r.id));
+  if (!selected.length && overview) return <>{overview}</>;
   if (!selected.length) return <ModelSummary net={net} result={result} fails={fails} stale={stale} onStep={onStep} />;
   if (selected.length > 1) return <MultiEdit net={net} setNet={setNet} selected={selected} onSelect={onSelect} />;
   const sel = selected[0];
@@ -129,8 +133,8 @@ export function Properties({ net, setNet, selected, result, onSelect, fails = 0,
               if (nid !== n.id) renamed(nid);
             }}>
               <option value="junction">Junction</option>
-              <option value="reservoir">Fixed-level source</option>
-              <option value="levelSource">Varying-level source</option>
+              <option value="reservoir">Reservoir / tank</option>
+              <option value="levelSource">Tank with varying level</option>
             </select>
           </label>
         </Group>
@@ -138,7 +142,7 @@ export function Properties({ net, setNet, selected, result, onSelect, fails = 0,
           <div className="grid3">
             <QNum label="X" q="length" value={n.x} digits={2} onChange={(v) => v !== undefined && set({ x: v })} />
             <QNum label="Y" q="length" value={n.y} digits={2} onChange={(v) => v !== undefined && set({ y: v })} />
-            <QNum label={n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" value={n.elev} digits={3} onChange={(v) => {
+            <QNum label={n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" assumed={isAssumed(n, 'elev')} value={n.elev} digits={3} onChange={(v) => {
               if (v === undefined) return;
               // a source keeps its water above its bottom: raising the bottom past the water carries the water up with it
               if (n.kind === 'reservoir' && (n.head ?? n.elev) < v) set({ elev: v, head: v + Math.max((n.head ?? n.elev) - n.elev, 1) });
@@ -154,7 +158,7 @@ export function Properties({ net, setNet, selected, result, onSelect, fails = 0,
           </Group>
         ) : (
           <Group title="Water level">
-            <QNum label="Water surface level" q="head" value={n.head ?? n.elev} onChange={(v) => v !== undefined && set({ head: v })} />
+            <QNum label="Water surface level" q="head" assumed={isAssumed(n, 'head')} value={n.head ?? n.elev} onChange={(v) => v !== undefined && set({ head: v })} />
             {n.headSchedule && (
               <>
                 <label className="field" style={{ marginTop: 8 }}><span>Level varies by</span>
@@ -302,8 +306,8 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
       </Group>
       <Group title="Geometry">
         <div className="grid2">
-          <QNum label="Length" q="length" value={p.length} digits={2} onChange={(v) => v !== undefined && set({ length: v })} />
-          <QNum label="Internal diameter" q="diameter" value={p.diameter} digits={1} onChange={(v) => v !== undefined && set({ diameter: v })} />
+          <QNum label="Length" q="length" assumed={isAssumed(p, 'length')} value={p.length} digits={2} onChange={(v) => v !== undefined && set({ length: v })} />
+          <QNum label="Internal diameter" q="diameter" assumed={isAssumed(p, 'diameter')} value={p.diameter} digits={1} onChange={(v) => v !== undefined && set({ diameter: v })} />
         </div>
         <p className="hint">Drawn length {fmtQ(drawn, 'length', 1, units)}{Math.abs(drawn - p.length) > 0.5 ? <> · <button className="linkbtn" onClick={() => set({ length: Math.round(drawn * 100) / 100 })}>use it</button></> : ' (matches)'}</p>
       </Group>
@@ -320,7 +324,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         <div className="grid2" style={{ marginTop: 8 }}>
           <label className="field"><span>{dw ? 'Roughness ε' : 'Hazen–Williams C'}{dw ? <em className="unit"> mm</em> : null}</span><input type="number" step="any" value={p.roughness} onChange={(e) => set({ roughness: num(e.target.value) || 0 })} /></label>
           <label className="field"><span>Wall thickness <em className="unit">mm</em></span><input type="number" step="any" value={p.wall ?? ''} placeholder={mat ? (mat.wallRatio * p.diameter * 1000).toFixed(1) : 'optional'} onChange={(e) => set({ wall: num(e.target.value) || undefined })} /></label>
-          <QNum label="Wave speed" q="wavespeed" value={p.wavespeed} digits={1} onChange={(v) => v !== undefined && set({ wavespeed: v })} />
+          <QNum label="Wave speed" q="wavespeed" assumed={isAssumed(p, 'material')} value={p.wavespeed} digits={1} onChange={(v) => v !== undefined && set({ wavespeed: v })} />
           <QNum label="Pressure class" q="pressureHead" value={p.pressureClass} digits={1} placeholder="optional" onChange={(v) => set({ pressureClass: v })} />
         </div>
         {Number.isFinite(aCalc) && <p className="hint">Calculated for {mat!.name.toLowerCase()}, {fluid.name.toLowerCase()}, restrained: <b>{fmtQ(aCalc, 'wavespeed', 0, units)}</b> · <button className="linkbtn" onClick={() => set({ wavespeed: Math.round(aCalc) })}>use it</button></p>}
@@ -384,12 +388,14 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         <ConnFields net={net} from={p.from} to={p.to} onChange={(from, to) => set({ from, to })} />
         <label className="row small" style={{ marginTop: 8 }}><input type="checkbox" checked={p.on} onChange={(e) => set({ on: e.target.checked })} /> Running in the steady state</label>
       </Group>
+      <Group title="Duty point" right={isAssumed(p, 'curve') ? <span className="pill warn">{tr('assumed')}</span> : undefined}>
+        <DutyQuick fQ={fQ} fH={fH} onMake={(q, h) => set({ curve: dutyCurve(q, h) })} />
+      </Group>
       <Group title="Head curve" right={<span className="pill">{p.curve.length === 1 ? 'one point' : p.curve.length === 3 ? 'three points' : `${p.curve.length} points`}</span>}>
         <PairsField key={`${fQ.u}-${fH.u}`} label={`Flow (${fQ.u}), head (${fH.u})`} smooth value={p.curve.map(([qq, h]) => [+(qq * fQ.f).toFixed(4), +(h * fH.f).toFixed(3)] as [number, number])}
           marker={duty ? { x: duty.q * fQ.f, y: duty.h * fH.f, label: 'Duty (last run)' } : undefined}
           note="Shut-off, duty and run-out points (three points give a smooth curve); more points follow the curve point by point."
           onChange={(v) => v.length >= 1 && set({ curve: v.map(([qq, h]) => [qq / fQ.f, h / fH.f] as [number, number]) })} />
-        <DutyQuick fQ={fQ} fH={fH} onMake={(q, h) => set({ curve: [[0, +(1.33 * h).toFixed(3)], [q, h], [+(1.5 * q).toFixed(5), +(0.5875 * h).toFixed(3)]] })} />
         <div className="grid3" style={{ marginTop: 10 }}>
           <label className="field"><span>Efficiency at duty <em className="unit">%</em></span><input type="number" value={Math.round(p.efficiency * 1000) / 10} onChange={(e) => set({ efficiency: (num(e.target.value) || 0) / 100 })} /></label>
           <label className="field"><span>Rated speed <em className="unit">rpm</em></span><input type="number" value={p.speed} onChange={(e) => set({ speed: num(e.target.value) || 0 })} /></label>
@@ -397,7 +403,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         </div>
       </Group>
       <Group title="Inertia">
-        <QNum label="Pump + motor inertia" q="inertia" value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />
+        <QNum label="Pump + motor inertia" q="inertia" assumed={isAssumed(p, 'inertia')} value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />
         <p className="hint">Thorley estimate for this duty: <b>{fmtQ(est, 'inertia', 2, units)}</b> · <button className="linkbtn" onClick={() => set({ inertia: +est.toFixed(2) })}>use it</button></p>
       </Group>
       <Group title="Variable-speed drive" open={!!p.vsd} right={p.vsd ? <span className="pill good">holds {p.vsd.setPressure} m</span> : undefined}>

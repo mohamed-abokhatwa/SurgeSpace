@@ -22,8 +22,8 @@ export interface ElementInfo {
 
 export const ELEMENTS: ElementInfo[] = [
   { kind: 'junction', name: 'Junction', short: 'Junction', group: 'Network', placement: 'node', key: 'J', description: 'A connection point with an elevation and an optional demand.' },
-  { kind: 'reservoir', name: 'Fixed-Level Source', short: 'Source', group: 'Network', placement: 'node', key: 'R', description: 'Reservoir, sump or large tank whose water level does not change during the run.' },
-  { kind: 'levelSource', name: 'Varying-Level Source', short: 'Var. source', group: 'Network', placement: 'node', description: 'A source whose level follows a sine wave or a time table (tide, wave action, upstream station).' },
+  { kind: 'reservoir', name: 'Reservoir / Tank', short: 'Tank', group: 'Network', placement: 'node', key: 'R', description: 'Reservoir, sump or tank whose water level stays the same during the run.' },
+  { kind: 'levelSource', name: 'Tank with Varying Level', short: 'Var. tank', group: 'Network', placement: 'node', description: 'A tank or reservoir whose level follows a sine wave or a time table (tide, wave action, upstream station).' },
   { kind: 'pipe', name: 'Pipe', short: 'Pipe', group: 'Links', placement: 'link', key: 'P', description: 'Click the start node (or empty space), click to add bends, finish on the end node. Double-click or Esc to stop.' },
   { kind: 'pump', name: 'Pump', short: 'Pump', group: 'Links', placement: 'link', key: 'U', description: 'Click a junction to put the pump in its place, a pipe to split it, or empty space for a pump on its own. Shift+click two nodes to connect them.' },
   { kind: 'turbine', name: 'Hydro Turbine', short: 'Turbine', group: 'Links', placement: 'link', key: 'T', description: 'Turbine and generator: click a pipe to insert one. Operate it with a load rejection (gates close, the runner speeds up) or a load acceptance. Click a junction to put it there, a pipe to split it, or empty space to place it on its own.' },
@@ -105,8 +105,8 @@ export function explorerGroups(net: Network): ExplorerGroup[] {
   const nodesOf = (f: (n: NetNode) => boolean) => net.nodes.filter(f).map((n) => ({ type: 'node' as const, id: n.id }));
   const vk = (k: ElementKind) => net.valves.filter((v) => valveKind(v) === k).map((v) => ({ type: 'valve' as const, id: v.id }));
   return [
-    g('reservoir', 'Fixed-level sources', nodesOf((n) => n.kind === 'reservoir' && !n.headSchedule)),
-    g('levelSource', 'Varying-level sources', nodesOf((n) => n.kind === 'reservoir' && !!n.headSchedule)),
+    g('reservoir', 'Reservoirs and tanks', nodesOf((n) => n.kind === 'reservoir' && !n.headSchedule)),
+    g('levelSource', 'Tanks with varying level', nodesOf((n) => n.kind === 'reservoir' && !!n.headSchedule)),
     g('junction', 'Junctions', nodesOf((n) => n.kind === 'junction')),
     g('pipe', 'Pipes', net.pipes.map((p) => ({ type: 'pipe' as const, id: p.id, sub: p.checkValve ? 'NRV' : undefined }))),
     g('pump', 'Pumps', net.pumps.map((p) => ({ type: 'pump' as const, id: p.id }))),

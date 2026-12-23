@@ -81,14 +81,14 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
             <label className="field"><span>Wall decay (m/day, negative)</span><input type="number" step="0.1" value={e.wall ?? 0} onChange={(ev) => setE({ wall: +ev.target.value })} /></label>
             <label className="field"><span>Quality step (s)</span><input type="number" min={10} value={e.qualStep ?? 300} onChange={(ev) => setE({ qualStep: Math.max(10, +ev.target.value) })} /></label>
           </>}
-          {e.quality === 'chemical' && <div className="small muted" style={{ gridColumn: '1 / -1' }}>Source concentrations: set the initial quality of the fixed-level sources and tanks below (Tanks tab) or import them from EPANET. Booster stations can be set on junctions in the Tanks tab.</div>}
+          {e.quality === 'chemical' && <div className="small muted" style={{ gridColumn: '1 / -1' }}>Source concentrations: set the initial quality of the reservoir sources and tanks below (Tanks tab) or import them from EPANET. Booster stations can be set on junctions in the Tanks tab.</div>}
           <p className="small muted" style={{ gridColumn: '1 / -1', margin: 0 }}>The day is run as a series of steady states, as EPANET does (validated against EPANET 2.2 on its example networks). Then pick any hour and start a surge run from the state at that hour.</p>
         </div>
       )}
 
       {tab === 'tanks' && (
         <div>
-          <p className="small muted" style={{ marginTop: 0 }}>A storage tank is a fixed-level source whose level changes over the day. Levels are above the tank bottom (the node elevation).</p>
+          <p className="small muted" style={{ marginTop: 0 }}>A storage tank is a reservoir or tank whose level changes over the day. Levels are above the tank bottom (the node elevation).</p>
           <table className="grid">
             <thead><tr><th>Node</th><th>Storage tank</th><th>Initial ({uLabel('length', units)})</th><th>Min</th><th>Max</th><th>Diameter</th><th>Initial quality</th><th>Head pattern</th></tr></thead>
             <tbody>
@@ -108,7 +108,7 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
               })}
             </tbody>
           </table>
-          {!tanks.length && !sources.length && <p className="small muted">Add a fixed-level source first.</p>}
+          {!tanks.length && !sources.length && <p className="small muted">Add a reservoir or tank first.</p>}
           <div className="label">Junction demand patterns and boosters</div>
           <table className="grid">
             <thead><tr><th>Junction</th><th>Demand ({uLabel('flow', units)})</th><th>Pattern</th><th>Booster (mg/L)</th></tr></thead>

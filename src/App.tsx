@@ -7,6 +7,9 @@ import { call, cancelAll } from './ui/client';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
 import { Timeline, surgeTrace } from './ui/Timeline';
 import { Fill } from './ui/Chart';
+import { SectionEditor } from './ui/SectionEditor';
+import { KeyData } from './ui/KeyData';
+import { countAssumed, settle } from './app/guess';
 import { ChecksView, ProtectionPanel } from './ui/panels';
 import { PointHistory, ProfileView, type PipePoint } from './ui/ProfileView';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
@@ -52,10 +55,10 @@ type LeftTab = 'explorer' | 'operations' | 'library';
 /** The workflow stages: each shows its own tools, panels and results. */
 export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
 const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
-type BottomTab = 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
+type BottomTab = 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
 /** The results-dock tabs of each stage (Charts holds the long section, the waterfall and the time histories). */
 const DOCK_TABS: Record<Stage, BottomTab[]> = {
-  build: ['tables', 'profile'],
+  build: ['section', 'tables'],
   operate: ['cases', 'eps', 'live', 'tables'],
   results: ['profile', 'checks', 'tables', 'cases'],
   protect: ['protection', 'checks', 'uncertainty', 'cases'],
@@ -116,7 +119,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = 'whatHappens' | null | 'background' | 'import' | 'report' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
+type Dialog = 'whatHappens' | 'data' | null | 'background' | 'import' | 'report' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const Logo = () => (
   <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
@@ -152,7 +155,7 @@ export default function App() {
   const [mode, setMode] = useState<ColorMode>('max');
   const setNet = useCallback((f: (n: Network) => Network, label = 'Edit') => {
     const cur = netRef.current;
-    const next = f(cur);
+    const next = settle(cur, f(cur));
     if (next === cur) return;
     const now = Date.now();
     if (!(lastEdit.current.label === label && now - lastEdit.current.t < 900 && label !== 'Move')) {
@@ -204,6 +207,8 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
   const [wholeRun, setWholeRun] = useState(false);
+  const [pasteLevels, setPasteLevels] = useState(false);
+  const askedData = useRef(-1); // the opened model whose assumed values were already asked about
   const routeByHand = useRef(false);
   const [split, setSplit] = useState(() => { const v = Number(readLS('surgespace.split')); return v > 0.15 && v < 0.85 ? v : 0.58; });
   const playingRef = useRef(false);
@@ -228,7 +233,7 @@ export default function App() {
   const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>(() => (readLS('surgespace.theme') as 'auto' | 'light' | 'dark') || 'auto');
   const [tool, setTool] = useState<Tool>('select');
   const [viewOpts, setViewOpts] = useState<ViewOpts>({ ids: true, values: 'none', grid: true, snap: false, colorBy: 'none', north: true });
-  const [defaults, setDefaults] = useState<ElementDefaults>(DEFAULTS);
+  const [defaults, setDefaults] = useState<ElementDefaults>({ ...DEFAULTS, guess: true });
   const [cursorW, setCursorW] = useState<{ x: number; y: number } | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [ctx, setCtx] = useState<{ x: number; y: number; ref: ElRef | null; world: { x: number; y: number }; u?: number } | null>(null);
@@ -246,6 +251,12 @@ export default function App() {
   const ai = useAI();
   useEffect(() => { void initAITransport(); }, []);
   useEffect(() => { const f = (e: Event) => setToast((e as CustomEvent<string[]>).detail); window.addEventListener('surgespace-toast', f); return () => window.removeEventListener('surgespace-toast', f); }, []);
+  // the first pipe is drawn: its long section opens below the drawing
+  const hadPipes = useRef(true);
+  useEffect(() => {
+    if (!net.pipes.length) { hadPipes.current = false; return; }
+    if (!hadPipes.current && tool === 'select') { hadPipes.current = true; setSelected([]); if (stage === 'build') { setBottom('section'); setDock((d) => (d === 'min' ? 'normal' : d)); } }
+  }, [net.pipes.length, tool]); // eslint-disable-line react-hooks/exhaustive-deps
   // notes leave by themselves after a while (errors stay until closed); the run log keeps them
   useEffect(() => { if (!toast || /to fix|cannot|failed|error/i.test(toast.join(' '))) return; const t = setTimeout(() => setToast(null), 14000); return () => clearTimeout(t); }, [toast]);
   // on a laptop the results need the width: the left pane folds to a strip there, and comes back for drawing
@@ -285,6 +296,8 @@ export default function App() {
       if (strict) throw new Error(`The model has ${errs.length} error(s) to fix first: ${errs.slice(0, 8).map((e) => `${e.title}${e.detail ? ` (${e.detail})` : ''}`).join('; ')}`);
       setToast([`The model has ${errs.length} error${errs.length > 1 ? 's' : ''} to fix first:`, ...errs.slice(0, 5).map((e) => e.title), 'Open Analysis → Model Health Check for the full list.']); return;
     }
+    // values nobody entered yet: ask once per model, before the first run
+    if (play && askedData.current !== loads.current && countAssumed(n) > 0) { setDialog('data'); return; }
     // with nothing happening there is no surge to see: ask what the run is for
     if (play && !allEvents(n).length && (n.pumps.length || n.valves.length)) { setDialog('whatHappens'); return; }
     const model = loads.current;
@@ -439,7 +452,7 @@ export default function App() {
   };
 
   const doEPS = async (n: Network = netRef.current): Promise<EPSResult | undefined> => {
-    if (!n.nodes.some((x) => x.kind === 'reservoir')) { setToast(['The model needs a fixed-level source or a tank.']); return; }
+    if (!n.nodes.some((x) => x.kind === 'reservoir')) { setToast(['The model needs a reservoir or tank.']); return; }
     setBusy('Extended period…');
     try {
       const out = await call<{ eps: EPSResult }>({ type: 'eps', net: n }, (m) => setBusy(m));
@@ -620,7 +633,7 @@ export default function App() {
       setBusy('Optimising protection…');
       try { const o = await call<{ optimise: { best: Design; evaluations: number } }>({ type: 'optimise', net: netRef.current, vars }, (m) => setBusy(m)); return o.optimise; } finally { setBusy(null); }
     },
-    runEPS: async () => { const r = await epsRef.current(); if (!r) throw new Error('The extended-period run did not finish (does the model have a fixed-level source or tank?).'); return r; },
+    runEPS: async () => { const r = await epsRef.current(); if (!r) throw new Error('The extended-period run did not finish (does the model have a reservoir or tank?).'); return r; },
   }), [setNet, run]);
   const openCopilot = () => { setShowRight(true); setRight('ai'); };
   const aiTask = (t: { prompt: string; label: string }) => { openCopilot(); if (!ai.accounts.length) { setDialog('ai'); return; } setAiQueued({ prompt: t.prompt, label: t.label }); };
@@ -843,7 +856,7 @@ export default function App() {
         { label: 'Move here', action: () => edit((n) => ({ ...n, annotations: n.annotations!.map((x) => (x.id === a.id ? { ...x, x: ctx.world.x, y: ctx.world.y } : x)) }), undefined, 'Note') },
         { label: 'Delete', action: () => edit((n) => ({ ...n, annotations: n.annotations!.filter((x) => x.id !== a.id) }), undefined, 'Note') },
       ] })) } as MenuItem] : []),
-      { label: 'Add fixed-level source here', action: () => { let id = ''; edit((n) => { const o = addNode(n, ctx.world, 'reservoir', defaults); id = o.id; return o.net; }); setTimeout(() => setSelected([{ type: 'node', id }]), 0); } },
+      { label: 'Add reservoir or tank here', action: () => { let id = ''; edit((n) => { const o = addNode(n, ctx.world, 'reservoir', defaults); id = o.id; return o.net; }); setTimeout(() => setSelected([{ type: 'node', id }]), 0); } },
       'sep',
       { label: 'Zoom to fit', action: () => setFitKey((k) => k + 1) },
       { label: 'Select all', action: selectAll },
@@ -855,7 +868,7 @@ export default function App() {
       return [
         { label: 'Properties', action: () => { setSelected([r]); setShowRight(true); } },
         ...(n.kind === 'junction' ? [{ label: 'Protection device', sub: devItems(r.id) } as MenuItem] : []),
-        { label: n.kind === 'junction' ? 'Convert to fixed-level source' : 'Convert to junction', action: () => edit((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id !== r.id ? x : x.kind === 'junction' ? { ...x, kind: 'reservoir', head: x.head ?? x.elev + 5 } : { ...x, kind: 'junction', headSchedule: undefined, demand: 0 })) }), [r], 'Convert') },
+        { label: n.kind === 'junction' ? 'Convert to reservoir / tank' : 'Convert to junction', action: () => edit((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id !== r.id ? x : x.kind === 'junction' ? { ...x, kind: 'reservoir', head: x.head ?? x.elev + 5 } : { ...x, kind: 'junction', headSchedule: undefined, demand: 0 })) }), [r], 'Convert') },
         'sep',
         { label: 'Profile from here', action: () => { setRoute([r.id, route[1]]); openTab('profile'); } },
         { label: 'Profile to here', action: () => { setRoute([route[0], r.id]); openTab('profile'); } },
@@ -936,8 +949,17 @@ export default function App() {
   const splitNow = stage === 'build' || stage === 'operate' ? Math.min(split, 0.42) : split;
   const keepSplit = (v: number) => { const c = Math.max(0.2, Math.min(0.8, v)); setSplit(c); writeLS('surgespace.split', c.toFixed(3)); };
   const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null;
+  const assumed = useMemo(() => countAssumed(net), [net]);
+  const openSection = (paste: boolean) => { setDialog(null); setStage('build'); setBottom('section'); setDock((d) => (d === 'min' ? 'normal' : d)); setPasteLevels(paste); };
+  const overview = stage === 'build' && net.nodes.length > 0 ? (
+    <div className="props overview">
+      <div className="ov-head"><b>{net.name || tr('Untitled model')}</b><span>{assumed ? `${assumed} ${tr(assumed === 1 ? 'value still assumed' : 'values still assumed')}` : tr('All data entered')}</span></div>
+      <KeyData net={net} setNet={setNet} onSelect={setSelected} onSection={openSection} />
+    </div>
+  ) : undefined;
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
     : !net.pipes.length ? { label: tr('Start: draw the network'), go: () => { goStage('build'); pickTool(net.nodes.some((x) => x.kind === 'reservoir') ? 'pipe' : 'reservoir'); }, tone: 'go' }
+    : stage === 'build' && assumed && (!result || stale) && !(selected.length === 0 && showRight && right === 'props') ? { label: `${tr('Next')}: ${tr('enter the data')} (${assumed})`, go: () => { setSelected([]); setShowRight(true); setRight('props'); }, tone: 'go' }
     : !result ? { label: `${tr('Next')}: ${tr('run the surge')}`, go: () => void run(undefined, false, true), tone: 'go' }
     : stale ? { label: tr('Model changed: run again'), go: () => void run(undefined, false, true), tone: 'go' }
     : fails ? { label: `${fails} ${tr(fails === 1 ? 'check fails' : 'checks fail')} → ${tr('Protect')}`, go: () => goStage('protect'), tone: 'bad' }
@@ -993,6 +1015,7 @@ export default function App() {
             );
           })}
         </nav>
+        {!!result && !stale && assumed > 0 && stage !== 'build' && <button className="prelim" onClick={() => { goStage('build'); setSelected([]); setShowRight(true); setRight('props'); }} title={tr('These results stand on values nobody entered. Click to enter them.')}>{tr('Preliminary')} · {assumed} {tr(assumed === 1 ? 'assumed value' : 'assumed values')}</button>}
         {nextStep && <button className={`next-step ${nextStep.tone}`} onClick={nextStep.go}>{nextStep.label}</button>}
       </div>
       <div className="ribbon" role="toolbar" aria-label={tr('Tools')} data-stage={stage}>
@@ -1010,7 +1033,7 @@ export default function App() {
           </RG>
           <RG cap="Network">
             {tb('junction')}
-            <RibbonDrop icon={<ElIcon kind="reservoir" size={20} />} label="Sources" on={tool === 'reservoir' || tool === 'levelSource'} items={(['reservoir', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Fixed-level and varying-level sources')} />
+            <RibbonDrop icon={<ElIcon kind="reservoir" size={20} />} label="Tanks" on={tool === 'reservoir' || tool === 'levelSource'} items={(['reservoir', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Fixed-level and varying-level sources')} />
             {tb('pump')}
             {tb('turbine')}
             <RibbonDrop icon={<ElIcon kind="lineValve" size={20} />} label="Valves" on={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as Tool[]).includes(tool)} items={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem)} title={tr('Line, non-return and control valves, orifice')} />
@@ -1189,9 +1212,9 @@ export default function App() {
             {!net.nodes.length && !busy && (tool === 'select' || tool === 'pan') && (
               <div className="empty-canvas card">
                 <b>Start drawing</b>
-                <p className="small muted">Place a <b>Fixed-Level Source</b> (R), then pick <b>Pipe</b> (P) and click from point to point. Click a pipe with a device tool to insert it. Or open an example or import a model.</p>
+                <p className="small muted">Place a <b>reservoir or tank</b>, then click from point to point to draw the pipe. The app then asks for the levels, the pump and the pipe size.</p>
                 <div className="row" style={{ gap: 6, justifyContent: 'center' }}>
-                  <button className="btn small primary" onClick={() => pickTool('reservoir')}>Place a source</button>
+                  <button className="btn small primary" onClick={() => pickTool('reservoir')}>Place a reservoir</button>
                   <button className="btn small" onClick={() => setDialog('import')}>Import…</button>
                   <button className="btn small" onClick={() => setDialog('wizard')}>Wizard…</button>
                 </div>
@@ -1212,13 +1235,13 @@ export default function App() {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`, protection: 'Protection sizing', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`, protection: 'Protection sizing', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
-                return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(stage === 'build' && k === 'profile' ? 'Long section' : l)}</button>;
+                return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
               })}
               {bottom === 'log' && <button className="dtab on">{tr('Run log')}</button>}
               <div style={{ flex: 1 }} />
-              {bottom === 'profile' && dock !== 'min' && (
+              {(bottom === 'profile' || bottom === 'section') && dock !== 'min' && (
                 <div className="row small" style={{ gap: 6, paddingRight: 6 }}>
                   <span className="muted">Route</span>
                   <select className="cell boxed" style={{ width: 110 }} value={route[0]} aria-label="Route from" onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select>
@@ -1250,13 +1273,14 @@ export default function App() {
               </div>
             </div>
             {dock !== 'min' && (
-              <div className={`dock-body ${bottom === 'profile' && result ? 'fills' : ''}`}>
+              <div className={`dock-body ${bottom === 'section' || (bottom === 'profile' && result) ? 'fills' : ''}`}>
+                {bottom === 'section' && <SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} />}
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} />}
                 {bottom === 'protection' && <div style={{ maxWidth: 620 }}><ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} /></div>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
-                {!result && !['tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty">Results appear here after a run. Press <b>Run</b> (F5).</div> : result && (
+                {!result && !['section', 'tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty">Results appear here after a run. Press <b>Run</b> (F5).</div> : result && (
                   <>
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
@@ -1336,7 +1360,7 @@ export default function App() {
               <button className={`ptab ${right === 'props' ? 'on' : ''}`} onClick={() => setRight('props')}>{tr('Properties')}</button>
               <button className={`ptab ${right === 'ai' ? 'on' : ''}`} onClick={() => setRight('ai')}><span className="ai-badge sm">AI</span> {tr('Copilot')}</button>
             </div>
-            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} fails={fails} stale={stale} onStep={(st) => { if (st === 'results' && (!result || stale)) void run(undefined, false, true); else if (st === 'report' && result) { goStage('report'); openReport(); } else goStage(st); }} /></div>
+            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} overview={overview} fails={fails} stale={stale} onStep={(st) => { if (st === 'results' && (!result || stale)) void run(undefined, false, true); else if (st === 'report' && result) { goStage('report'); openReport(); } else goStage(st); }} /></div>
             <div className="pane-body copilot-body" style={right === 'ai' ? undefined : { display: 'none' }}>
               <Suspense fallback={LOADING}><CopilotPanel key={fitKey} ctx={aiCtx} hasResult={!!result} onAccounts={() => setDialog('ai')} onUseNarrative={applyNarrative} queued={aiQueued} done={() => setAiQueued(null)} saved={copilotRef.current} onSave={(c) => { copilotRef.current = c.length ? c : undefined; }} /></Suspense>
             </div>
@@ -1388,6 +1412,16 @@ export default function App() {
       {dialog === 'background' && <BackgroundDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}
       {dialog === 'find' && <FindDialog net={net} onClose={() => setDialog(null)} onGo={goTo} onSelect={(r) => setSelected(r)} setNet={setNet} result={result} />}
       </Suspense>
+      {dialog === 'data' && (
+        <div className="modal-back">
+          <div className="modal card what data" role="dialog" aria-modal="true" aria-label={tr('Data for this run')}>
+            <h3>{assumed ? tr('Some values are still assumed') : tr('All data entered')}</h3>
+            <p className="small muted">{assumed ? tr('The run works with them, but the results mean little until the real values are in. Enter what you know; grey numbers are assumed.') : tr('The model is ready to run.')}</p>
+            <KeyData net={net} setNet={setNet} onSelect={(r2) => { setSelected(r2); setDialog(null); }} onSection={openSection} />
+            <div className="row what-foot"><button className="btn small" onClick={() => setDialog(null)}>{tr('Cancel')}</button><button className="btn primary" onClick={() => { askedData.current = loads.current; setDialog(null); void run(undefined, false, true); }}>{assumed ? tr('Run with assumed values') : tr('Run surge')}</button></div>
+          </div>
+        </div>
+      )}
       {dialog === 'whatHappens' && (
         <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setDialog(null); }}>
           <div className="modal card what" role="dialog" aria-modal="true" aria-label={tr('What happens in this run?')}>
