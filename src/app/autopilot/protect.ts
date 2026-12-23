@@ -197,7 +197,7 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
   };
   if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
     const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
-    if (v) push('vessel', 'Air vessel at the pumps', 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
+    if (v) push('vessel', 'Air vessel at the pumps', v.items.length > stations.length ? 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop; the suction main, which surges on its own side of the pumps, has its own vessel.' : 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
     if (avNet) {
       const va = vesselOn(avNet, 'Air vessel with air valves', true);
       if (va) push('vessel+av', 'Air vessel and air valves', 'A smaller vessel at the pumps, with the air valve plan along the main.', va.pnet, [...avItems, ...va.items], undefined, va.done);

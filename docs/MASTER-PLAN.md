@@ -77,6 +77,21 @@ Goal: look and feel like a large professional application and be simple to follo
 - [x] S8.7 Start page, Arabic strings, dark mode, tour from the status bar
 - [x] S8.8 Look check in CI: every stage in light, dark, Arabic and 1280 px (layout, overlaps, contrast, use of orange) with screenshots kept
 
+### Phase 9 — More powerful, professional and easy (agreed 23 Dec 2026)
+- [x] S9.1 Every value entered or assumed; missing data asked before the run and named in the report
+- [x] S9.2 Long section editor: drag, table, paste; live hydraulic grade
+- [x] S9.3 Pump from duty, pipe from material and size, plain names (Reservoir, Tank)
+- [x] S9.4 Protect: tested designs compared by cost, pressure and curves; one click to use; suction vessels
+- [x] S9.5 Standard cases ready to run, one table
+- [x] S9.6 Failed checks: why, show me, fix it (no AI)
+- [x] S9.7 Faster protection study and Autopilot (parallel, coarser search, confirmed at full accuracy)
+- [x] S9.8 Live report stage; one-file client page that plays the surge
+- [x] S9.9 Stacked graphs, runs and cases compared, distance–time pressure map
+- [x] S9.10 File page, licence window, labels, right pane cleaned up; narrow windows and Arabic checked
+- [x] S9.11 What-if (parametric) study
+- [x] S9.12 Pipe force histories, spectrum, export for stress programs
+- [x] S9.13 Filling and draining (rigid column)
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation

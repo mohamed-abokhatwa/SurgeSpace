@@ -44,7 +44,7 @@ const t = (name: string, ok: boolean, info = '') => { console.log(`${ok ? 'PASS'
   const h = designProtection(hydroPlant(), standardScenarios(hydroPlant()));
   t('hydro plant: slower gate closure', h.best?.id === 'slower', h.best?.name);
   const lp = designProtection(loopedNetwork(), standardScenarios(loopedNetwork()));
-  t('looped network: when no option passes alone, a combination is found', !!lp.best && lp.best.pass && /and/.test(lp.best.name), lp.best?.name);
+  t('looped network: a design that passes every case at full accuracy is found', !!lp.best && lp.best.pass && lp.best.results.every((r) => r.pass) && lp.best.net.settings.maxAdjust === loopedNetwork().settings.maxAdjust, `${lp.best?.name}: ${lp.best?.items.map((i) => `${i.what} ${i.qty}`).join(', ')}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

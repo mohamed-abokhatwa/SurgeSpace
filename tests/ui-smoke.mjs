@@ -99,7 +99,7 @@ try {
   }
   // new model wizard: four steps, then build (without the follow-up run)
   await p.locator('.menu-btn', { hasText: /^File$/ }).click();
-  await p.locator('.menu-item', { hasText: 'New model wizard' }).click();
+  await p.locator('.menu-item', { hasText: 'New from a long section' }).first().click();
   for (let k = 0; k < 3; k++) { await p.getByRole('button', { name: 'Next' }).click(); await p.waitForTimeout(80); }
   await p.locator('.modal input[type=checkbox]').uncheck();
   await p.getByRole('button', { name: 'Build the model' }).click();
@@ -125,12 +125,12 @@ try {
   t('stages in Arabic', (await p.locator('.stagebar').textContent()).includes('البناء'));
   await p.locator('.stage').nth(1).click(); await p.waitForTimeout(200);
   await p.locator('.dtab').first().click(); await p.waitForTimeout(300);
-  const arPanel = await p.evaluate(() => document.body.innerText.includes('حالة جديدة من الحالية') || document.body.innerText.includes('تشغيل كل الحالات'));
+  const arPanel = await p.evaluate(() => document.body.innerText.includes('الحالات المطلوبة لهذا النظام'));
   t('panel contents are in Arabic', arPanel);
   await p.locator('.menu-btn').nth(2).click();
   await p.locator('.menu-item').filter({ hasText: /اللغة|Language/ }).first().hover();
   await p.locator('.menu-item', { hasText: 'English' }).first().click(); await p.waitForTimeout(300);
-  t('switching back to English restores the panels', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.evaluate(() => document.body.innerText.includes('Run all cases and compare'))));
+  t('switching back to English restores the panels', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.evaluate(() => document.body.innerText.includes('Cases to run for this system'))));
   t('no script errors', !errs.length, errs.join(' | '));
   await b.close();
 } catch (e) { t('smoke test ran', false, e.message); } finally { srv.kill(); }

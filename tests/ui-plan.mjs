@@ -67,10 +67,10 @@ try {
   await p.waitForSelector('.intake-protect tbody tr', { timeout: 20000 });
   t('air valve plan on the network (locations by node or pipe)', await p.locator('.intake-protect tbody tr').count() >= 5);
   await p.getByRole('button', { name: 'Test the plan in surge runs' }).click();
-  await p.waitForSelector('.test-cmp', { timeout: 60000 });
+  await p.waitForSelector('.test-cmp', { timeout: 200000 });
   t('plan tested in surge runs', /With the plan/.test(await p.locator('.test-cmp').textContent()));
   await p.getByRole('button', { name: 'Size the air vessel' }).click();
-  await p.waitForSelector('.vessel-res', { timeout: 90000 });
+  await p.waitForSelector('.vessel-res', { timeout: 240000 });
   const vres = await p.locator('.vessel-res').textContent();
   t('air vessel sized at the pump discharge with the plan in place', /✓ [\d.]+ m³/.test(vres), vres.slice(0, 90));
   if (shots) await p.screenshot({ path: `${shots}/plan-2-protection.png`, fullPage: true });

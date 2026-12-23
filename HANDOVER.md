@@ -177,6 +177,30 @@ From the owner's own session on the Mac (five comments with photos), replayed st
   sharp peaks off the drawn lines (long section, histories, playback bar). Results and checks were never affected.
 - Frames kept: 4000 up to 30 pipes (1500 before), so short pulses show in the histories.
 
+## 1j. Easier, stronger, better looking: the 13 points (23 Dec 2026, branch `v3-program`)
+
+Agreed with the owner ("do all the new 13 points and the previous 4"). Version still **3.1.0**; nothing released, website and Store unchanged.
+
+- **Data state.** `guess?: string[]` on nodes, pipes, pumps, valves (engine/types.ts) lists the fields nobody entered; `app/guess.ts`
+  counts, confirms and settles them (App `setNet` clears a flag when its value changes). Only elements drawn by hand are marked;
+  imports, commands and the Autopilot mark nothing. Shown in `ui/KeyData.tsx`, asked once before the first run (dialog `data`),
+  "Preliminary" in the stage row, the report and the client page.
+- **Long section editor.** `app/section.ts`, `ui/SectionEditor.tsx` (Build, first tab; opens when the first line is drawn).
+- **Protect = comparison.** `autopilot/protect.ts` split into studyBase / studyBranch / studyFinish; `client.ts runStudy` runs the
+  branches in parallel workers; the Autopilot uses the same. Search at 2 % wave-speed adjustment (5 % for sizing a vessel
+  with air valves in place), recommended design confirmed at the model's own accuracy. Each vessel is judged on its own
+  side of the pumps (`pipesOnSide`); a long suction main that still fails gets its own vessel.
+- **Cases to run** `ui/StandardCases.tsx`; **checks** with why / show / fix `app/diagnose.ts`, `ui/Checks.tsx` (no AI needed).
+- **Report stage** `ui/ReportStage.tsx` (ReportDialog removed), `report/report.ts` options `include`, `preview`; **client page**
+  `report/clientPage.ts` (one file, no external links). Free plan: preview shows the first pages, print/save is Pro.
+- **Graphs** `ui/GraphsView.tsx` (stacked, compare with a kept run or other cases), **pressure map** `ui/PressureMap.tsx` (map and 3D).
+- **What if** `app/parametric.ts`, `ui/WhatIf.tsx` (Pro); **pipe forces** `engine/forces.ts`, `ui/ForcesView.tsx`; **filling and draining**
+  `engine/filling.ts` (rigid column, slow filling; not a surge run), `ui/FillView.tsx`.
+- File page: exports behind one entry with cards; CSS sections appended at the end of `src/index.css`.
+- Tests: `data`, `filling`, `study` (unit); `ui-draw.mjs` now does the whole job by hand (draw, enter data, run, cases, fill,
+  report, compare protection, use the design).
+- Known limits: unit costs are indicative defaults; cause texts are in English in the Arabic interface.
+
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
 first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:
