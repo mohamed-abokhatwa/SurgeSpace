@@ -5,7 +5,8 @@ import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network } from './engine/types';
 import { call, callParallel, cancelAll, runStudy } from './ui/client';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
-import { Timeline, surgeTrace } from './ui/Timeline';
+import { Timeline } from './ui/Timeline';
+import { surgeTrace } from './app/surgeEnd';
 import { Fill } from './ui/Chart';
 import { KeyData } from './ui/KeyData';
 import type { StudyState } from './ui/ProtectView';
@@ -51,7 +52,7 @@ import type { AutopilotSetup } from './ui/AutopilotWorkspace';
 import { RunScreen, type RunProg } from './ui/RunScreen';
 import { Tour } from './ui/Tour';
 import { Palette } from './ui/Palette';
-import { Waterfall } from './ui/Waterfall';
+import { PressureMap } from './ui/PressureMap';
 import { addRecent, type RecentEntry } from './app/recent';
 import { bootDone, bootStep } from './app/boot';
 
@@ -59,14 +60,14 @@ type LeftTab = 'explorer' | 'operations' | 'library';
 /** The workflow stages: each shows its own tools, panels and results. */
 export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
 const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
-type BottomTab = 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
+type BottomTab = 'report' | 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
 /** The results-dock tabs of each stage (Charts holds the long section, the waterfall and the time histories). */
 const DOCK_TABS: Record<Stage, BottomTab[]> = {
   build: ['section', 'tables'],
   operate: ['cases', 'eps', 'live', 'tables'],
   results: ['profile', 'checks', 'tables', 'cases'],
   protect: ['protection', 'checks', 'uncertainty', 'cases'],
-  report: ['checks', 'profile', 'tables'],
+  report: ['report', 'checks', 'profile', 'tables'],
 };
 const LEFT_OF: Partial<Record<Stage, LeftTab>> = { build: 'explorer', operate: 'operations', results: 'explorer' };
 interface UncertaintyOut { runs: { label: string; maxHead: number; minPressure: number }[]; envelopes: PipeEnvelope[]; spread: { maxHead: [number, number]; minPressure: [number, number] } }
@@ -82,7 +83,7 @@ const SectionEditor = lazyNamed(() => import('./ui/SectionEditor'), 'SectionEdit
 const ProtectView = lazyNamed(() => import('./ui/ProtectView'), 'ProtectView');
 const StandardCases = lazyNamed(() => import('./ui/StandardCases'), 'StandardCases');
 const ImportDialog = lazyNamed(() => import('./ui/ImportDialog'), 'ImportDialog');
-const ReportDialog = lazyNamed(() => import('./ui/ReportDialog'), 'ReportDialog');
+const ReportStage = lazyNamed(() => import('./ui/ReportStage'), 'ReportStage');
 const DataSheets = lazyNamed(() => import('./ui/DataSheets'), 'DataSheets');
 const LivePanel = lazyNamed(() => import('./ui/LivePanel'), 'LivePanel');
 const MapDialog = lazyNamed(() => import('./ui/MapDialog'), 'MapDialog');
@@ -104,7 +105,7 @@ const CopilotPanel = lazyNamed(() => import('./ui/AIPanel'), 'CopilotPanel');
 
 // after start-up, fetch the panel and dialog code in the background so they open at once
 if (typeof window !== 'undefined') {
-  const warm = () => { for (const f of [() => import('./ui/Dialogs'), () => import('./ui/AIPanel'), () => import('./ui/DataSheets'), () => import('./ui/EPSPanel'), () => import('./ui/ReportDialog'), () => import('./ui/ImportDialog'), () => import('./ui/LivePanel'), () => import('./ui/MapDialog'), () => import('./ui/WizardDialog'), () => import('./ui/IntakeWorkspace'), () => import('./ui/AutopilotWorkspace'), () => import('./ui/ScriptDialog'), () => import('./ui/LibraryPanel')]) void f().catch(() => {}); };
+  const warm = () => { for (const f of [() => import('./ui/Dialogs'), () => import('./ui/AIPanel'), () => import('./ui/DataSheets'), () => import('./ui/EPSPanel'), () => import('./ui/ReportStage'), () => import('./ui/ImportDialog'), () => import('./ui/LivePanel'), () => import('./ui/MapDialog'), () => import('./ui/WizardDialog'), () => import('./ui/IntakeWorkspace'), () => import('./ui/AutopilotWorkspace'), () => import('./ui/ScriptDialog'), () => import('./ui/LibraryPanel')]) void f().catch(() => {}); };
   const ric = (window as Window & { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
   window.addEventListener('load', () => (ric ? ric(warm, { timeout: 4000 }) : setTimeout(warm, 1500)));
 }
@@ -128,7 +129,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = 'whatHappens' | 'data' | null | 'background' | 'import' | 'report' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
+type Dialog = 'whatHappens' | 'data' | null | 'background' | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const Logo = () => (
   <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
@@ -261,7 +262,9 @@ export default function App() {
   const [epsRes, setEpsRes] = useState<{ r: EPSResult; net: Network } | null>(null);
   const [epsK, setEpsK] = useState(0);
   const [epsColour, setEpsColour] = useState<EPSColour>('none');
-  const [caseRes, setCaseRes] = useState<{ id: string; name: string; envelopes: PipeEnvelope[] }[]>([]);
+  const [caseRes, setCaseRes] = useState<{ id: string; name: string; envelopes: PipeEnvelope[]; net?: Network; result?: TransientResult }[]>([]);
+  const [keptRun, setKeptRun] = useState<{ id: string; name: string; net: Network; result: TransientResult } | null>(null);
+  const [runsOff, setRunsOff] = useState<string[]>([]);
   const [overlayIds, setOverlayIds] = useState<string[]>([]);
   const [aiQueued, setAiQueued] = useState<{ prompt: string; label: string } | null>(null);
   const ai = useAI();
@@ -353,7 +356,7 @@ export default function App() {
         if (valid.length) return valid;
         const pick = [n.pumps[0]?.to, n.nodes.find((x) => x.airValve)?.id, n.valves[0]?.from].filter((x): x is string => !!x && !!out.result.nodeHead[x]);
         const ids = pick.length ? pick : n.nodes.filter((x) => x.kind === 'junction').slice(0, 2).map((x) => x.id);
-        return ids.map((id) => ({ ref: { type: 'node', id }, v: 'p' }));
+        return [...ids.map((id) => ({ ref: { type: 'node' as const, id }, v: 'p' })), ...(n.pumps.length ? [{ ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'q' }, { ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'spd' }] : n.valves.length ? [{ ref: { type: 'valve' as const, id: n.valves[0].id }, v: 'q' }] : [])];
       });
       if (out.result.warnings.length && !strict) setToast(out.result.warnings.slice(0, 6));
       if (!strict) setStage('results');
@@ -494,6 +497,9 @@ export default function App() {
     if (d.ref) setSelected([{ type: d.kind === 'pump' ? 'pump' : d.kind === 'pipe' ? 'pipe' : 'node', id: d.ref }]);
     setShowRight(true); setRight('props');
   };
+  /** Keep the present results, to be drawn beside the next run. */
+  const keepRun = () => { if (!result) return; const at = new Date(); setKeptRun({ id: 'kept', name: `${tr('Kept run')} ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`, net, result }); setRunsOff((o) => o.filter((x) => x !== 'kept')); };
+  const otherRuns = useMemo(() => [...(keptRun && keptRun.result !== result ? [keptRun] : []), ...caseRes.filter((c): c is typeof c & { net: Network; result: TransientResult } => !!c.result && !!c.net && c.id !== net.activeCase)].slice(0, 6), [keptRun, caseRes, result, net.activeCase]);
   const doSize = async (node: string) => {
     if (!allowed(lic.features.protectionSizing, 'Automatic air vessel sizing is part of SurgeSpace Pro.')) return;
     setBusy('Sizing air vessel…');
@@ -650,7 +656,7 @@ export default function App() {
     for (const e of result.envelopes) for (let i = 0; i < e.s.length; i++) rows.push([e.id, (e.s[i] * fL).toFixed(2), (e.z[i] * fL).toFixed(3), (e.hSteady[i] * fH).toFixed(3), (e.hMax[i] * fH).toFixed(3), (e.hMin[i] * fH).toFixed(3), ((e.hMax[i] - e.z[i]) * fP).toFixed(3), ((e.hMin[i] - e.z[i]) * fP).toFixed(3), (e.cavMax[i] * 1000).toFixed(2)].join(','));
     download(`${safeName(net.name)}-envelopes.csv`, rows.join('\n'), 'text/csv');
   };
-  const openReport = () => result && allowed(lic.features.exportFiles, 'The detailed report is part of SurgeSpace Pro.') && setDialog('report');
+  const openReport = () => { if (!result) return; goStage('report'); setBottom('report'); setDock('max'); };
   const deleteSel = () => { if (selected.length) { edit((n) => deleteElements(n, selected), [], 'Delete'); } };
   const selectAll = () => setSelected([...net.nodes.map((n) => ({ type: 'node' as const, id: n.id })), ...net.pipes.map((p) => ({ type: 'pipe' as const, id: p.id }))]);
   const duplicate = () => {
@@ -754,7 +760,7 @@ export default function App() {
     setStage(st);
     setBottom(tabOf.current[st] ?? DOCK_TABS[st][0]);
     const l = LEFT_OF[st]; if (l) { setLeft(l); }
-    setDock((d) => (st === 'protect' ? 'max' : (d === 'min' && st !== 'build') || (d === 'max' && stage === 'protect') ? 'normal' : d));
+    setDock((d) => (st === 'protect' || st === 'report' ? 'max' : (d === 'min' && st !== 'build') || (d === 'max' && (stage === 'protect' || stage === 'report')) ? 'normal' : d));
     if (st === 'build' && mode !== 'plain') { setMode('plain'); setPlaying(false); }
     if (st !== 'build' && result && mode === 'plain') setMode('max');
   };
@@ -996,7 +1002,7 @@ export default function App() {
 
   const mItem = (m: string, l: string) => menus.find((x) => x.label === m)?.items.find((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label === l);
   const exportItems = menus[0].items.filter((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label.startsWith('Export'));
-  const showKpis = (stage === 'results' || stage === 'protect' || stage === 'report') && !!result;
+  const showKpis = (stage === 'results' || stage === 'protect') && !!result;
   const kpi = useMemo(() => (result ? resultKpis(net, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What to do next, in the title bar: run, fix what fails, or report. */
   const centerRef = useRef<HTMLElement>(null);
@@ -1292,11 +1298,11 @@ export default function App() {
           <div className="dock">
             <div className="dock-tabs">
               {DOCK_TABS[stage].map((k) => {
-                if (k === 'profile' && stage !== 'build') return [['section', 'Long section'], ['waterfall', 'Waterfall'], ['history', 'Time histories']].map(([v, name]) => {
+                if (k === 'profile' && stage !== 'build') return [['section', 'Long section'], ['waterfall', 'Pressure map'], ['history', 'Time histories']].map(([v, name]) => {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ report: 'Report', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
                 return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
               })}
@@ -1334,11 +1340,12 @@ export default function App() {
               </div>
             </div>
             {dock !== 'min' && (
-              <div className={`dock-body ${bottom === 'section' || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
+              <div className={`dock-body ${bottom === 'section' || (bottom === 'graphs' && result) || (bottom === 'report' && result) || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
                 {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
                   <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Alternatives you keep in the project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
+                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={net} result={result} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
@@ -1348,15 +1355,15 @@ export default function App() {
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
                         <Fill>{(h, w) => {
-                          const side = profView === 'section' && w > 700 && !!histAt;
+                          const side = w > 700 && !!histAt;
                           const main = profView === 'section'
-                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)} pin={side ? histAt : null} onPin={setPin} />
-                            : <Waterfall net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} height={Math.max(160, h - 34)} />;
+                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
+                            : <PressureMap net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
                           return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={net} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
                         }}</Fill>
                       </div>
                     )}
-                    {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} building={playing} />}
+                    {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} tEnd={result.times[fEnd]} building={playing} others={otherRuns} off={runsOff} setOff={setRunsOff} onKeep={keepRun} kept={!!keptRun} />}
                     {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={net} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
                     {bottom === 'uncertainty' && (
                       <div>
@@ -1423,7 +1430,7 @@ export default function App() {
               <button className={`ptab ${right === 'props' ? 'on' : ''}`} onClick={() => setRight('props')}>{tr('Properties')}</button>
               <button className={`ptab ${right === 'ai' ? 'on' : ''}`} onClick={() => setRight('ai')}><span className="ai-badge sm">AI</span> {tr('Copilot')}</button>
             </div>
-            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} overview={overview} fails={fails} stale={stale} onStep={(st) => { if (st === 'results' && (!result || stale)) void run(undefined, false, true); else if (st === 'report' && result) { goStage('report'); openReport(); } else goStage(st); }} /></div>
+            <div className="pane-body" style={right === 'props' ? undefined : { display: 'none' }}><Properties net={net} setNet={setNet} selected={selected} result={result} onSelect={(r) => setSelected(r)} overview={overview} fails={fails} stale={stale} onStep={(st) => { if (st === 'results' && (!result || stale)) void run(undefined, false, true); else if (st === 'report' && result) openReport(); else goStage(st); }} /></div>
             <div className="pane-body copilot-body" style={right === 'ai' ? undefined : { display: 'none' }}>
               <Suspense fallback={LOADING}><CopilotPanel key={fitKey} ctx={aiCtx} hasResult={!!result} onAccounts={() => setDialog('ai')} onUseNarrative={applyNarrative} queued={aiQueued} done={() => setAiQueued(null)} saved={copilotRef.current} onSave={(c) => { copilotRef.current = c.length ? c : undefined; }} /></Suspense>
             </div>
@@ -1456,8 +1463,6 @@ export default function App() {
       {dialog === 'tellus' && <TellUsDialog where={`${left} · ${bottom} · ${net.name}`} onClose={() => setDialog(null)} />}
       {licReason !== undefined && <LicenceDialog reason={licReason ?? undefined} onClose={() => setLicReason(undefined)} />}
       <Suspense fallback={null}>
-      {dialog === 'report' && result && <ReportDialog net={net} result={result} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__}
-        onSaveInfo={(info) => setNetRaw((n) => ({ ...n, report: info }))} onClose={() => setDialog(null)} onDraftAI={() => { setDialog(null); aiTask(AI_TASKS.find((t) => t.id === 'report')!); }} />}
       {dialog === 'ai' && <AIAccountsDialog onClose={() => setDialog(null)} />}
       {dialog === 'script' && <ScriptDialog ctx={aiCtx} onClose={() => setDialog(null)} />}
       {autopilotOpen && autopilot && <AutopilotWorkspace setup={autopilot} setSetup={setAutopilotF} onClose={() => setAutopilotOpen(false)} onOpenAccounts={() => setDialog('ai')}

@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
-import { findPath, pressureColor } from './util';
+import { pressureColor } from './util';
+import { routeSamples } from '../app/routeSamples';
 import { unitOf, useUnits } from '../app/units';
 
 export function Waterfall({ net, result, a, b, framePos, height = 300 }: { net: Network; result: TransientResult; a: string; b: string; framePos: number; height?: number }) {
@@ -21,28 +22,7 @@ export function Waterfall({ net, result, a, b, framePos, height = 300 }: { net: 
     return () => ro.disconnect();
   }, []);
   // samples along the route: chainage, elevation, and where to read the head in each frame
-  const route = useMemo(() => {
-    const path = findPath(net, a, b);
-    if (!path) return null;
-    const ch: number[] = [], z: number[] = [], src: { arr: Float32Array; ns: number; k: number }[] = [];
-    let c = 0;
-    for (const h of path) {
-      if (h.kind !== 'pipe') continue;
-      const pipe = net.pipes.find((p) => p.id === h.id)!, ss = result.frameSamples[h.id], hs = result.frameHeads[h.id], env = result.envelopes.find((e) => e.id === h.id);
-      if (!ss || !hs || !env) { c += pipe.length; continue; }
-      const ns = ss.length, ks = [...Array(ns).keys()];
-      if (h.reversed) ks.reverse();
-      for (const k of ks) {
-        const s = h.reversed ? pipe.length - ss[k] : ss[k];
-        ch.push(c + s);
-        const ze = env.z[Math.min(env.z.length - 1, Math.round((ss[k] / pipe.length) * (env.z.length - 1)))];
-        z.push(ze);
-        src.push({ arr: hs, ns, k });
-      }
-      c += pipe.length;
-    }
-    return ch.length > 1 ? { ch, z, src, L: c } : null;
-  }, [net, result, a, b]);
+  const route = useMemo(() => routeSamples(net, result, a, b), [net, result, a, b]);
   useEffect(() => {
     const c = cvs.current;
     if (!c || !route) return;

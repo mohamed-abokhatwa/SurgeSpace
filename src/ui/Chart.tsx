@@ -60,7 +60,7 @@ function ticks(lo: number, hi: number, n = 6) {
 }
 
 export function Chart({
-  series, bands = [], markers = [], notes = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX, onPickX, pinX, legendTop, dot, tools, xRange, noLegend,
+  series, bands = [], markers = [], notes = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX, onPickX, pinX, legendTop, dot, tools, xRange, noLegend, bare, cursorX, zoomX, onZoom,
 }: {
   notes?: Note[];
   /** Click on the plot: the x value there. */
@@ -70,6 +70,12 @@ export function Chart({
   /** Legend above the plot (each entry shows or hides its curve); the height then includes it. */
   legendTop?: boolean;
   noLegend?: boolean;
+  /** Stacked charts share the time axis: only the last one writes it. */
+  bare?: boolean;
+  /** Cursor and zoom shared with the other charts of a stack. */
+  cursorX?: number | null;
+  zoomX?: [number, number] | null;
+  onZoom?: (z: [number, number] | null) => void;
   /** The present value on the curve. */
   dot?: { x: number; y: number; color: string };
   tools?: ReactNode;
@@ -98,13 +104,14 @@ export function Chart({
   }, []);
   const clip = useId();
   const [off, setOff] = useState<string[]>([]);
-  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const [ownZoom, setOwnZoom] = useState<[number, number] | null>(null);
+  const zoom = onZoom ? zoomX ?? null : ownZoom, setZoom = onZoom ?? setOwnZoom;
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const keyOf = (n: string) => n.replace(/[\d.,]+ s$/, 's');
   const all = series, allBands = bands;
   series = off.length ? series.filter((q) => !off.includes(keyOf(q.name))) : series;
   bands = off.length ? bands.filter((q) => !off.includes(keyOf(q.name))) : bands;
-  const m = { l: 60, r: 16, t: notes.length ? 26 : 14, b: 40 };
+  const m = { l: 60, r: 16, t: notes.length ? 26 : bare ? 8 : 14, b: bare ? 10 : 40 };
   const { x0, x1, y0, y1 } = useMemo(() => {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const win = zoom ?? xRange;
@@ -203,10 +210,10 @@ export function Chart({
         {xt.out.map((v) => (
           <g key={`x${v}`}>
             <line x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ih} stroke="var(--line)" opacity="0.6" />
-            <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 1 ? 1 : 0)}</text>
+            {!bare && <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 1 ? 1 : 0)}</text>}
           </g>
         ))}
-        <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>
+        {!bare && <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>}
         <text transform={`translate(13 ${m.t + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="var(--muted)">{yLabel}</text>
         <clipPath id={clip}><rect x={m.l} y={m.t} width={iw} height={ih} /></clipPath>
         <g clipPath={`url(#${clip})`}>
@@ -245,6 +252,7 @@ export function Chart({
           {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
           {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
+          {hx === null && cursorX != null && <line x1={X(cursorX)} x2={X(cursorX)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
           {hx !== null && <line x1={X(hx)} x2={X(hx)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
         </g>
         {notes.filter((q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1).map((q) => {

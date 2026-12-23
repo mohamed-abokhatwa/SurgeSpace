@@ -10,6 +10,8 @@ import { defaultRoute } from '../ui/util';
 import { unitOf, type UnitPrefs } from '../app/units';
 import { mdToHtml } from '../ai/markdown';
 import { toArabic } from './arabic';
+import { causeText } from '../app/diagnose';
+import { assumptions } from '../app/guess';
 
 export interface ReportOptions {
   version: string;
@@ -21,6 +23,10 @@ export interface ReportOptions {
   units?: UnitPrefs;
   /** Report language (default English). */
   lang?: 'en' | 'ar';
+  /** Parts to print (all by default). The summary, method and checks are always there. */
+  include?: { inputs?: boolean; results?: boolean; histories?: boolean };
+  /** Only the title page and the summary, for the on-screen preview of the Free plan. */
+  preview?: boolean;
 }
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -66,7 +72,8 @@ export function svgChart(series: S[], o: { xLabel: string; yLabel: string; width
   const xs = niceStep(x1 - x0, 8), ys = niceStep(y1 - y0, 6);
   for (let v = Math.ceil(x0 / xs) * xs; v <= x1 + 1e-9; v += xs) parts.push(`<line x1="${sx(v)}" x2="${sx(v)}" y1="${T}" y2="${H - B}" class="g"/><text x="${sx(v)}" y="${H - B + 14}" text-anchor="middle">${+v.toFixed(6)}</text>`);
   for (let v = Math.ceil(y0 / ys) * ys; v <= y1 + 1e-9; v += ys) parts.push(`<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" class="g"/><text x="${L - 6}" y="${sy(v) + 3.5}" text-anchor="end">${+v.toFixed(6)}</text>`);
-  for (const m of o.markers ?? []) parts.push(`<line x1="${sx(m.x)}" x2="${sx(m.x)}" y1="${T}" y2="${H - B}" class="mk"/><text x="${sx(m.x) + 2}" y="${T + 9}" class="mkt">${esc(m.label)}</text>`);
+  let free = -Infinity; // names that would overlap the one before are left out; the last is written to the left
+  for (const m of o.markers ?? []) { const x = sx(m.x), end = x > W - R - 34; parts.push(`<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" class="mk"/>${x > free || end ? `<text x="${end ? x - 2 : x + 2}" y="${T + 9}" class="mkt"${end ? ' text-anchor="end"' : ''}>${esc(m.label)}</text>` : ''}`); if (x > free) free = x + 10 + m.label.length * 5; }
   for (const s of data) {
     let d = '';
     for (let k = 0; k < s.x.length; k++) if (Number.isFinite(s.y[k])) d += `${d ? 'L' : 'M'}${sx(s.x[k]).toFixed(1)},${sy(s.y[k]).toFixed(1)}`;
@@ -103,6 +110,8 @@ const cvText = (s: CheckValveSpec | undefined) => {
 
 export function buildReport(net: Network, r: TransientResult, checks: Check[], opt: ReportOptions): string {
   const now = new Date();
+  const inc = { inputs: true, results: true, histories: true, ...opt.include };
+  const assumed = assumptions(net);
   const info = net.report ?? {};
   const st = net.settings;
   // display units
@@ -124,6 +133,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   const envById = new Map(r.envelopes.map((e) => [e.id, e]));
   const fails = checks.filter((c) => c.level === 'fail'), warns = checks.filter((c) => c.level === 'warn');
 
+  const cause = causeText(net, r, { head: (x) => `${Px(x, 1)} ${uP}`, flow: (x) => `${Qx(x, 0)} ${uQ}`, len: (x) => `${Lx(x, 0)} ${uL}` });
   // worst points
   let worstMax = { p: -Infinity, pipe: '', s: 0, cls: DEFAULT_CLASS, t: 0 }, worstMin = { p: Infinity, pipe: '', s: 0, t: 0 }, cav = { v: 0, pipe: '', s: 0 };
   const pipeRows: (string | number)[][] = [];
@@ -233,32 +243,34 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   const css = `
   @page { size: A4; margin: 14mm 12mm 16mm; }
   * { box-sizing: border-box; }
-  body { font: 10.5pt/1.45 Inter, "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif; color: #1c1917; background: #fff; margin: 0; padding: 18px; max-width: 980px; margin: 0 auto; }
-  h1 { font-size: 22pt; margin: 0 0 4px; letter-spacing: -0.01em; }
-  h2 { font-size: 13.5pt; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #e0620c; break-after: avoid; }
-  h3 { font-size: 11pt; margin: 14px 0 6px; break-after: avoid; }
-  .muted { color: #6b6460; }
-  .title { min-height: 230mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
-  .brand { color: #e0620c; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 9pt; }
+  body { font: 10.5pt/1.5 Inter, "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif; color: #17202e; background: #fff; padding: 26px 30px; max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 26pt; line-height: 1.15; margin: 10px 0 8px; letter-spacing: -0.015em; font-weight: 650; }
+  h2 { font-size: 14.5pt; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #ccd5e1; break-after: avoid; letter-spacing: -0.005em; }
+  h3 { font-size: 11pt; margin: 16px 0 6px; break-after: avoid; }
+  .verdict { display: flex; gap: 12px; align-items: flex-start; border-radius: 8px; padding: 12px 16px; margin: 8px 0 14px; background: #eefaf2; border-inline-start: 4px solid #15803d; } .verdict.bad { background: #fdf1f1; border-color: #b91c1c; } .verdict b { font-size: 12.5pt; } .verdict p { margin: 3px 0 0; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 14px; break-inside: avoid; } .tile { border: 1px solid #dbe2ec; border-radius: 8px; padding: 9px 12px; } .tile span { display: block; font-size: 8.4pt; color: #5b6880; } .tile b { display: block; font-size: 15pt; font-weight: 650; margin: 1px 0; } .tile.bad b { color: #b91c1c; }
+  .muted { color: #5b6880; }
+  .title { min-height: 120mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 10.5pt; color: #0f1b2d; padding-bottom: 16px; border-bottom: 3px solid #0f1b2d; margin-bottom: 22mm; } .brand svg { flex: none; }
   .meta td { padding: 4px 14px 4px 0; border: 0; }
-  .meta td:first-child { color: #6b6460; width: 34%; }
+  .meta { border-top: 1px solid #ccd5e1; } .meta td { border-bottom: 1px solid #e6ebf2 !important; font-size: 10pt; } .meta td:first-child { color: #5b6880; width: 26%; }
   table { border-collapse: collapse; width: 100%; font-size: 8.6pt; margin: 6px 0 10px; }
-  th { background: #f3efeb; text-align: left; font-weight: 600; }
-  th, td { border: 1px solid #ddd5ce; padding: 3px 5px; vertical-align: top; }
+  th { background: #eef2f7; text-align: left; font-weight: 600; }
+  th, td { border: 0; border-bottom: 1px solid #e3e9f1; padding: 4px 6px; vertical-align: top; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }
-  .kv td:first-child { width: 28%; font-weight: 600; background: #faf8f6; }
+  .kv td:first-child { width: 28%; font-weight: 600; background: none; color: #33415a; }
   .lvl { font-weight: 700; text-transform: uppercase; font-size: 7.5pt; }
   .fail { color: #b91c1c; } .warn { color: #b45309; } .pass { color: #15803d; } .info { color: #0e7490; }
   figure { margin: 6px 0 12px; break-inside: avoid; }
-  figcaption { font-size: 8.6pt; color: #6b6460; margin-top: 2px; }
+  figcaption { font-size: 8.6pt; color: #5b6880; margin-top: 2px; }
   .charts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
-  svg.chart { width: 100%; height: auto; font: 9px Inter, system-ui, sans-serif; fill: #44403c; }
-  svg .g { stroke: #ece6e0; stroke-width: 1; } svg .frame { fill: none; stroke: #a8a29e; }
-  svg .ax { font-size: 10px; fill: #1c1917; } svg .mk { stroke: #c8bfb8; stroke-dasharray: 2 3; } svg .mkt { font-size: 8px; fill: #6b6460; }
+  svg.chart { width: 100%; height: auto; font: 9px Inter, system-ui, sans-serif; fill: #3a475c; }
+  svg .g { stroke: #e8edf4; stroke-width: 1; } svg .frame { fill: none; stroke: #b4c0d0; }
+  svg .ax { font-size: 10px; fill: #1c1917; } svg .mk { stroke: #c3cddb; stroke-dasharray: 2 3; } svg .mkt { font-size: 8px; fill: #5b6880; }
   .page { break-before: page; }
-  .foot { margin-top: 24px; font-size: 8pt; color: #6b6460; border-top: 1px solid #ddd5ce; padding-top: 6px; }
-  @media print { body { padding: 0; } .noprint { display: none; } }
+  .foot { margin-top: 24px; font-size: 8pt; color: #5b6880; border-top: 1px solid #dbe2ec; padding-top: 6px; }
+  @media print { body { padding: 0; } .title { min-height: 230mm; } .brand { margin-bottom: 60mm; } .noprint { display: none; } }
   `;
   const settingsRows = [
     ['Friction', st.friction === 'DW' ? 'Darcy–Weisbach (roughness ε, mm)' : 'Hazen–Williams (C)'],
@@ -288,7 +300,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(net.name)} · transient analysis report</title><style>${css}</style></head><body>
 <section class="title">
   <div>
-    <div class="brand">SurgeSpace · transient analysis report</div>
+    <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="#0f1b2d"/><path d="M4 14h4l2.4-7 4 12 2.4-7H22" fill="none" stroke="#f26a1b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>SurgeSpace · transient analysis report</div>
     <h1>${esc(net.name)}</h1>
     ${net.description ? `<p class="muted">${esc(net.description)}</p>` : ''}
   </div>
@@ -308,18 +320,27 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
 ${info.narrative?.trim() ? `<section class="narrative"><h2>Report narrative</h2>${info.narrativeByAI ? '<p class="muted small">Drafted with the SurgeSpace AI copilot from the model and results below, then reviewed by the engineer.</p>' : ''}${mdToHtml(info.narrative, 3)}</section>` : ''}
 
 <h2>1. Summary of findings</h2>
+<div class="verdict ${fails.length ? 'bad' : ''}"><div><b>${fails.length ? `${fails.length} design check${fails.length > 1 ? 's' : ''} fail${fails.length > 1 ? '' : 's'}` : 'The system passes every design check'}</b>${cause ? `<p>${esc(cause)}</p>` : ''}</div></div>
+<div class="tiles">
+  <div class="tile ${worstMax.p > worstMax.cls ? 'bad' : ''}"><span>Highest pressure</span><b>${Px(worstMax.p, 1)} ${uP}</b><span>${Math.round((worstMax.p / worstMax.cls) * 100)} % of class · ${esc(worstMax.pipe)}</span></div>
+  <div class="tile ${worstMin.p < st.minPressure ? 'bad' : ''}"><span>Lowest pressure</span><b>${Px(worstMin.p, 1)} ${uP}</b><span>limit ${Px(st.minPressure, 1)} ${uP} · ${esc(worstMin.pipe)}</span></div>
+  <div class="tile"><span>Largest vapour cavity</span><b>${cav.v > 1e-5 ? `${f(cav.v * 1000, cav.v > 0.01 ? 0 : 1)} L` : 'none'}</b><span>${cav.v > 1e-5 ? esc(cav.pipe) : 'the water column stays whole'}</span></div>
+  <div class="tile"><span>Valve slams</span><b>${slams.length}</b><span>check and air valves</span></div>
+</div>
+${assumed.length ? `<div class="verdict bad"><div><b>Preliminary: ${assumed.length} value${assumed.length > 1 ? 's are' : ' is'} assumed</b><p>Not yet entered or confirmed: ${esc(assumed.slice(0, 40).map((a) => `${a.ref.id} (${a.label.toLowerCase()})`).join(', '))}${assumed.length > 40 ? '…' : ''}. The results stand on them.</p></div></div>` : ''}
 ${table(['Item', 'Result'], summaryRows, { cls: 'kv' })}
 ${fails.length ? `<h3>To fix</h3><ul>${fails.map((c) => `<li><b>${esc(c.title)}</b>: ${esc(c.detail)}</li>`).join('')}</ul>` : '<p class="pass"><b>No check failed.</b></p>'}
 ${warns.length ? `<h3>Warnings</h3><ul>${warns.map((c) => `<li><b>${esc(c.title)}</b>: ${esc(c.detail)}</li>`).join('')}</ul>` : ''}
 ${profSvg ? `<figure>${profSvg}<figcaption>Pressure envelope along ${esc(route[0])} → ${esc(route[1])}: pipe, steady hydraulic grade, maximum and minimum heads, pipe class and vapour pressure.</figcaption></figure>` : ''}
 
+${opt.preview ? '<div class="foot">Preview: the title page and the summary. The full report continues with the method, input data, results for every node and pipe, devices, checks and time histories.</div></body></html>' : ''}<!--CUT-->
 <h2 class="page">2. Model and method</h2>
 <p>${net.nodes.length} nodes (${net.nodes.filter((n) => n.kind === 'reservoir').length} fixed heads), ${net.pipes.length} pipes (${f(net.pipes.reduce((s2, p) => s2 + p.length, 0) / 1000, 2)} km), ${net.pumps.length} pumps, ${net.valves.length} valves, ${devRows.length} protection devices.</p>
 <p><b>Event.</b> ${esc(evText)}</p>
 ${table(['Setting', 'Value'], settingsRows, { cls: 'kv' })}
 <p class="muted">Method: method of characteristics on exact pipe geometry; implicit boundary conditions solved together with the pumps, valves and devices at each node; steady state by the global gradient algorithm (as EPANET). Slams are found where a check valve or an air valve closes on moving water; the slam surge is a·v/g for the velocity stopped (the model resolves the same jump at a fine time step), and the peak pressure just after is taken from the model.</p>
 
-<h2>3. Input data</h2>
+<!--IN--><h2>3. Input data</h2>
 <h3>3.1 Pipes</h3>
 ${table(['Pipe', 'From', 'To', `Length (${uL})`, `ID (${uD})`, st.friction === 'DW' ? 'ε (mm)' : 'C', `a (${uV})`, 'Minor K', `Class (${uP})`, 'Check valve'], net.pipes.map((p) => [p.id, p.from, p.to, Lx(p.length, 1), Dx(p.diameter, 1), p.roughness, Vx(p.wavespeed, 0), p.minorLoss ?? 0, p.pressureClass ? Px(p.pressureClass, 0) : `${Px(DEFAULT_CLASS, 0)}*`, p.checkValve ? cvText(p.checkValve) : (p.closed ? 'closed' : '–')]))}
 <h3>3.2 Nodes</h3>
@@ -329,8 +350,8 @@ ${valveRows.length ? `<h3>3.4 Valves</h3>${table(['Valve', 'From', 'To', 'D (mm)
 ${devRows.length ? `<h3>3.5 Protection devices</h3>${table(['Where', 'Device', 'Data'], devRows)}` : ''}
 <p class="muted">* no class given; ${Px(DEFAULT_CLASS, 0)} ${uP} assumed for the checks. Device data below are given in SI units.</p>
 ${net.sources?.length ? `<h3>3.6 Basis of the model (sources)</h3><p class="muted">The model was built from documents. Each value with where it came from; values marked assumed are typical values to be confirmed.</p>${table(['Item', 'Value', 'Source'], net.sources.map((x) => [x.what, x.value, /^assumed/.test(x.from) ? { html: `<b>${esc(x.from)}</b>` } : x.from]))}` : ''}
-
-<h2 class="page">4. Results by node</h2>
+<!--/IN-->
+<!--RES--><h2 class="page">4. Results by node</h2>
 ${table(['Node', `Level (${uH})`, `Demand (${uQ})`, `Steady head (${uH})`, `Steady p (${uP})`, `Max head (${uH})`, `Max p (${uP})`, 't max (s)', `Min head (${uH})`, `Min p (${uP})`, 't min (s)'], nodeRows)}
 
 <h2>5. Results by pipe</h2>
@@ -338,7 +359,7 @@ ${table(['Pipe', 'From', 'To', `Steady Q (${uQ})`, `V (${uV})`, `Max p (${uP})`,
 <h3>Unbalanced axial forces (anchors and thrust blocks)</h3>
 <p class="muted">Largest force along a straight section during the run, F = ρ g A (h₁ − h₂); the surge part excludes the steady force.</p>
 ${table(['Pipe', 'Largest force (kN)', 'at (s)', 'Steady (kN)', 'Surge part (kN)'], pipeForces(net, r).sort((a, b) => Math.abs(b.maxForce) - Math.abs(a.maxForce)).slice(0, 60).map((x) => [x.id, f(x.maxForce, 1), f(x.tMax, 2), f(x.steadyForce, 1), f(x.maxDelta, 1)]))}
-
+<!--/RES-->
 ${resDev.length || slams.length ? `<h2 class="page">6. Protection devices and slams</h2>
 ${resDev.length ? table(['Where', 'Device', 'Result'], resDev) : ''}
 ${slams.length ? `<h3>Slams</h3>${table(['Time (s)', 'Where', `Water stopped (${uV})`, `Slam surge a·v/g (${uH})`, `Peak pressure after (${uP})`], slams.slice(0, 60).map((s) => [f(s.t, 3), `${s.kind === 'airValve' ? 'Air valve' : 'Check valve'} ${s.id}`, Vx(s.velocity, 3), Hx(s.joukowsky, 1), Px(s.peakPressure, 1)]))}` : ''}` : ''}
@@ -346,12 +367,15 @@ ${slams.length ? `<h3>Slams</h3>${table(['Time (s)', 'Where', `Water stopped (${
 <h2 class="page">7. Design checks</h2>
 ${table(['Level', 'Check', 'Detail'], checkRows.map((c) => [{ html: `<span class="lvl ${c.level}">${c.level}</span>` }, c.title, c.detail]))}
 
-<h2 class="page">8. Time histories</h2>
+<!--HIS--><h2 class="page">8. Time histories</h2>
 <div class="charts2">${histCharts}</div>
 ${devCharts.length ? `<h3>Pumps, devices and valves</h3><div class="charts2">${devCharts.join('')}</div>` : ''}
-
+<!--/HIS-->
 ${r.warnings.length ? `<h2>9. Notes from the solver</h2><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
 <div class="foot">Generated by SurgeSpace ${esc(opt.version)} on ${now.toISOString().replace('T', ' ').slice(0, 16)} UTC. Results depend on the input data; check them against the design criteria and good engineering judgement. Gravity ${G} m/s².</div>
 </body></html>`;
-  return opt.lang === 'ar' ? toArabic(html) : html;
+  let out = opt.preview ? html.slice(0, html.indexOf('<!--CUT-->')) : html;
+  const cut = (k: string) => { const a = out.indexOf(`<!--${k}-->`), b = out.indexOf(`<!--/${k}-->`); if (a >= 0 && b > a) out = out.slice(0, a) + out.slice(b); };
+  if (!inc.inputs) cut('IN'); if (!inc.results) cut('RES'); if (!inc.histories) cut('HIS');
+  return opt.lang === 'ar' ? toArabic(out) : out;
 }
