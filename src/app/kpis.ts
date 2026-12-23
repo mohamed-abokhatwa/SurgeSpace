@@ -1,12 +1,14 @@
 // The figures at the top of the results: highest and lowest pressure (with where and how they compare with the
 // limits), vapour cavities, slams and design checks. Each points to the place on the drawing.
-import { cavityThreshold, type Check } from '../engine/results';
+import { atVapour, cavityThreshold, type Check } from '../engine/results';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
 
 export interface Kpis {
   maxP: number; maxPipe: string; maxS: number; maxRatio: number; maxCls: number;
   minP: number; minPipe: string; minS: number; minLimit: number;
+  /** The lowest pressure is the vapour pressure: the water starts to boil. */
+  vapour: boolean;
   cavities: number; cavityPipes: string[];
   slams: number;
   checksPass: number; checksTotal: number; fails: number;
@@ -32,7 +34,7 @@ export function resultKpis(net: Network, r: TransientResult, checks: Check[]): K
   const counted = checks.filter((c) => c.level !== 'info');
   return {
     maxP: Number.isFinite(maxP) ? maxP : 0, maxPipe, maxS, maxRatio, maxCls,
-    minP: Number.isFinite(minP) ? minP : 0, minPipe, minS, minLimit: net.settings.minPressure,
+    minP: Number.isFinite(minP) ? minP : 0, minPipe, minS, minLimit: net.settings.minPressure, vapour: atVapour(minP),
     cavities: cav.size, cavityPipes: [...cav],
     slams: r.slams.filter((s) => s.joukowsky > 5).length,
     checksPass: counted.filter((c) => c.level === 'pass').length, checksTotal: counted.length,

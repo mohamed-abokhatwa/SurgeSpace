@@ -210,17 +210,17 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    const padL = 40, padR = 90, padT = result && mode !== 'plain' ? 104 : 64, padB = 60 + bottomInset;
+    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, padT = result && mode !== 'plain' && size.w < 980 ? 96 : 58, padB = 36 + bottomInset;
     let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
-    view.current = { s, ox: x0 - (size.w - w * s) / 2 / s + (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
+    view.current = { s, ox: x0 - (size.w - w * s) / 2 / s - (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
   }, [geo.bounds, size.w, size.h, net.nodes.length, result, mode, bottomInset]);
   // fit when the model is replaced (fitKey), or the first time; not on every edit
   const userMoved = useRef(false);
   useEffect(() => { fit(); fitted.current = true; userMoved.current = false; }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // follow size changes until the user pans or zooms
-  useEffect(() => { if (!userMoved.current) fit(); }, [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!userMoved.current && size.h > 60) fit(); }, [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // contour lines of a node value
   const contourBy = vo.contour ?? 'none';
@@ -769,12 +769,18 @@ export function Canvas({
     };
     const showVals = opt.values !== 'none' && (net.nodes.length < 250 || geo.typical * s > 60);
     if (showIds || showVals) {
+      // the two ends of a pump or valve drawn close together belong to its symbol: its own name is enough there
+      const ends = new Set<string>();
+      for (const l of [...net.pumps, ...net.valves]) {
+        const a = geo.pos.get(l.from), b = geo.pos.get(l.to);
+        if (a && b && Math.hypot(X(a.x) - X(b.x), Y(a.y) - Y(b.y)) < 60) for (const id of [l.from, l.to]) if (/^J-\d+$/.test(id)) ends.add(id);
+      }
       for (const n of net.nodes) {
         const p = geo.pos.get(n.id)!;
         const x = X(p.x), y = Y(p.y);
         if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
         const dev = n.kind === 'reservoir' ? 14 : 7;
-        if (showIds || sel('node', n.id)) pill(n.label ? `${n.id} · ${n.label}` : n.id, x + dev, y + 15, sel('node', n.id) ? theme.sel : theme.muted, sel('node', n.id));
+        if ((showIds && !ends.has(n.id)) || sel('node', n.id)) pill(n.label ? `${n.id} · ${n.label}` : n.id, x + dev, y + 15, sel('node', n.id) ? theme.sel : theme.muted, sel('node', n.id));
         const val = showVals ? nodeVal(n) : null;
         if (val) pill(val, x + dev, y + 28, theme.cyan);
       }
@@ -975,7 +981,9 @@ export function Canvas({
         // a source dropped on a junction turns that junction into the source
         const n0 = net.nodes.find((x) => x.id === hit.ref.id);
         if ((t === 'reservoir' || t === 'levelSource') && n0 && n0.kind !== 'reservoir') {
-          onEdit((n) => nodeToSource(n, hit.ref.id, t), [hit.ref], `Make ${hit.ref.id} a ${info.name.toLowerCase()}`);
+          let nid = hit.ref.id;
+          onEdit((n) => { const r = nodeToSource(n, hit.ref.id, t); nid = r.id; return r.net; }, undefined, `Make ${hit.ref.id} a ${info.name.toLowerCase()}`);
+          setTimeout(() => onSelect([{ type: 'node', id: nid }]), 0);
           return;
         }
         onSelect([hit.ref]); return;

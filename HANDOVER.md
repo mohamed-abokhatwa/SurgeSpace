@@ -162,6 +162,19 @@ and a local server, not live accounts; the v3 Store release has not been made (`
   reverted: it changed the cavity results (26 → 49 L on the rising main). A better fix is a time-step choice that
   tolerates short odd pieces (interpolation in those pipes only).
 
+## 1i. First-use review: results view and drawing (23 Dec 2026)
+From the owner's own session on the Mac (five comments with photos), replayed step by step in `tests/ui-draw.mjs`.
+- Drawing: the start card shows only with the Select tool; after the first source the Pipe tool is picked; ribbon lists
+  are drawn in a portal (`RibbonDrop`, `.rpop`) because `.ribbon-scroll` clips; `matchName` (edit.ts) renames automatic
+  names when a node changes kind (J-n ↔ R-n) and `uniqueId` returns the first free number.
+- Runs: `loads` ref counts opened models, so a run that ends after another model was opened is dropped (it used to give
+  a blank model the example's results). Run with no operation opens the `whatHappens` dialog.
+- Results: splitter and three layouts (`split`, `dock`), transport bar as its own row, `Fill` gives a chart its height,
+  `ProfileView` head/pressure with call-outs and limit overlays, `PointHistory` beside it, `Chart` legend toggles and
+  drag zoom, playback stops at `trace.fEnd`. The route is automatic until the user picks one (`routeByHand`).
+- Checks: vapour pressure is named as such (`atVapour`), and a pump running beyond the end of its curve is a warning.
+- Frames kept: 4000 up to 30 pipes (1500 before), so short pulses show in the histories.
+
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
 first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:

@@ -21,11 +21,9 @@ export const DEFAULTS: ElementDefaults = { pipeDiameter: 0.3, pipeRoughness: 0.1
 const allIds = (net: Network) => new Set([...net.nodes.map((n) => n.id), ...net.pipes.map((p) => p.id), ...net.pumps.map((p) => p.id), ...net.valves.map((v) => v.id)]);
 /** First free id like J-12 (numbers continue after the highest one in use). */
 export function uniqueId(net: Network, prefix: string): string {
+  // the first free number, so the number of a deleted or converted element is used again
   const ids = allIds(net);
-  let max = 0;
-  const re = new RegExp(`^${prefix.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(\\d+)$`);
-  ids.forEach((id) => { const m = id.match(re); if (m) max = Math.max(max, +m[1]); });
-  let k = max + 1;
+  let k = 1;
   while (ids.has(`${prefix}${k}`)) k++;
   return `${prefix}${k}`;
 }
@@ -229,11 +227,23 @@ export function placeLinkStandalone(net: Network, q: XY, kind: ElementKind, gap:
 }
 
 /** A fixed- or varying-level source put on a junction turns the junction into the source (its pipes stay). */
-export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource'): Network {
-  return { ...net, nodes: net.nodes.map((x) => (x.id !== nodeId || x.kind === 'reservoir' ? x : {
-    id: x.id, kind: 'reservoir', x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}),
+export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource'): { net: Network; id: string } {
+  const n = { ...net, nodes: net.nodes.map((x) => (x.id !== nodeId || x.kind === 'reservoir' ? x : {
+    id: x.id, kind: 'reservoir' as const, x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}),
     ...(kind === 'levelSource' ? { headSchedule: { mode: 'sine' as const, amplitude: 1, period: 30, phase: 0 } } : {}),
   })) };
+  return matchName(n, nodeId);
+}
+
+/** A node that changed kind takes a name of its new kind (junction J-11 made a source becomes R-2, and J-11 is free
+ *  again). Only automatic names change: a name the user gave (PS-D, TANK) stays. */
+export function matchName(net: Network, nodeId: string): { net: Network; id: string } {
+  const n = net.nodes.find((x) => x.id === nodeId);
+  const want = n?.kind === 'reservoir' ? 'R-' : 'J-', other = want === 'R-' ? /^J-\d+$/ : /^R-\d+$/;
+  if (!n || !other.test(nodeId)) return { net, id: nodeId };
+  const id = uniqueId(net, want);
+  const r = renameElement(net, 'node', nodeId, id);
+  return r.ok ? { net: r.net, id } : { net, id: nodeId };
 }
 
 /** Delete elements; deleting a node removes the pipes, pumps and valves connected to it. */

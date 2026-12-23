@@ -10,7 +10,7 @@ import { DeviceEditors, DeviceDatalists } from './DeviceEditors';
 import { CheckValveEditor, PairsField, ValveLinkEditor } from './ValveEditors';
 import { CurveEditor } from './CurveEditor';
 import { EL, nodeDevices, nodeKind, valveKind } from '../app/elements';
-import { pipeLengthFromDrawing, renameElement, reversePipe, type ElRef } from '../app/edit';
+import { matchName, pipeLengthFromDrawing, renameElement, reversePipe, type ElRef } from '../app/edit';
 import { fmtQ, unitOf, useUnits, type Quantity } from '../app/units';
 import { DEFAULT_FLUID, PIPE_MATERIALS, waveSpeed } from '../app/catalogues';
 import { ElIcon } from './Icons';
@@ -122,8 +122,11 @@ export function Properties({ net, setNet, selected, result, onSelect, fails = 0,
           <label className="field" style={{ marginTop: 8 }}><span>Type</span>
             <select value={n.kind === 'reservoir' ? (n.headSchedule ? 'levelSource' : 'reservoir') : 'junction'} onChange={(e) => {
               const v = e.target.value;
-              if (v === 'junction') set({ kind: 'junction', headSchedule: undefined, demand: n.demand ?? 0 });
-              else set({ kind: 'reservoir', head: n.head ?? n.elev + 5, headSchedule: v === 'levelSource' ? n.headSchedule ?? { mode: 'sine', amplitude: 1, period: 30, phase: 0 } : undefined });
+              const patch: Partial<NetNode> = v === 'junction' ? { kind: 'junction', headSchedule: undefined, demand: n.demand ?? 0 }
+                : { kind: 'reservoir', head: n.head ?? n.elev + 5, headSchedule: v === 'levelSource' ? n.headSchedule ?? { mode: 'sine', amplitude: 1, period: 30, phase: 0 } : undefined };
+              let nid = n.id;
+              setNet((m) => { const r = matchName({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, ...patch } : x)) }, n.id); nid = r.id; return r.net; }, 'Node type');
+              if (nid !== n.id) renamed(nid);
             }}>
               <option value="junction">Junction</option>
               <option value="reservoir">Fixed-level source</option>

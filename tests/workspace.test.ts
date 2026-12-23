@@ -175,7 +175,18 @@ const maxOf = (r: ReturnType<typeof runTransient>) => Math.max(...Object.values(
   const sa = placeLinkStandalone(net, { x: 500, y: 500 }, 'pump', 10);
   const pp = sa.net.pumps.find((x) => x.id === sa.id)!;
   t('a pump on its own gets an inlet and an outlet node, no pipes', pp.from !== pp.to && sa.net.nodes.length === net.nodes.length + 2 && sa.net.pipes.length === net.pipes.length);
-  const src = nodeToSource(net, 'CH3800', 'reservoir');
+  const { net: src, id: keep } = nodeToSource(net, 'CH3800', 'reservoir');
+  t('a name the user gave stays when a junction becomes a source', keep === 'CH3800');
+  {
+    let m: Network = { ...net, nodes: [], pipes: [], pumps: [], valves: [] };
+    const ids: string[] = [];
+    m = addNode(m, { x: 0, y: 0 }, 'reservoir').net;
+    for (let k = 1; k <= 4; k++) { const r = addNode(m, { x: k * 50, y: 0 }, 'junction'); m = r.net; ids.push(r.id); }
+    for (let k = 0; k < 4; k++) m = addPipe(m, k ? ids[k - 1] : 'R-1', ids[k]).net;
+    const mid = nodeToSource(m, 'J-2', 'reservoir');
+    t('a junction made a source takes a source name, and its pipes follow', mid.id === 'R-2' && mid.net.pipes.some((p) => p.to === 'R-2') && mid.net.pipes.some((p) => p.from === 'R-2') && !mid.net.nodes.some((x) => x.id === 'J-2'));
+    t('the number it leaves is used by the next junction', addNode(mid.net, { x: 9, y: 9 }, 'junction').id === 'J-2');
+  }
   const c = src.nodes.find((x) => x.id === 'CH3800')!;
   t('a source dropped on a junction makes it a source with water above its bottom', c.kind === 'reservoir' && c.head! > c.elev && src.pipes.length === net.pipes.length);
 }

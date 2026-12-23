@@ -11,11 +11,13 @@ follows the order of a typical study.
 | Title bar | The logo (back to the start page), the menus (File opens the file screen), Save, Undo and Redo, the project name, Autopilot, the command search (Ctrl+K), the Copilot and the licence |
 | Stage row | The five stages of a study: **Build · Operate · Run & Results · Protect · Report**, each ticked when done, with the next step on the right (for example "2 checks fail → Protect") |
 | Ribbon | The tools of the stage, large buttons for the main ones, short lists for related ones (Sources ▾, Valves ▾, More ▾), and **Run surge** always on the right |
-| Left pane | **Explorer** (every element by type), **Operations** (what happens in the surge run), **Library** (saved element types) |
+| Left pane | **Explorer** (every element by type), **Operations** (what happens in the surge run), **Library** (saved element types). It folds to a strip while the results show on a laptop; ‹ folds it, › opens it |
 | Results summary | After a run: highest and lowest pressure, vapour cavities, slams and design checks, each green, amber or red; click one to see it on the drawing |
-| Drawing | The network on a grid, a background picture or a street/satellite map; results coloured on the pipes; the legend in the tool row; the playback bar along the bottom |
+| Drawing | The network on a grid, a background picture or a street/satellite map; results coloured on the pipes; the legend in the tool row |
+| Splitter | Drag the bar between the drawing and the charts to share the height; double-click to reset. The three buttons at the right of the tabs show the drawing only, both, or the charts only |
+| Playback bar | Along the bottom once there are results: play, the time, the rise and drop of the whole system over time (click anywhere to go there), the highest rise and the deepest drop with their times, and the speed (Auto plays the active part of the run in about 20 s) |
 | Right pane | **Properties** of the selected elements (with nothing selected: where the project stands, each step a link), **Copilot** (AI) |
-| Results dock | The tabs of the stage: Build (data sheets, long section), Operate (cases, daily operation, live data), Run & Results (charts, checks, tables, cases), Protect (protection sizing, checks, uncertainty, cases), Report. Charts holds the long section, the waterfall and the time histories; the run log opens from the status bar |
+| Results dock | The tabs of the stage: Build (data sheets, long section), Operate (cases, daily operation, live data), Run & Results (long section, waterfall, time histories, checks, tables, cases), Protect (protection sizing, checks, uncertainty, cases), Report. Each stage opens on the tab last used there; the run log opens from the status bar |
 
 Colours: orange marks only the main action (Run) and the active stage; blue is selection; green, amber and red mean
 pass, warning and fail. On the drawing, pressure runs from light to dark blue up to 90 % of the pipe class, amber to
@@ -155,7 +157,20 @@ in the Surge view: the head moves along the long section, the peak and the lowes
 travel (the final maximum and minimum heads appear when the playback reaches the end), and the graphs draw each
 history up to the present moment. In the envelope views (Max, Min) the results sweep along the pipes; vapour
 cavities show as bubbles on the drawing; moving the mouse over the long section marks the same point on the
-drawing and the other way round. Profile → Waterfall (3D) stacks the pressure along the route over time. File →
+drawing and the other way round.
+
+The **long section** shows the head, or the pressure (switch at its top right). Red along the pipe marks where the
+pressure falls below the limit, purple where it passes the pipe class; the highest and lowest points are labelled.
+Beside it, **Pressure over time** shows one point: the lowest-pressure point at first, then any point you click on
+the section. Click a name in the legend to hide or show that line, drag across a chart to zoom in, double-click to
+zoom out. Run on a model with no operation asks what happens in the run (power failure, a valve closing, something
+else, or the steady state only).
+
+A lowest pressure of about **−10.1 m** is the vapour pressure: almost a full vacuum, at which water boils at 20 °C at
+sea level. Pressure cannot fall below it, so many different faults end at the same number. The checks say how large
+the vapour cavities became; small bubbles do little harm, but the pipe is at its limit there and needs protection.
+
+The Waterfall tab stacks the pressure along the route over time. File →
 Export surge animation (video) records about 20 seconds of the animation as a WebM film. In Daily operation, Play
 the day colours the drawing hour by hour with the tank levels.
 

@@ -46,13 +46,14 @@ try {
   t('run screen shows the stages, then clears', rs === 1);
   // a run started by the user plays out from t = 0: the long section shows the building envelope, not the final one
   t('after a run the results stage opens with the summary', (await p.locator('.stage.on').textContent()).includes('Run & Results') && (await p.locator('.kpis .kpi').count()) === 5);
-  await p.locator('.dtab', { hasText: 'Charts' }).first().click();
   await p.waitForTimeout(1500);
+  t('the long section and the pressure over time are open after a run', (await p.locator('.dtab.on', { hasText: 'Long section' }).count()) === 1 && (await p.locator('.duo-b .chart-svg').count()) === 1);
   const legend = await p.locator('.dock .chart-legend, .chart-legend').first().textContent().catch(() => '') ?? '';
   const playing = await p.locator('.timeline, .tl').first().textContent().catch(() => '');
   t('after a run the surge plays from the start, building up', /Peak so far/.test(legend) && !/Maximum head/.test(legend), `${legend.slice(0, 120)} | ${String(playing).slice(0, 40)}`);
   // the pump curve is a table with a live chart
   await p.locator('.ptab', { hasText: 'Properties' }).first().click().catch(() => {});
+  if (await p.locator('.unfold').count()) await p.locator('.unfold').click(); // folded to a strip while results show on a laptop
   await p.locator('.explorer').getByText('Pumps', { exact: true }).click();
   await p.locator('.explorer').getByText('PU1', { exact: true }).first().click(); await p.waitForTimeout(300);
   const rows = await p.locator('.props .curve-tbl tbody tr').count();
@@ -61,10 +62,9 @@ try {
   const pts = await p.locator('.props .curve-chart .cv-pt').count();
   t('pump curve editor: three rows, editable, drawn on its chart', rows === 3 && pts === 3, `${rows} rows, ${pts} points`);
   await p.locator('.props .curve-tbl input[data-c="1-1"]').fill('74'); await p.keyboard.press('Tab');
-  await p.locator('.dtab', { hasText: 'Charts' }).first().click();
-  await p.locator('.seg-btn', { hasText: 'Waterfall' }).click(); await p.waitForTimeout(400);
+  await p.locator('.dtab', { hasText: 'Waterfall' }).click(); await p.waitForTimeout(400);
   t('waterfall (3D) view draws', (await p.locator('.waterfall canvas').count()) === 1);
-  await p.locator('.seg-btn', { hasText: 'Long section' }).click();
+  await p.locator('.dtab', { hasText: 'Long section' }).click();
   for (const m of ['File', 'Edit', 'View', 'Model', 'Analysis', 'Results', 'Tools', 'AI', 'Help']) {
     await p.locator('.menu-btn', { hasText: new RegExp(`^${m}$`) }).click();
     const n = await p.locator('.menu-item').count();
@@ -80,9 +80,10 @@ try {
     seen.push(`${(await p.locator('.stage.on .stage-l').textContent()).trim()}: ${await p.locator('.ribbon .rb, .ribbon .rs').count()} tools, ${n} tabs`);
   }
   t('each stage has its own tools and results tabs', seen.length === 5 && seen.every((x) => !/ 0 tools/.test(x)), seen.join(' | '));
-  await p.locator('.seg-btn', { hasText: 'Time histories' }).first().click().catch(() => {});
+  await p.locator('.dtab', { hasText: 'Time histories' }).first().click().catch(() => {});
   await p.locator('.statusbar .sb-btn', { hasText: /Run OK|Changed since run/ }).click().catch(() => {}); await p.waitForTimeout(150);
   t('the run log opens from the status bar', (await p.locator('.dtab.on', { hasText: 'Run log' }).count()) === 1);
+  if (await p.locator('.unfold').count()) await p.locator('.unfold').click();
   for (const tab of ['Operations', 'Library', 'Explorer']) { await p.locator('.ptab', { hasText: tab }).first().click(); await p.waitForTimeout(100); }
   await p.locator('.ptab', { hasText: 'Copilot' }).click(); await p.waitForTimeout(150);
   t('dock tabs and panes open', !errs.length, errs.join(' | '));

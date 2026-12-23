@@ -105,7 +105,10 @@ export function defaultRoute(net: Network): [string, string] {
   const { dist } = dijkstra(net, start);
   let far = start, farD = -1;
   for (const [id, d] of dist) if (id !== start && d > farD) { farD = d; far = id; }
-  return [start, far];
+  // a main usually ends at another source or tank: prefer the farthest one unless it is close by
+  let res = '', resD = -1;
+  for (const n of net.nodes) { const d = dist.get(n.id); if (n.kind === 'reservoir' && n.id !== start && d !== undefined && d > resD) { resD = d; res = n.id; } }
+  return [start, res && resD > 0.5 * farD ? res : far];
 }
 
 export function download(name: string, text: string, type = 'text/plain') {

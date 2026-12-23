@@ -2,12 +2,13 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis';
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
-import { defaultSettings, type Network } from './engine/types';
+import { allEvents, defaultSettings, type Network } from './engine/types';
 import { call, cancelAll } from './ui/client';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
-import { Timeline } from './ui/Timeline';
+import { Timeline, surgeTrace } from './ui/Timeline';
+import { Fill } from './ui/Chart';
 import { ChecksView, ProtectionPanel } from './ui/panels';
-import { ProfileView } from './ui/ProfileView';
+import { PointHistory, ProfileView, type PipePoint } from './ui/ProfileView';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
 import { initLicence, planLabel } from './license/licence';
 import { canTestAirValves } from './license/core';
@@ -115,7 +116,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = null | 'background' | 'import' | 'report' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
+type Dialog = 'whatHappens' | null | 'background' | 'import' | 'report' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const Logo = () => (
   <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
@@ -141,6 +142,7 @@ export default function App() {
   netRef.current = net;
   const [stale, setStale] = useState(true);
   const isExample = useRef(true);
+  const loads = useRef(0); // counts the models opened, so a run of the previous one cannot report into this one
   // ── undo / redo: snapshots; quick edits with the same label are merged into one step ──
   const past = useRef<Network[]>([]);
   const future = useRef<Network[]>([]);
@@ -200,9 +202,13 @@ export default function App() {
   const [framePos, setFramePos] = useState(0);
   const [flowDashes, setFlowDashes] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
+  const [wholeRun, setWholeRun] = useState(false);
+  const routeByHand = useRef(false);
+  const [split, setSplit] = useState(() => { const v = Number(readLS('surgespace.split')); return v > 0.15 && v < 0.85 ? v : 0.58; });
   const playingRef = useRef(false);
   playingRef.current = playing;
-  const [speed, setSpeed] = useState(1);
+  const [speedSel, setSpeed] = useState(0); // 0 = chosen so the surge plays in about 20 s
   const [selected, setSelected] = useState<ElRef[]>([]);
   const [route, setRoute] = useState<[string, string]>(() => defaultRoute(net));
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
@@ -240,6 +246,14 @@ export default function App() {
   const ai = useAI();
   useEffect(() => { void initAITransport(); }, []);
   useEffect(() => { const f = (e: Event) => setToast((e as CustomEvent<string[]>).detail); window.addEventListener('surgespace-toast', f); return () => window.removeEventListener('surgespace-toast', f); }, []);
+  // notes leave by themselves after a while (errors stay until closed); the run log keeps them
+  useEffect(() => { if (!toast || /to fix|cannot|failed|error/i.test(toast.join(' '))) return; const t = setTimeout(() => setToast(null), 14000); return () => clearTimeout(t); }, [toast]);
+  // on a laptop the results need the width: the left pane folds to a strip there, and comes back for drawing
+  const folded = useRef(false);
+  useEffect(() => {
+    if (stage === 'results' && showLeft && window.innerWidth < 1600) { folded.current = true; setShowLeft(false); }
+    else if ((stage === 'build' || stage === 'operate') && folded.current) { folded.current = false; setShowLeft(true); }
+  }, [stage]); // eslint-disable-line react-hooks/exhaustive-deps
   // the last run and the model it was made for (the copilot only reads results that match the current model)
   const lastRun = useRef<{ out: RunOutput; net: Network } | null>(null);
   // copilot conversation: kept outside the model (so it never makes results look out of date) and saved with it
@@ -271,6 +285,10 @@ export default function App() {
       if (strict) throw new Error(`The model has ${errs.length} error(s) to fix first: ${errs.slice(0, 8).map((e) => `${e.title}${e.detail ? ` (${e.detail})` : ''}`).join('; ')}`);
       setToast([`The model has ${errs.length} error${errs.length > 1 ? 's' : ''} to fix first:`, ...errs.slice(0, 5).map((e) => e.title), 'Open Analysis → Model Health Check for the full list.']); return;
     }
+    // with nothing happening there is no surge to see: ask what the run is for
+    if (play && !allEvents(n).length && (n.pumps.length || n.valves.length)) { setDialog('whatHappens'); return; }
+    const model = loads.current;
+    const gone = () => model !== loads.current; // another model was opened while this one was running
     setBusy('Running…');
     setPlaying(false);
     const t0 = performance.now();
@@ -278,6 +296,7 @@ export default function App() {
     let lastP = 0;
     try {
       const out = await call<{ result: TransientResult; checks: Check[] }>({ type: 'run', net: n }, (m, d) => {
+        if (gone()) return;
         setBusy(m);
         if (!d) return;
         const tNowP = performance.now();
@@ -285,17 +304,19 @@ export default function App() {
         lastP = tNowP;
         setRunProg((p) => ({ ...(p ?? { t0 }), ...d }));
       });
+      if (gone()) return;
       setRunProg((p) => (p ? { ...p, stage: 'done', elapsed: (performance.now() - t0) / 1000 } : p));
       setTimeout(() => setRunProg((p) => (p?.stage === 'done' ? null : p)), 750);
       lastRun.current = { out, net: n };
       setResult(out.result);
       setChecks(out.checks);
       setUnc(null);
-      setStale(false);
+      setStale(netRef.current !== n);
       setFramePos(0);
+      setPin(null); setWholeRun(false);
       if (play) {
         // a run started by the user plays out from t = 0, so the surge is seen building up wave by wave
-        setMode('surge'); setFlowDashes(true);
+        setMode('surge'); setFlowDashes(true); setBottom((b) => (b === 'graphs' ? b : 'profile')); setDock((d) => (d === 'min' ? 'normal' : d));
         setTimeout(() => { setFramePos(0); setPlaying(true); }, 800);
       } else setMode((m) => (m === 'plain' ? 'max' : m));
       setGraphs((g) => {
@@ -309,16 +330,20 @@ export default function App() {
       if (!strict) setStage('results');
       return out;
     } catch (e) {
+      if (gone() && !strict) return;
       setRunProg(null);
       if (strict) throw e;
       setToast([(e as Error).message]);
     } finally {
-      setBusy(null);
+      if (!gone()) setBusy(null);
     }
   }, []);
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; run(); } }, [run]);
 
+  const trace = useMemo(() => (result ? surgeTrace(result) : null), [result]);
+  const fEnd = result && trace ? (wholeRun ? result.times.length - 1 : trace.fEnd) : 0;
+  const speed = speedSel || (result ? [0.25, 0.5, 1, 2, 4, 8, 16].reduce((a, b) => (Math.abs(Math.log(result.times[fEnd] / 20 / b)) < Math.abs(Math.log(result.times[fEnd] / 20 / a)) ? b : a), 1) : 1);
   useEffect(() => {
     if (!playing || !result) return;
     let raf = 0, last = performance.now();
@@ -326,14 +351,16 @@ export default function App() {
     const tick = (now: number) => {
       const adv = (((now - last) / 1000) * speed) / frameDt;
       last = now;
-      setFramePos((f) => { const nf = f + adv; if (nf >= T.length - 1) { setPlaying(false); return T.length - 1; } return nf; });
+      setFramePos((f) => { const nf = f + adv; if (nf >= fEnd) { setPlaying(false); return T.length - 1; } return nf; });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, result, speed]);
+  }, [playing, result, speed, fEnd]);
 
   const load = (n: Network, notes: string[] = [], example = false, how: RecentEntry['how'] = 'opened') => {
+    loads.current++;
+    setBusy(null); setRunProg(null); setPlaying(false); setPin(null); routeByHand.current = false;
     isExample.current = example;
     setHome(false);
     if (!example) void addRecent(n, how);
@@ -363,7 +390,7 @@ export default function App() {
   // keep the profile route valid as nodes are added, renamed or deleted
   useEffect(() => {
     const ids = new Set(net.nodes.map((n) => n.id));
-    if (!ids.has(route[0]) || !ids.has(route[1]) || route[0] === route[1]) { const d = defaultRoute(net); if (d[0] !== route[0] || d[1] !== route[1]) setRoute(d); }
+    if (!routeByHand.current || !ids.has(route[0]) || !ids.has(route[1]) || route[0] === route[1]) { const d = defaultRoute(net); if (d[0] !== route[0] || d[1] !== route[1]) setRoute(d); }
   }, [net.nodes, net.pipes]); // eslint-disable-line react-hooks/exhaustive-deps
   const routeSet = useMemo(() => {
     const p = findPath(net, route[0], route[1]);
@@ -383,7 +410,12 @@ export default function App() {
       setGraphs((g) => (g.some((x) => x.ref.id === id) ? g : [...g.slice(-5), { ref: { type: 'node', id }, v: 'p' }]));
     }
   }, [result]);
-  const edit = useCallback((f: (n: Network) => Network, sel?: ElRef[], label?: string) => { setNet(f, label); if (sel) setSelected(sel); }, [setNet]);
+  const edit = useCallback((f: (n: Network) => Network, sel?: ElRef[], label?: string) => {
+    const empty = !netRef.current.nodes.length;
+    setNet(f, label); if (sel) setSelected(sel);
+    // the first source is in place: the next thing to draw is the pipe from it
+    if (empty && netRef.current.nodes.length === 1 && netRef.current.nodes[0].kind === 'reservoir') setTool('pipe');
+  }, [setNet]);
 
   const doUncertainty = async () => {
     if (!allowed(lic.features.uncertainty, 'Uncertainty (worst-case) analysis is part of SurgeSpace Pro.')) return;
@@ -473,7 +505,9 @@ export default function App() {
     });
     i.click();
   };
-  const newProject = () => { load(blankModel()); setTool('pipe'); setToast(['New model. Draw with the Pipe tool: click to place junctions, Shift+click for bends. Add a Fixed-Level Source first.']); };
+  /** Set the operation chosen in the question before the run, then run. */
+  const runWith = (event: Network['event']) => { setDialog(null); setNet((n) => ({ ...n, event }), 'Operation'); void run(netRef.current, false, true); };
+  const newProject = () => { load(blankModel()); setStage('build'); setDock('min'); };
   // the surge animation on the drawing recorded as a WebM video (for reports and presentations)
   const [recording, setRecording] = useState(false);
   const recordVideo = async () => {
@@ -643,11 +677,13 @@ export default function App() {
     const tabs = DOCK_TABS[stage];
     if (bottom !== 'log' && !tabs.includes(bottom) && !(bottom === 'graphs' && tabs.includes('profile'))) setBottom(tabs[0]);
   }, [stage]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Move to a stage: its panels follow (the dock shows that stage's first tab unless the current one belongs to it). */
+  /** Move to a stage: its panels follow. The dock shows the tab last open in that stage, or the stage's first one. */
+  const tabOf = useRef<Partial<Record<Stage, BottomTab>>>({});
   const goStage = (st: Stage) => {
+    if (st === stage) return;
+    if (bottom !== 'log') tabOf.current[stage] = bottom;
     setStage(st);
-    const tabs = DOCK_TABS[st];
-    if (!tabs.includes(bottom) && !(bottom === 'graphs' && tabs.includes('profile'))) setBottom(tabs[0]);
+    setBottom(tabOf.current[st] ?? DOCK_TABS[st][0]);
     const l = LEFT_OF[st]; if (l) { setLeft(l); }
     if (dock === 'min' && st !== 'build') setDock('normal');
     if (st === 'build' && mode !== 'plain') { setMode('plain'); setPlaying(false); }
@@ -866,12 +902,11 @@ export default function App() {
     const key = (col: string, l: string) => <span key={l}><i style={{ background: col }} />{l}</span>;
     return (
       <div className="legend card">
-        <div className="legend-title">{mode === 'surge' ? `${tr('Change from steady')} · ${tNow.toFixed(2)} s` : mode === 'pressure' ? `${tr('Pressure')} · ${tNow.toFixed(2)} s` : mode === 'max' ? tr('Highest pressure') : mode === 'min' ? tr('Lowest pressure') : tr('Steady pressure')}</div>
+        <div className="legend-title">{mode === 'surge' ? tr('Change from steady') : mode === 'pressure' ? `${tr('Pressure')} · ${tNow.toFixed(2)} s` : mode === 'max' ? tr('Highest pressure') : mode === 'min' ? tr('Lowest pressure') : tr('Steady pressure')}</div>
         {mode === 'surge' ? (
           <>
             <div className="surge-bar" />
-            <div className="lg-ticks"><span>−{fmtQ(sScale, 'head', 0, units)}</span><span>0</span><span>+{fmtQ(sScale, 'head', 0, units)}</span></div>
-            <div className="lg-keys"><span>{tr('blue = drop · orange = rise')}</span></div>
+            <div className="lg-ticks"><span>{tr('drop')} −{fmtQ(sScale, 'head', 0, units)}</span><span>{tr('rise')} +{fmtQ(sScale, 'head', 0, units)}</span></div>
           </>
         ) : (
           <>
@@ -895,6 +930,12 @@ export default function App() {
   const showKpis = (stage === 'results' || stage === 'protect' || stage === 'report') && !!result;
   const kpi = useMemo(() => (result ? resultKpis(net, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What to do next, in the title bar: run, fix what fails, or report. */
+  const centerRef = useRef<HTMLElement>(null);
+  const transport = !!result && stage !== 'build' && net.pipes.length > 0;
+  // charts get most of the height once there are results; while drawing, the drawing does
+  const splitNow = stage === 'build' || stage === 'operate' ? Math.min(split, 0.42) : split;
+  const keepSplit = (v: number) => { const c = Math.max(0.2, Math.min(0.8, v)); setSplit(c); writeLS('surgespace.split', c.toFixed(3)); };
+  const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null;
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
     : !net.pipes.length ? { label: tr('Start: draw the network'), go: () => { goStage('build'); pickTool(net.nodes.some((x) => x.kind === 'reservoir') ? 'pipe' : 'reservoir'); }, tone: 'go' }
     : !result ? { label: `${tr('Next')}: ${tr('run the surge')}`, go: () => void run(undefined, false, true), tone: 'go' }
@@ -903,7 +944,7 @@ export default function App() {
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
-  const bodyCols = `${showLeft ? '264px' : '0px'} minmax(0, 1fr) ${showRight ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
+  const bodyCols = `${showLeft ? '264px' : '30px'} minmax(0, 1fr) ${showRight ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
   return (
     <div className="app2">
@@ -943,7 +984,7 @@ export default function App() {
       <div className="stagebar">
         <nav className="stages" aria-label={tr('Stages')}>
           {STAGES.map(([k, l], i) => {
-            const done = k === 'build' ? net.pipes.length > 0 : k === 'operate' ? net.event.kind !== 'none' : k === 'results' ? !!result && !stale : k === 'protect' ? !!result && !stale && !fails : false;
+            const done = k === 'build' ? net.pipes.length > 0 : k === 'operate' ? net.event.kind !== 'none' : k === 'results' ? !!result && !stale && net.pipes.length > 0 : k === 'protect' ? !!result && !stale && !fails && net.pipes.length > 0 : false;
             return (
               <button key={k} className={`stage ${stage === k ? 'on' : ''} ${done ? 'done' : ''}`} onClick={() => goStage(k)} aria-current={stage === k ? 'step' : undefined}>
                 <span className="stage-n">{done && stage !== k ? '✓' : i + 1}</span><span className="stage-l">{tr(l)}</span>
@@ -1069,12 +1110,14 @@ export default function App() {
       </div>
 
       <div className="body" style={{ gridTemplateColumns: bodyCols }}>
-        <aside className="pane left" aria-hidden={!showLeft}>
+        <aside className={`pane left ${showLeft ? '' : 'folded'}`}>
+          {!showLeft && <button className="unfold" onClick={() => { folded.current = false; setShowLeft(true); }} title={tr('Show the Explorer')}><i aria-hidden="true">›</i><span>{tr('Explorer')}</span></button>}
           {showLeft && <>
             <div className="pane-tabs">
               <button className={`ptab ${left === 'explorer' ? 'on' : ''}`} onClick={() => setLeft('explorer')}>{tr('Explorer')}</button>
               <button className={`ptab ${left === 'operations' ? 'on' : ''}`} onClick={() => setLeft('operations')}>{tr('Operations')}{net.event.kind !== 'none' ? <span className="badge">{1 + (net.extraEvents?.length ?? 0)}</span> : null}</button>
               <button className={`ptab ${left === 'library' ? 'on' : ''}`} onClick={() => setLeft('library')}>{tr('Library')}</button>
+              <button className="fold" onClick={() => { folded.current = false; setShowLeft(false); }} title={tr('Fold this pane')} aria-label={tr('Fold this pane')}>‹</button>
             </div>
             <div className="pane-body">
               {left === 'explorer' && <Explorer net={net} selected={selected} onSelect={select} />}
@@ -1084,23 +1127,23 @@ export default function App() {
           </>}
         </aside>
 
-        <section className="center" style={{ gridTemplateRows: `${showKpis ? 'auto ' : ''}${dock === 'max' ? 'minmax(200px, 38%) minmax(0, 1fr)' : dock === 'min' ? 'minmax(0, 1fr) 34px' : 'minmax(260px, 1fr) minmax(240px, 40%)'}` }}>
+        <section className="center" ref={centerRef} style={{ gridTemplateRows: `${showKpis ? 'auto ' : ''}${dock === 'max' ? '0 0 minmax(0, 1fr)' : dock === 'min' ? 'minmax(0, 1fr) 0 36px' : `minmax(120px, ${1 - splitNow}fr) 7px minmax(150px, ${splitNow}fr)`}${transport ? ' auto' : ''}` }}>
           {showKpis && kpi && (
             <div className="kpis" role="list" aria-label={tr('Results summary')}>
               <button role="listitem" className={`kpi ${kpi.maxRatio > 1 ? 'bad' : kpi.maxRatio > 0.9 ? 'warn' : 'good'}`} onClick={() => { setSelected(kpi.maxPipe ? [{ type: 'pipe', id: kpi.maxPipe }] : []); setMode('max'); setPlaying(false); }}>
                 <span className="kpi-l">{tr('Highest pressure')}</span>
-                <b>{fmtQ(kpi.maxP, 'pressureHead', 1, units)}</b>
-                <span className="kpi-s">{Math.round(kpi.maxRatio * 100)} % {tr('of pipe class')}{kpi.maxPipe ? ` · ${kpi.maxPipe}` : ''}</span>
+                <b dir="ltr">{fmtQ(kpi.maxP, 'pressureHead', 1, units)}</b>
+                <span className="kpi-s">{Math.round(kpi.maxRatio * 100)} % {tr('of class')}{kpi.maxPipe && <span className="kpi-at"> · {kpi.maxPipe}</span>}</span>
               </button>
               <button role="listitem" className={`kpi ${kpi.minP < kpi.minLimit ? 'bad' : 'good'}`} onClick={() => { setSelected(kpi.minPipe ? [{ type: 'pipe', id: kpi.minPipe }] : []); setMode('min'); setPlaying(false); }}>
                 <span className="kpi-l">{tr('Lowest pressure')}</span>
-                <b>{fmtQ(kpi.minP, 'pressureHead', 1, units)}</b>
-                <span className="kpi-s">{tr('limit')} {fmtQ(kpi.minLimit, 'pressureHead', 1, units)}{kpi.minPipe ? ` · ${kpi.minPipe}` : ''}</span>
+                <b dir="ltr">{fmtQ(kpi.minP, 'pressureHead', 1, units)}</b>
+                <span className="kpi-s" title={kpi.vapour ? tr('The vapour pressure: the water starts to boil, so the pressure cannot fall any lower') : undefined}>{kpi.vapour ? tr('water boils') : <>{tr('limit')} <bdi dir="ltr">{fmtQ(kpi.minLimit, 'pressureHead', 1, units)}</bdi></>}{kpi.minPipe && <span className="kpi-at"> · {kpi.minPipe}</span>}</span>
               </button>
-              <button role="listitem" className={`kpi ${kpi.cavities ? 'bad' : 'good'}`} onClick={() => { setSelected(kpi.cavityPipes.slice(0, 20).map((id) => ({ type: 'pipe' as const, id }))); setMode('min'); setPlaying(false); }}>
+              <button role="listitem" className={`kpi ${kpi.cavities ? 'bad' : kpi.vapour ? 'warn' : 'good'}`} onClick={() => { setSelected(kpi.cavityPipes.slice(0, 20).map((id) => ({ type: 'pipe' as const, id }))); setMode('min'); setPlaying(false); }}>
                 <span className="kpi-l">{tr('Vapour cavities')}</span>
                 <b>{kpi.cavities}</b>
-                <span className="kpi-s">{kpi.cavities ? `${tr('in')} ${kpi.cavityPipes.slice(0, 3).join(', ')}${kpi.cavityPipes.length > 3 ? '…' : ''}` : tr('none')}</span>
+                <span className="kpi-s">{kpi.cavities ? `${tr('in')} ${kpi.cavityPipes.slice(0, 3).join(', ')}${kpi.cavityPipes.length > 3 ? '…' : ''}` : kpi.vapour ? tr('only tiny bubbles') : tr('none')}</span>
               </button>
               <button role="listitem" className={`kpi ${kpi.slams ? 'warn' : 'good'}`} onClick={() => openTab('checks')}>
                 <span className="kpi-l">{tr('Slams')}</span>
@@ -1110,14 +1153,14 @@ export default function App() {
               <button role="listitem" className={`kpi ${kpi.fails ? 'bad' : 'good'}`} onClick={() => openTab('checks')}>
                 <span className="kpi-l">{tr('Design checks')}</span>
                 <b>{kpi.checksPass} / {kpi.checksTotal}</b>
-                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr(kpi.fails === 1 ? 'fails' : 'fail')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
+                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
               </button>
             </div>
           )}
           <div className="canvas-wrap">
             <Canvas net={net} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
               route={routeSet} flowDashes={flowDashes} playing={playing} sScale={sScale} tool={tool} onEdit={edit} view={viewOpts} defaults={defaults}
-              onCursor={setCursorW} fitKey={fitKey} bottomInset={result && dock !== 'max' && stage !== 'build' ? 64 : 0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
+              onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
             <div className="map-tools">
               <div className="seg" role="group" aria-label="Map view">
                 <button className={`seg-btn ${mode === 'plain' || !result ? 'on' : ''}`} onClick={() => { setMode('plain'); setPlaying(false); }}>Design</button>
@@ -1141,19 +1184,9 @@ export default function App() {
               <button className={`btn small ${viewOpts.snap ? 'on' : ''}`} title="Snap to grid" aria-pressed={viewOpts.snap} onClick={() => setViewOpts((v) => ({ ...v, snap: !v.snap }))}><Ic name="magnet" size={16} /></button>
               <button className={`btn small ${viewOpts.ids ? 'on' : ''}`} title="Element IDs" aria-pressed={viewOpts.ids} onClick={() => setViewOpts((v) => ({ ...v, ids: !v.ids }))}><Ic name="labels" size={16} /></button>
             </div>
-            {result && dock !== 'max' && stage !== 'build' && (
-              <div className="player card">
-                <button className="btn primary play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Space">{playing ? '❚❚' : '▶'}</button>
-                <Timeline net={net} result={result} framePos={framePos} onSeek={(f) => { setFramePos(f); setPlaying(false); if (!live) setMode('surge'); }} />
-                <span className="mono small" style={{ minWidth: 64, textAlign: 'right' }}>{tNow.toFixed(2)} s</span>
-                <select className="cell" style={{ width: 64 }} value={speed} onChange={(e) => setSpeed(+e.target.value)} aria-label="Playback speed">
-                  {[0.25, 0.5, 1, 2, 4, 8].map((s) => <option key={s} value={s}>{s}×</option>)}
-                </select>
-              </div>
-            )}
             {runProg && <RunScreen net={net} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
             {busy && !runProg && <div className="progress"><div className="card"><span className="spinner" />{busy}{(busy.includes('Sizing') || busy.includes('case') || busy.includes('Uncertainty')) && <button className="btn small" style={{ marginLeft: 10 }} onClick={() => { cancelAll(); setBusy(null); }}>Cancel</button>}</div></div>}
-            {!net.nodes.length && !busy && (
+            {!net.nodes.length && !busy && (tool === 'select' || tool === 'pan') && (
               <div className="empty-canvas card">
                 <b>Start drawing</b>
                 <p className="small muted">Place a <b>Fixed-Level Source</b> (R), then pick <b>Pipe</b> (P) and click from point to point. Click a pipe with a device tool to insert it. Or open an example or import a model.</p>
@@ -1166,9 +1199,19 @@ export default function App() {
             )}
           </div>
 
+          <div className="splitter" role="separator" aria-orientation="horizontal" aria-label={tr('Drag to resize the drawing and the charts')} title={tr('Drag to resize · double-click to reset')} tabIndex={0}
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { if (e.buttons !== 1 || !centerRef.current) return; const top = e.currentTarget.previousElementSibling!.getBoundingClientRect().top, bot = e.currentTarget.nextElementSibling!.getBoundingClientRect().bottom; keepSplit((bot - e.clientY) / Math.max(bot - top, 1)); }}
+            onDoubleClick={() => keepSplit(0.58)}
+            onKeyDown={(e) => { if (e.key === 'ArrowUp') keepSplit(splitNow + 0.04); if (e.key === 'ArrowDown') keepSplit(splitNow - 0.04); }}><i /></div>
+
           <div className="dock">
             <div className="dock-tabs">
               {DOCK_TABS[stage].map((k) => {
+                if (k === 'profile' && stage !== 'build') return [['section', 'Long section'], ['waterfall', 'Waterfall'], ['history', 'Time histories']].map(([v, name]) => {
+                  const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
+                  return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
+                });
                 const l = ({ profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`, protection: 'Protection sizing', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
                 return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(stage === 'build' && k === 'profile' ? 'Long section' : l)}</button>;
@@ -1178,9 +1221,9 @@ export default function App() {
               {bottom === 'profile' && dock !== 'min' && (
                 <div className="row small" style={{ gap: 6, paddingRight: 6 }}>
                   <span className="muted">Route</span>
-                  <select className="cell boxed" style={{ width: 110 }} value={route[0]} onChange={(e) => setRoute([e.target.value, route[1]])}>{nodeOpts}</select>
+                  <select className="cell boxed" style={{ width: 110 }} value={route[0]} aria-label="Route from" onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select>
                   <span>→</span>
-                  <select className="cell boxed" style={{ width: 110 }} value={route[1]} onChange={(e) => setRoute([route[0], e.target.value])}>{nodeOpts}</select>
+                  <select className="cell boxed" style={{ width: 110 }} value={route[1]} aria-label="Route to" onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select>
                   {caseRes.length > 1 && <select className="cell boxed" style={{ width: 150 }} value="" onChange={(e) => { const id = e.target.value; if (id) setOverlayIds((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id])); }} aria-label="Overlay cases" title="Show the envelopes of other cases on the profile (after Run all cases)">
                     <option value="">Overlay cases…</option>
                     {caseRes.filter((c) => c.id !== net.activeCase).map((c) => <option key={c.id} value={c.id}>{overlayIds.includes(c.id) ? '✓ ' : ''}{c.name}</option>)}
@@ -1189,7 +1232,7 @@ export default function App() {
                     const v = e.target.value;
                     if (v === '__save') { const name = `${route[0]} → ${route[1]}`; setNet((n) => ({ ...n, profiles: [...(n.profiles ?? []).filter((p) => p.name !== name), { name, path: [route[0], route[1]] }] }), 'Save profile'); }
                     else if (v.startsWith('__del:')) { const name = v.slice(6); setNet((n) => ({ ...n, profiles: (n.profiles ?? []).filter((p) => p.name !== name) }), 'Delete profile'); }
-                    else { const p = net.profiles?.find((x) => x.name === v); if (p) setRoute([p.path[0], p.path[p.path.length - 1]]); }
+                    else { const p = net.profiles?.find((x) => x.name === v); if (p) routeByHand.current = true; if (p) setRoute([p.path[0], p.path[p.path.length - 1]]); }
                   }} aria-label="Saved profiles">
                     <option value="">Saved profiles…</option>
                     {(net.profiles ?? []).map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
@@ -1198,11 +1241,16 @@ export default function App() {
                   </select>
                 </div>
               )}
-              <button className="btn ghost small icon" title={dock === 'max' ? 'Restore' : 'Enlarge'} onClick={() => setDock(dock === 'max' ? 'normal' : 'max')}>{dock === 'max' ? '▾' : '▴'}</button>
-              <button className="btn ghost small icon" title={dock === 'min' ? 'Show' : 'Hide'} onClick={() => setDock(dock === 'min' ? 'normal' : 'min')}>{dock === 'min' ? '▴' : '–'}</button>
+              <div className="layouts" role="group" aria-label={tr('Layout')}>
+                {([['min', 'Drawing only'], ['normal', 'Drawing and charts'], ['max', 'Charts only']] as const).map(([k, l]) => (
+                  <button key={k} className={dock === k ? 'on' : ''} title={tr(l)} aria-label={tr(l)} aria-pressed={dock === k} onClick={() => setDock(k)}>
+                    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />{k === 'normal' && <rect x="1.6" y="7" width="12.8" height="5.4" rx="1" fill="currentColor" />}{k === 'max' && <rect x="1.6" y="1.6" width="12.8" height="10.8" rx="1" fill="currentColor" />}</svg>
+                  </button>
+                ))}
+              </div>
             </div>
             {dock !== 'min' && (
-              <div className="dock-body">
+              <div className={`dock-body ${bottom === 'profile' && result ? 'fills' : ''}`}>
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} />}
                 {bottom === 'protection' && <div style={{ maxWidth: 620 }}><ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} /></div>}
@@ -1212,19 +1260,15 @@ export default function App() {
                   <>
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
-                        <div className="seg profile-seg" role="tablist" aria-label="Chart">
-                          <button className={`seg-btn ${profView === 'section' ? 'on' : ''}`} onClick={() => setProfView('section')}>{tr('Long section')}</button>
-                          <button className={`seg-btn ${profView === 'waterfall' ? 'on' : ''}`} onClick={() => setProfView('waterfall')}>{tr('Waterfall (3D)')}</button>
-                          <button className="seg-btn" onClick={() => openTab('graphs')}>{tr('Time histories')}</button>
-                        </div>
-                        {profView === 'section' ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={dock === 'max' ? 420 : 250} overlay={caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)} /> : <Waterfall net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} height={dock === 'max' ? 440 : 270} />}
+                        <Fill>{(h, w) => {
+                          const side = profView === 'section' && w > 700 && !!histAt;
+                          const main = profView === 'section'
+                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)} pin={side ? histAt : null} onPin={setPin} />
+                            : <Waterfall net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} height={Math.max(160, h - 34)} />;
+                          return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={net} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
+                        }}</Fill>
                       </div>
                     )}
-                    {bottom === 'graphs' && <div className="profile-wrap"><div className="seg profile-seg" role="tablist" aria-label="Chart">
-                      <button className="seg-btn" onClick={() => { setProfView('section'); openTab('profile'); }}>{tr('Long section')}</button>
-                      <button className="seg-btn" onClick={() => { setProfView('waterfall'); openTab('profile'); }}>{tr('Waterfall (3D)')}</button>
-                      <button className="seg-btn on">{tr('Time histories')}</button>
-                    </div></div>}
                     {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} building={playing} />}
                     {bottom === 'checks' && <ChecksView checks={checks} onFocus={(c) => { if (c.where?.pipe) setSelected([{ type: 'pipe', id: c.where.pipe }]); else if (c.where?.node) setSelected([{ type: 'node', id: c.where.node }]); setMode(c.title.toLowerCase().includes('minimum') || c.title.toLowerCase().includes('column') ? 'min' : 'max'); }} />}
                     {bottom === 'uncertainty' && (
@@ -1266,6 +1310,24 @@ export default function App() {
               </div>
             )}
           </div>
+          {transport && result && trace && (
+            <div className="player">
+              <button className="btn primary play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Space">{playing ? '❚❚' : '▶'}</button>
+              <div className="play-now"><b>{tNow.toFixed(2)} s</b><span>{tr('of')} {result.times[fEnd].toFixed(0)} s</span></div>
+              <Timeline net={net} result={result} trace={trace} fEnd={fEnd} framePos={framePos} onSeek={(f) => { setFramePos(f); setPlaying(false); if (!live) setMode('surge'); }} />
+              <div className="play-peaks">
+                <button className="up" title="Jump to the highest rise" onClick={() => { setFramePos(trace.fMax); setPlaying(false); if (!live) setMode('surge'); }}>▲ +{fmtQ(trace.rise[trace.fMax], 'head', 1, units)} <span>{result.times[trace.fMax].toFixed(1)} s</span></button>
+                <button className="dn" title="Jump to the deepest drop" onClick={() => { setFramePos(trace.fMin); setPlaying(false); if (!live) setMode('surge'); }}>▼ {fmtQ(trace.drop[trace.fMin], 'head', 1, units)} <span>{result.times[trace.fMin].toFixed(1)} s</span></button>
+              </div>
+              <div className="play-opts">
+                <select className="cell" value={speedSel} onChange={(e) => setSpeed(+e.target.value)} aria-label="Playback speed" title="Playback speed">
+                  <option value={0}>{`Auto ${speed}×`}</option>
+                  {[0.25, 0.5, 1, 2, 4, 8, 16].map((q) => <option key={q} value={q}>{q}×</option>)}
+                </select>
+                {trace.fEnd < result.times.length - 1 && <button className="linkish small" onClick={() => setWholeRun((v) => !v)} title="After this the pressures no longer change">{wholeRun ? tr('Active part') : `${tr('Whole run')} ${result.times[result.times.length - 1].toFixed(0)} s`}</button>}
+              </div>
+            </div>
+          )}
         </section>
 
         <aside className="pane right" aria-hidden={!showRight}>
@@ -1326,6 +1388,18 @@ export default function App() {
       {dialog === 'background' && <BackgroundDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}
       {dialog === 'find' && <FindDialog net={net} onClose={() => setDialog(null)} onGo={goTo} onSelect={(r) => setSelected(r)} setNet={setNet} result={result} />}
       </Suspense>
+      {dialog === 'whatHappens' && (
+        <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setDialog(null); }}>
+          <div className="modal card what" role="dialog" aria-modal="true" aria-label={tr('What happens in this run?')}>
+            <h3>{tr('What happens in this run?')}</h3>
+            <p className="small muted">{tr('A surge needs a cause: a pump that stops or a valve that moves. Choose one, and change it later under Operations.')}</p>
+            {net.pumps.length > 0 && <button className="what-opt" autoFocus onClick={() => runWith({ kind: 'pumpTrip', targets: net.pumps.map((p) => p.id), start: 1 })}><ElIcon kind="pump" size={22} /><span><b>{tr('Power failure')}</b><small>{net.pumps.length > 1 ? tr('All pumps stop at once: usually the governing case') : tr('The pump stops at once: usually the governing case')}</small></span></button>}
+            {net.valves.filter((v) => !v.check && !v.turbine).slice(0, 3).map((v) => <button key={v.id} className="what-opt" onClick={() => runWith({ kind: 'valveClose', targets: [v.id], start: 1, duration: 10, exponent: 1 })}><ElIcon kind="lineValve" size={22} /><span><b>{`${v.id} ${tr('closes in 10 s')}`}</b><small>{tr('Change the time and the law under Operations')}</small></span></button>)}
+            <button className="what-opt" onClick={() => { setDialog(null); setStage('operate'); setShowLeft(true); setLeft('operations'); }}><Ic name="ops" size={22} /><span><b>{tr('Something else')}</b><small>{tr('Controlled stop, pump start, load rejection, several at once')}</small></span></button>
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}><button className="btn ghost small" onClick={() => { setDialog(null); void run(); }}>{tr('Only the steady state')}</button><button className="btn small" onClick={() => setDialog(null)}>{tr('Cancel')}</button></div>
+          </div>
+        </div>
+      )}
       {toast && (
         <div className="toast card small">
           <div className="row" style={{ justifyContent: 'space-between' }}><b>Notes</b><button className="btn ghost small" onClick={() => setToast(null)}>×</button></div>

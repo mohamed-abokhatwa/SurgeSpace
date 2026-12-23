@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmt } from './util';
 
 export interface Series {
@@ -15,6 +15,8 @@ export interface Series {
   noScale?: boolean;
   /** Not drawn and not in the legend; only holds the axis range (so the axes stay still while a curve builds up). */
   scaleOnly?: boolean;
+  /** Name written on the line itself, at its right end. */
+  tag?: string;
 }
 export interface Band {
   name: string;
@@ -26,6 +28,24 @@ export interface Band {
 export interface Marker {
   x: number;
   label: string;
+}
+/** A value called out on the curve itself (the highest and lowest pressure, a cavity). */
+export interface Note { x: number; y: number; text: string; color: string; below?: boolean }
+
+/** Gives its children the height left over in the parent, so a chart fills the panel it is in. */
+export function Fill({ min = 160, children }: { min?: number; children: (h: number, w: number) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [s, setS] = useState({ h: 0, w: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setS({ h: el.clientHeight, w: el.clientWidth });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    read();
+    return () => ro.disconnect();
+  }, []);
+  return <div ref={ref} className="fill"><div className="fill-in">{s.h > 0 && children(Math.max(min, s.h), s.w)}</div></div>;
 }
 
 function ticks(lo: number, hi: number, n = 6) {
@@ -39,8 +59,20 @@ function ticks(lo: number, hi: number, n = 6) {
 }
 
 export function Chart({
-  series, bands = [], markers = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX,
+  series, bands = [], markers = [], notes = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX, onPickX, pinX, legendTop, dot, tools, xRange, noLegend,
 }: {
+  notes?: Note[];
+  /** Click on the plot: the x value there. */
+  onPickX?: (x: number) => void;
+  /** A place marked by the user. */
+  pinX?: number;
+  /** Legend above the plot (each entry shows or hides its curve); the height then includes it. */
+  legendTop?: boolean;
+  noLegend?: boolean;
+  /** The present value on the curve. */
+  dot?: { x: number; y: number; color: string };
+  tools?: ReactNode;
+  xRange?: [number, number];
   series: Series[];
   bands?: Band[];
   markers?: Marker[];
@@ -63,13 +95,23 @@ export function Chart({
     setW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
-  const m = { l: 58, r: 14, t: 12, b: 38 };
+  const clip = useId();
+  const [off, setOff] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const [drag, setDrag] = useState<[number, number] | null>(null);
+  const keyOf = (n: string) => n.replace(/[\d.,]+ s$/, 's');
+  const all = series, allBands = bands;
+  series = off.length ? series.filter((q) => !off.includes(keyOf(q.name))) : series;
+  bands = off.length ? bands.filter((q) => !off.includes(keyOf(q.name))) : bands;
+  const m = { l: 60, r: 16, t: notes.length ? 26 : 14, b: 40 };
   const { x0, x1, y0, y1 } = useMemo(() => {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const win = zoom ?? xRange;
     const scan = (xs: ArrayLike<number>, ys: ArrayLike<number>) => {
       for (let i = 0; i < xs.length; i++) {
         const x = xs[i], y = ys[i];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (win && (x < win[0] || x > win[1])) continue;
         if (x < x0) x0 = x; if (x > x1) x1 = x;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
@@ -78,10 +120,13 @@ export function Chart({
     bands.forEach((b) => { scan(b.x, b.lo); scan(b.x, b.hi); });
     if (!Number.isFinite(x0)) return { x0: 0, x1: 1, y0: 0, y1: 1 };
     const pad = (y1 - y0) * 0.06 || 1;
+    if (win) { x0 = win[0]; x1 = win[1]; }
     return { x0, x1: x1 === x0 ? x0 + 1 : x1, y0: y0 - pad, y1: y1 + pad };
-  }, [series, bands]);
+  }, [series, bands, zoom, xRange?.[0], xRange?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   const iw = Math.max(w - m.l - m.r, 50);
-  const ih = height - m.t - m.b;
+  const headH = legendTop ? 30 : 0;
+  const svgH = height - headH;
+  const ih = Math.max(svgH - m.t - m.b, 30);
   const X = (x: number) => m.l + ((x - x0) / (x1 - x0)) * iw;
   const Y = (y: number) => m.t + (1 - (y - y0) / (y1 - y0)) * ih;
   const path = (xs: ArrayLike<number>, ys: ArrayLike<number>) => {
@@ -98,7 +143,9 @@ export function Chart({
     return d;
   };
   const xt = ticks(x0, x1, Math.max(3, Math.floor(iw / 90)));
-  const yt = ticks(y0, y1, 5);
+  const yt = ticks(y0, y1, Math.max(3, Math.min(9, Math.floor(ih / 42))));
+  const atPx = (e: { clientX: number; currentTarget: Element }) => { const b = e.currentTarget.getBoundingClientRect(); return e.clientX - b.left; };
+  const toX = (px: number) => x0 + ((Math.max(m.l, Math.min(m.l + iw, px)) - m.l) / iw) * (x1 - x0);
   const readout = useMemo(() => {
     if (hx === null) return null;
     return series.filter((s) => !s.hideInLegend && !s.scaleOnly).map((s) => {
@@ -107,34 +154,63 @@ export function Chart({
       return { name: s.name, color: s.color, v: s.y[best] };
     });
   }, [hx, series]);
+  const names = new Set<string>();
+  const entry = (name: string, sw: ReactNode) => {
+    const k = keyOf(name);
+    if (!name || names.has(k)) return null;
+    names.add(k);
+    const hidden = off.includes(k);
+    return <button key={k} type="button" className={`lgd ${hidden ? 'off' : ''}`} aria-pressed={!hidden} title={hidden ? 'Show' : 'Hide'} onClick={() => setOff((o) => (hidden ? o.filter((z) => z !== k) : [...o, k]))}>{sw}<span>{name}</span></button>;
+  };
+  const legend = (
+    <div className={`chart-legend ${legendTop ? 'top' : ''}`}>
+      <div className="lgds">
+        {all.filter((q) => !q.hideInLegend && !q.scaleOnly).map((q) => entry(q.name, <svg width="18" height="8" aria-hidden="true"><line x1="0" x2="18" y1="4" y2="4" stroke={q.color} strokeWidth="2.4" strokeDasharray={q.dash} /></svg>))}
+        {allBands.map((b) => entry(b.name, <i style={{ background: b.color }} />))}
+      </div>
+      {tools}
+    </div>
+  );
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%' }}>
-      <svg width={w} height={height} role="img" aria-label={`${yLabel} against ${xLabel}`}
-        onMouseMove={(e) => {
-          const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
-          const px = e.clientX - r.left;
+      {legendTop && legend}
+      {zoom && <button type="button" className="btn small zoom-out" style={{ top: headH + 6 }} onClick={() => setZoom(null)}>Whole range</button>}
+      <svg width={w} height={svgH} className="chart-svg" role="img" aria-label={`${yLabel} against ${xLabel}`}
+        style={{ cursor: onPickX ? 'crosshair' : undefined, touchAction: 'pan-y' }}
+        onPointerDown={(e) => { if (e.button !== 0) return; const px = atPx(e); if (px >= m.l && px <= m.l + iw) { setDrag([px, px]); e.currentTarget.setPointerCapture?.(e.pointerId); } }}
+        onPointerMove={(e) => {
+          const px = atPx(e);
+          if (drag) { setDrag([drag[0], px]); }
           if (px < m.l || px > m.l + iw) { setHx(null); onHoverX?.(null); return; }
-          const x = x0 + ((px - m.l) / iw) * (x1 - x0);
+          const x = toX(px);
           setHx(x);
           onHoverX?.(x);
         }}
-        onMouseLeave={() => { setHx(null); onHoverX?.(null); }}>
+        onPointerUp={(e) => {
+          if (!drag) return;
+          const a = Math.min(drag[0], atPx(e)), b = Math.max(drag[0], atPx(e));
+          setDrag(null);
+          if (b - a > 12) setZoom([toX(a), toX(b)]); else onPickX?.(toX(a));
+        }}
+        onDoubleClick={() => setZoom(null)}
+        onPointerLeave={() => { setHx(null); onHoverX?.(null); }}>
+        <rect x={m.l} y={m.t} width={iw} height={ih} fill="var(--plot, transparent)" />
         {yt.out.map((v) => (
           <g key={`y${v}`}>
             <line x1={m.l} x2={m.l + iw} y1={Y(v)} y2={Y(v)} stroke="var(--line)" />
-            <text x={m.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="11" fill="var(--muted)">{fmt(v, yt.step < 1 ? 1 : 0)}</text>
+            <text x={m.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="12" fill="var(--muted)">{fmt(v, yt.step < 1 ? 1 : 0)}</text>
           </g>
         ))}
         {xt.out.map((v) => (
           <g key={`x${v}`}>
             <line x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ih} stroke="var(--line)" opacity="0.6" />
-            <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="11" fill="var(--muted)">{fmt(v, xt.step < 1 ? 1 : 0)}</text>
+            <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 1 ? 1 : 0)}</text>
           </g>
         ))}
-        <text x={m.l + iw / 2} y={height - 4} textAnchor="middle" fontSize="11.5" fill="var(--muted)">{xLabel}</text>
-        <text transform={`translate(13 ${m.t + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="11.5" fill="var(--muted)">{yLabel}</text>
-        <clipPath id="plot"><rect x={m.l} y={m.t} width={iw} height={ih} /></clipPath>
-        <g clipPath="url(#plot)">
+        <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>
+        <text transform={`translate(13 ${m.t + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="var(--muted)">{yLabel}</text>
+        <clipPath id={clip}><rect x={m.l} y={m.t} width={iw} height={ih} /></clipPath>
+        <g clipPath={`url(#${clip})`}>
           {series.filter((s) => s.fillBelow).map((s) => (
             <path key={`f${s.name}`} d={`${path(s.x, s.y)}L${X(s.x[s.x.length - 1])},${m.t + ih}L${X(s.x[0])},${m.t + ih}Z`} fill={s.fillBelow} stroke="none" />
           ))}
@@ -160,31 +236,36 @@ export function Chart({
               return (
                 <g key={`m${mk.label}${mk.x}`}>
                   <line x1={px} x2={px} y1={m.t} y2={m.t + ih} stroke="var(--faint)" strokeDasharray="2 4" />
-                  {show && <text x={px + 3} y={m.t + 10} fontSize="10" fill="var(--faint)">{mk.label}</text>}
+                  {show && <text x={px + 3} y={m.t + ih - 6} fontSize="11" fill="var(--muted)" stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{mk.label}</text>}
                 </g>
               );
             });
           })()}
           {vLine !== undefined && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
+          {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" /></g>}
+          {series.filter((q) => q.tag).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
+          {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
+          {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
           {hx !== null && <line x1={X(hx)} x2={X(hx)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
         </g>
+        {notes.filter((q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1).map((q) => {
+          // the call-out sits above (or below) its point, inside the plot
+          const tw = q.text.length * 6.5 + 14, cx = X(q.x), cy = Y(q.y);
+          const lx = Math.max(m.l + 2, Math.min(m.l + iw - tw - 2, cx - tw / 2));
+          const ly = Math.max(2, Math.min(m.t + ih - 22, q.below ? cy + 12 : cy - 32));
+          return (
+            <g key={q.text} pointerEvents="none">
+              <line x1={cx} x2={cx} y1={cy} y2={ly > cy ? ly : ly + 20} stroke={q.color} strokeWidth="1.2" />
+              <circle cx={cx} cy={cy} r="4.5" fill={q.color} stroke="var(--panel)" strokeWidth="2" />
+              <rect x={lx} y={ly} width={tw} height={20} rx={5} fill="var(--panel)" stroke={q.color} />
+              <text x={lx + tw / 2} y={ly + 14} textAnchor="middle" fontSize="12" fontWeight="600" fill={q.color}>{q.text}</text>
+            </g>
+          );
+        })}
       </svg>
-      <div className="row small chart-legend" style={{ flexWrap: 'wrap', gap: 12, marginTop: 2 }}>
-        {series.filter((s) => !s.hideInLegend && !s.scaleOnly).map((s) => (
-          <span key={s.name} className="row" style={{ gap: 5 }}>
-            <svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke={s.color} strokeWidth="2.2" strokeDasharray={s.dash} /></svg>
-            <span className="muted">{s.name}</span>
-          </span>
-        ))}
-        {bands.map((b) => (
-          <span key={b.name} className="row" style={{ gap: 5 }}>
-            <span style={{ width: 14, height: 9, background: b.color, borderRadius: 2 }} />
-            <span className="muted">{b.name}</span>
-          </span>
-        ))}
-      </div>
+      {!legendTop && !noLegend && legend}
       {readout && hx !== null && (
-        <div className="card small" style={{ position: 'absolute', top: 8, left: Math.min(X(hx) + 10, w - 190), width: 180, padding: '6px 9px', pointerEvents: 'none' }}>
+        <div className="card small" style={{ position: 'absolute', zIndex: 3, top: headH + 8, left: X(hx) + 205 > w ? Math.max(0, X(hx) - 205) : X(hx) + 12, width: 192, padding: '7px 10px', pointerEvents: 'none' }}>
           <div className="mono" style={{ fontWeight: 600 }}>{fmt(hx, 1)} {xUnit}</div>
           {readout.map((r) => (
             <div key={r.name} className="row" style={{ justifyContent: 'space-between' }}>

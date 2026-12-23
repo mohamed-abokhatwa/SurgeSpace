@@ -1,7 +1,7 @@
 // Reading results: design checks, turbine speeds and pipe forces (no engine runs, so the interface can load it
 // without the solvers).
 import type { PipeEnvelope, TransientResult } from './transient';
-import { G, RHO, allEvents, area, type Network } from './types';
+import { G, HB, HV, RHO, allEvents, area, type Network } from './types';
 
 export type CheckLevel = 'fail' | 'warn' | 'pass' | 'info';
 export interface Check {
@@ -19,6 +19,9 @@ export function cavityThreshold(pipe: { diameter: number } | undefined, e: PipeE
   const dx = e.s.length > 1 ? e.s[1] - e.s[0] : 1;
   return Math.max(1e-8, Math.min(1e-4, pipe ? 1e-3 * area(pipe.diameter) * dx : 1e-4));
 }
+
+/** Whether a gauge pressure is at the vapour pressure of the liquid: the lowest a liquid can reach before it boils. */
+export const atVapour = (p: number) => p < HV - HB + 0.15;
 
 export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
   const out: Check[] = [];
@@ -51,11 +54,17 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   );
   out.push(
     worstMin.p < minLim
-      ? { level: 'fail', title: 'Minimum pressure below the limit', detail: `${fmt(worstMin.p)} m in ${worstMin.pipe} at ${fmt(worstMin.s)} m (limit ${fmt(minLim)} m).`, where: { pipe: worstMin.pipe, s: worstMin.s } }
+      ? { level: 'fail', title: 'Minimum pressure below the limit', detail: `${fmt(worstMin.p)} m in ${worstMin.pipe} at ${fmt(worstMin.s)} m (limit ${fmt(minLim)} m).${atVapour(worstMin.p) ? ` This is the vapour pressure (${fmt(HV - HB)} m gauge, almost a full vacuum): the water starts to boil, so the pressure cannot fall any lower.${cav.sig ? '' : ` Only tiny bubbles formed (largest ${(cav.v * 1e6).toFixed(cav.v < 1e-5 ? 1 : 0)} mL), too small for a damaging collapse, but a slightly faster stop would open a real cavity.`} Protect the pumps or the high points (air vessel, air valves, more pump inertia).` : ''}`, where: { pipe: worstMin.pipe, s: worstMin.s } }
       : { level: 'pass', title: 'Minimum pressure above the limit', detail: `Lowest ${fmt(worstMin.p)} m in ${worstMin.pipe} (limit ${fmt(minLim)} m).`, where: { pipe: worstMin.pipe, s: worstMin.s } },
   );
   if (cav.sig)
     out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${cav.v >= 1e-3 ? `${(cav.v * 1000).toFixed(0)} L` : `${(cav.v * 1e6).toFixed(1)} mL`} in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge; their height depends on the grid, the friction model and the free gas assumed, so run Uncertainty for the range (it re-runs at half the time step, with quasi-steady friction and with less free gas).`, where: { pipe: cav.pipe, s: cav.s } });
+  // a duty beyond the last point of the head curve is extrapolated: the flow, and so the surge, may be wrong
+  for (const p of net.pumps) {
+    const q = Math.abs(r.steady.flows[p.id] ?? 0), qEnd = Math.max(0, ...(p.curve ?? []).map((c) => c[0]));
+    if (!p.vsd && (p.curve?.length ?? 0) > 1 && q > qEnd * 1.03)
+      out.push({ level: 'warn', title: `Pump ${p.id} runs beyond its head curve`, detail: `It delivers ${(q * 1000).toFixed(0)} L/s before the event, but its curve ends at ${(qEnd * 1000).toFixed(0)} L/s, so the flow is a guess. Enter the real pump curve, or check the water levels and pipe sizes.`, where: { node: p.to } });
+  }
   for (const [id, v] of Object.entries(r.vessels)) {
     const reserve = v.minWater > 1e-9 ? ` (dip tube keeps ${v.minWater.toFixed(2)} m³)` : '';
     if (v.emptied) out.push({ level: 'fail', title: `Air vessel ${id} empties`, detail: `The usable water ran out${reserve}. Increase its volume or its initial water volume (less gas or a lower pre-charge).`, where: { node: id } });

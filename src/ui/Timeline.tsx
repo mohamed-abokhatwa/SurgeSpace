@@ -1,4 +1,3 @@
-import { fmtQ } from '../app/units';
 // Scrubber that doubles as an overview: the largest rise (red) and drop (blue) anywhere in the network at
 // each moment, with the event and the peaks marked. Click or drag to jump; arrow keys step.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -24,10 +23,16 @@ export function surgeTrace(result: TransientResult) {
   }
   let fMax = 0, fMin = 0;
   for (let f = 0; f < nF; f++) { if (rise[f] > rise[fMax]) fMax = f; if (drop[f] < drop[fMin]) fMin = f; }
-  return { rise, drop, fMax, fMin };
+  // when the movement has died down: everything after it stays within 4 % of the swing around the final state
+  const amp = Math.max(rise[fMax], -drop[fMin], 0.5);
+  let fLast = 0;
+  for (let f = nF - 1; f >= 0; f--) if (Math.max(Math.abs(rise[f] - rise[nF - 1]), Math.abs(drop[f] - drop[nF - 1])) > 0.04 * amp) { fLast = f; break; }
+  const fEnd = fLast * 1.15 > 0.75 * (nF - 1) || !fLast ? nF - 1 : Math.min(nF - 1, Math.ceil(fLast * 1.15) + 3);
+  return { rise, drop, fMax, fMin, amp, fEnd };
 }
+export type SurgeTrace = ReturnType<typeof surgeTrace>;
 
-export function Timeline({ net, result, framePos: fpIn, onSeek }: { net: Network; result: TransientResult; framePos: number; onSeek: (f: number) => void }) {
+export function Timeline({ net, result, trace: tr, framePos: fpIn, onSeek, fEnd }: { net: Network; result: TransientResult; trace: SurgeTrace; framePos: number; onSeek: (f: number) => void; /** Last frame shown (the part where something moves, or the whole run). */ fEnd: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(400);
   useEffect(() => {
@@ -37,12 +42,11 @@ export function Timeline({ net, result, framePos: fpIn, onSeek }: { net: Network
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const tr = useMemo(() => surgeTrace(result), [result]);
   const T = result.times;
-  const nF = T.length;
+  const nF = Math.max(2, Math.min(T.length, fEnd + 1));
   const framePos = Number.isFinite(fpIn) ? Math.max(0, Math.min(nF - 1, fpIn)) : 0;
-  const H = 44, mid = H / 2;
-  const amp = Math.max(...tr.rise, ...Array.from(tr.drop, (v) => -v), 1e-6);
+  const H = 62, plotH = 46, mid = plotH / 2;
+  const amp = tr.amp;
   const X = (f: number) => (f / Math.max(1, nF - 1)) * w;
   const tX = (t: number) => ((t - T[0]) / Math.max(1e-9, T[nF - 1] - T[0])) * w;
   const paths = useMemo(() => {
@@ -55,6 +59,9 @@ export function Timeline({ net, result, framePos: fpIn, onSeek }: { net: Network
     up += `L${w},${mid}Z`; dn += `L${w},${mid}Z`;
     return { up, dn };
   }, [tr, w, nF, amp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const span = T[nF - 1] - T[0], raw = span / Math.max(2, Math.floor(w / 90)), mag = 10 ** Math.floor(Math.log10(Math.max(raw, 1e-6)));
+  const step = [1, 2, 5, 10].map((q) => q * mag).find((q) => q >= raw) ?? 10 * mag;
+  const tks = Array.from({ length: Math.floor(span / step + 1e-6) + 1 }, (_, k) => k * step);
   const seekAt = (clientX: number) => {
     const r = ref.current!.getBoundingClientRect();
     const f = ((clientX - r.left) / Math.max(r.width, 1)) * (nF - 1);
@@ -84,23 +91,20 @@ export function Timeline({ net, result, framePos: fpIn, onSeek }: { net: Network
         <path d={paths.up} fill="rgba(220,38,38,0.35)" stroke="#dc2626" strokeWidth="1" />
         <path d={paths.dn} fill="rgba(37,99,235,0.3)" stroke="#2563eb" strokeWidth="1" />
         <line x1={0} x2={w} y1={mid} y2={mid} stroke="var(--line-2)" />
+        {tks.map((t) => <g key={t}><line x1={tX(t)} x2={tX(t)} y1={plotH} y2={plotH + 4} stroke="var(--line-2)" /><text x={Math.min(w - 14, Math.max(8, tX(t)))} y={H - 2} textAnchor="middle" fontSize="11" fill="var(--muted)">{fmt(t, step < 1 ? 1 : 0)}</text></g>)}
         {marks.map((m) => (
           <g key={m.label}>
-            <line x1={m.x} x2={m.x} y1={0} y2={H} stroke={m.color} strokeDasharray="2 3" />
-            <text x={m.x + 3} y={10} fontSize="9.5" fill={m.color}>{m.label}</text>
+            <line x1={m.x} x2={m.x} y1={0} y2={plotH} stroke={m.color} strokeDasharray="2 3" />
+            <text x={m.x + 4} y={10} fontSize="11" fontWeight="600" fill={m.color}>{m.label}</text>
           </g>
         ))}
         <g>
           <circle cx={X(tr.fMax)} cy={mid - (tr.rise[tr.fMax] / amp) * (mid - 3)} r="3" fill="#dc2626" />
           <circle cx={X(tr.fMin)} cy={mid - (tr.drop[tr.fMin] / amp) * (mid - 3)} r="3" fill="#2563eb" />
         </g>
-        <line x1={X(framePos)} x2={X(framePos)} y1={0} y2={H} stroke="var(--text)" strokeWidth="2" />
+        <line x1={X(framePos)} x2={X(framePos)} y1={0} y2={plotH} stroke="var(--text)" strokeWidth="2" />
         <circle cx={X(framePos)} cy={mid} r="4.5" fill="var(--accent)" stroke="var(--panel)" strokeWidth="1.5" />
       </svg>
-      <div className="row small timeline-keys" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="linkish" onClick={() => onSeek(tr.fMax)} title="Jump to the highest rise">▲ +{fmtQ(tr.rise[tr.fMax], 'head', 1)} at {fmt(T[tr.fMax], 2)} s</button>
-        <button className="linkish" onClick={() => onSeek(tr.fMin)} title="Jump to the deepest drop">▼ {fmtQ(tr.drop[tr.fMin], 'head', 1)} at {fmt(T[tr.fMin], 2)} s</button>
-      </div>
     </div>
   );
 }

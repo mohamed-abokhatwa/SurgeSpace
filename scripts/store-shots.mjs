@@ -98,8 +98,7 @@ try {
   await p.waitForTimeout(1200);
   await p.keyboard.press('F5');
   await p.waitForFunction(() => !document.querySelector('.run-screen') && (document.querySelector('.statusbar')?.textContent ?? '').includes('Run OK'), null, { timeout: 120000 });
-  await p.locator('.dtab', { hasText: 'Profile' }).click().catch(() => {});
-  await p.getByRole('button', { name: 'Waterfall (3D)' }).click().catch(() => {});
+  await p.locator('.dtab', { hasText: 'Waterfall' }).click().catch(() => {});
   await shot('03-waterfall.png', 'Pressure along the main over time in the waterfall view, with the long section and envelopes');
 
   // 4. copilot

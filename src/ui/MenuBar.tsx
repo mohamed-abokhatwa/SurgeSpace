@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { tr } from '../app/i18n';
 // Menu bar (File, Edit, View, Model, Analysis, Results, Tools, Help) with keyboard shortcuts shown,
 // and the tool ribbon below it.
@@ -74,21 +75,27 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
 /** A ribbon button that opens a short list (e.g. Valves ▾: line valve, non-return valve, pressure-reducing …). */
 export function RibbonDrop({ icon, label, items, title, on }: { icon: ReactNode; label: string; items: MenuItem[]; title?: string; on?: boolean }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null);
+  // The ribbon scrolls sideways on narrow windows, which cuts off anything hanging below it: the list is drawn in a
+  // layer of its own over the whole window, at the button's place.
+  const [at, setAt] = useState({ left: 0, top: 0 });
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const place = () => { const b = ref.current?.getBoundingClientRect(); if (b) setAt({ left: Math.max(8, Math.min(b.left, window.innerWidth - 268)), top: b.bottom + 3 }); };
+    place();
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
     window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', key);
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', key); };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('resize', place);
+    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', key, true); window.removeEventListener('resize', place); };
   }, [open]);
   return (
     <div className="rdrop" ref={ref}>
       <button className={`rb ${on ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open} title={title ?? label} onClick={() => setOpen((v) => !v)}>
         {icon}<span>{tr(label)} <i className="rcaret" aria-hidden="true">▾</i></span>
       </button>
-      {open && <MenuList items={items} onDone={() => setOpen(false)} />}
+      {open && createPortal(<div ref={pop} className="rpop" style={at}><MenuList items={items} onDone={() => setOpen(false)} /></div>, document.body)}
     </div>
   );
 }
