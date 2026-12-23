@@ -86,6 +86,7 @@ export class SettleWatch {
     // new extremes that matter: anywhere in the critical part of the range; elsewhere only if large
     let top = 0, low = Infinity, amp = 0, news = 0; const ratio = (q: WatchPipe, i: number) => (q.hMax[i] - q.z[i]) / q.cls;
     P.pipes.forEach((q) => { for (let i = 0; i < q.z.length; i++) { top = Math.max(top, ratio(q, i)); low = Math.min(low, q.hMin[i] - q.z[i]); } });
+    const since = Math.max(t - this.snapAt, W), left = P.max - t; let creep = false;
     const fresh = t - this.snapAt > Math.max(2 * W, 0.2 * t); if (fresh) this.snapAt = t; // slow growth counts over a longer look back
     P.pipes.forEach((q, k) => {
       const sM = this.snapMax[k], sm = this.snapMin[k], a = this.wMax[k], b = this.wMin[k];
@@ -93,12 +94,15 @@ export class SettleWatch {
         const up = q.hMax[i] - sM[i], dn = sm[i] - q.hMin[i], pMin = q.hMin[i] - q.z[i];
         const hot = ratio(q, i) > 0.6 * top || ratio(q, i) > 0.6, cold = pMin < low + 3 || pMin < P.minPressure + 5;
         news = Math.max(news, up * (hot ? 1 : 0.2), dn * (cold ? 1 : 0.2)); amp = Math.max(amp, a[i] - b[i]);
+        // elsewhere: a slow drift that would reach the critical range before the longest run ends
+        if ((!cold && dn > 0.005 && pMin - (dn / since) * left < Math.max(low + 3, P.minPressure + 5)) || (!hot && up > 0.005 && ratio(q, i) + ((up / since) * left) / q.cls > Math.max(0.6 * top, 0.3))) creep = true;
         if (fresh) { sM[i] = q.hMax[i]; sm[i] = q.hMin[i]; } a[i] = b[i] = q.H[i];
       }
     });
     const tol = 0.1;
     if (news > tol) this.calm = t;
     if (news > tol) open.push('the highest or lowest pressures were still growing');
+    else if (creep) open.push('a pressure was still drifting slowly towards the limits');
     const prev = this.amp[this.amp.length - 1] ?? 0, big = Math.max(...this.amp, amp); this.amp.push(amp);
     if (amp > 1.05 * prev && amp > 0.5 * big && amp > 1) open.push('the pressure swings were not dying away yet');
     // vessels and tanks: the full swing, then what the present rate leads to

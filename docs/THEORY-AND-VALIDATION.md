@@ -132,8 +132,9 @@ against the peak followed at every time step. The spectrum is a Hann-windowed FF
   slowest tank). It stops after two quiet windows: operations and pump run-down ended; no new extreme that matters
   (looking back over a fifth of the run, so slow growth counts); every vessel and tank turned twice or at rest; swings not
   building up; no tank about to run dry, take in air or overflow (from its present rate); no vapour cavity or air
-  pocket whose hardest blow, a·Δv/g at the fastest it moved, could pass the extremes recorded along the line. Events
-  forecast after the longest run (default 3600 s) are named.
+  pocket whose hardest blow, a·Δv/g at the fastest it moved, could pass the extremes recorded along the line. A slow
+  drift counts when, going on, it would reach the critical range. A line that drains by gravity is excused only while its
+  air grows steadily. Events forecast after the longest run (default 3600 s) are named.
 - **Checked against half-hour runs** (`validation/run-length.ts`) of LENGTHN systems: built-in examples and generated pumping and
   gravity mains, 0.4 to 40 km, with vessels, dipping tubes, air valves and standpipes. Compared at every point of every
   pipe. Optimistic by more than 0.5 m without saying so: **0**. The earlier rule (double the length while the overall highest
