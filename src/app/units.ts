@@ -62,7 +62,8 @@ export const uLabel = (q: Quantity, p: UnitPrefs | UnitSystem = prefs) => unitOf
 export function fmtQ(v: number | undefined, q: Quantity, d = 1, p: UnitPrefs = prefs): string {
   if (v === undefined || !Number.isFinite(v)) return '—';
   const { f, u } = unitOf(q, p);
-  return `${(v * f).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d })}${u ? ' ' + u : ''}`;
+  const x = Math.abs(v * f) < 0.5 * 10 ** -d ? 0 : v * f; // no “-0.0”
+  return `${x.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d })}${u ? ' ' + u : ''}`;
 }
 
 /** Map the SI unit written in an existing label "(mm)" to a quantity, so older editors convert automatically. */

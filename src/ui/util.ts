@@ -1,6 +1,6 @@
 import type { Network } from '../engine/types';
 
-export const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
+export const fmt = (v: number, d = 1) => (Number.isFinite(v) ? (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
 
 /** Pressure head colour: vapour/negative red → amber at 0 → teal → blue → violet near class. */
 /** Pressure head colour: a single-hue scale from 0 to 90 % of the pipe class (light to dark blue, the other way
