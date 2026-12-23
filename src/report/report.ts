@@ -320,7 +320,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
 ${info.narrative?.trim() ? `<section class="narrative"><h2>Report narrative</h2>${info.narrativeByAI ? '<p class="muted small">Drafted with the SurgeSpace AI copilot from the model and results below, then reviewed by the engineer.</p>' : ''}${mdToHtml(info.narrative, 3)}</section>` : ''}
 
 <h2>1. Summary of findings</h2>
-<div class="verdict ${fails.length ? 'bad' : ''}"><div><b>${fails.length ? `${fails.length} design check${fails.length > 1 ? 's' : ''} fail${fails.length > 1 ? '' : 's'}` : 'The system passes every design check'}</b>${cause ? `<p>${esc(cause)}</p>` : ''}</div></div>
+<div class="verdict ${fails.length ? 'bad' : ''}"><div><b>${fails.length ? `${fails.length} design check${fails.length > 1 ? 's' : ''} fail${fails.length > 1 ? '' : 's'}` : checks.some((c) => c.level === 'warn') ? 'No design check fails' : 'The system passes every design check'}</b>${cause ? `<p>${esc(cause)}</p>` : ''}</div></div>
 <div class="tiles">
   <div class="tile ${worstMax.p > worstMax.cls ? 'bad' : ''}"><span>Highest pressure</span><b>${Px(worstMax.p, 1)} ${uP}</b><span>${Math.round((worstMax.p / worstMax.cls) * 100)} % of class · ${esc(worstMax.pipe)}</span></div>
   <div class="tile ${worstMin.p < st.minPressure ? 'bad' : ''}"><span>Lowest pressure</span><b>${Px(worstMin.p, 1)} ${uP}</b><span>limit ${Px(st.minPressure, 1)} ${uP} · ${esc(worstMin.pipe)}</span></div>

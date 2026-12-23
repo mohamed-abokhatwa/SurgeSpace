@@ -1334,3 +1334,14 @@ details.pgroup > summary:hover { color: var(--select); }
 .chart-svg, .sec-svg, .pm-pic, .pm-pic svg, .timeline svg { direction: ltr; } [dir='rtl'] .pv-nums b, [dir='rtl'] .wi-facts b, [dir='rtl'] td.num, [dir='rtl'] .sec-fact b { direction: ltr; unicode-bidi: isolate; } [dir='rtl'] .pm-pic { text-align: left; }
 .kd-dot.on { background: none; padding: 0 2px; font-size: 13px; font-weight: 700; }
 .sc-t td, .sc-t th { padding-inline: 9px; } .sc-t th { white-space: nowrap; }
+/* narrow windows: one line of legend, every dock button in reach, whole key figures */
+@media (max-width: 1360px) {
+  .canvas-wrap .map-tools .legend { flex-wrap: nowrap; gap: 4px 7px; padding: 4px 8px; font-size: 11px; overflow: hidden; }
+  .map-tools .legend-title { display: none; }
+  .kpi { grid-template-columns: minmax(0, 1fr); } .kpi small, .kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .dock-tabs .dtab { padding-inline: 8px; } .dock-tabs select { max-width: 92px; }
+}
+.sec-bar { flex-wrap: wrap; } .sec-fact { white-space: nowrap; }
+.sec th, .kd th { white-space: nowrap; }
+.rb-fact small { text-align: start; } .canvas-wrap canvas { direction: ltr; }
+@media (max-width: 1360px) { .sec-fact.hi { display: none; } }

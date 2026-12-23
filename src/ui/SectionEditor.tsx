@@ -98,7 +98,7 @@ export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: 
       <div className="sec-main">
         <div className="sec-bar">
           <span className="sec-fact">{tr('Length')} <b>{fmtQ(sec.L, 'length', 0, units)}</b></span>
-          <span className="sec-fact">{tr('Highest point')} <b>{fmtQ(hi.z, 'elevation', 1, units)}</b> {tr('at')} {fmtQ(hi.ch, 'length', 0, units)}</span>
+          <span className="sec-fact hi">{tr('Highest point')} <b>{fmtQ(hi.z, 'elevation', 1, units)}</b> {tr('at')} {fmtQ(hi.ch, 'length', 0, units)}</span>
           {low && <span className={`sec-fact ${low.p < 0 ? 'bad' : ''}`}>{tr('Lowest pressure before the event')} <b>{fmtQ(low.p, 'pressureHead', 1, units)}</b> {tr('at')} {fmtQ(low.ch, 'length', 0, units)}</span>}
           {note && <span className="sec-fact good">✓ {note}</span>}
         </div>

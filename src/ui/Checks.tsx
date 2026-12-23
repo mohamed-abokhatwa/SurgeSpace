@@ -50,7 +50,7 @@ export function ResultBrief({ net, result, kpi, fails, onChecks, onShow, onNext,
   const cause = useMemo(() => causeText(net, result, f), [net, result, units]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (pipe: string, s: number, k: 'tMin' | 'tMax') => { const e = result.envelopes.find((x) => x.id === pipe); if (!e) return 0; let i = 0; for (let j = 1; j < e.s.length; j++) if (Math.abs(e.s[j] - s) < Math.abs(e.s[i] - s)) i = j; return e[k][i]; };
   const tLo = at(kpi.minPipe, kpi.minS, 'tMin'), tHi = at(kpi.maxPipe, kpi.maxS, 'tMax');
-  const Fact = ({ t, v, sub, bad, go }: { t: string; v: string; sub: string; bad: boolean; go: () => void }) => <button className={`rb-fact ${bad ? 'bad' : ''}`} onClick={go}><span>{t}</span><b dir="ltr">{v}</b><small>{sub}</small></button>;
+  const Fact = ({ t, v, sub, bad, go }: { t: string; v: string; sub: string; bad: boolean; go: () => void }) => <button className={`rb-fact ${bad ? 'bad' : ''}`} onClick={go}><span>{t}</span><b dir="ltr">{v}</b><small dir="auto">{sub}</small></button>;
   return (
     <div className="props overview brief">
       <div className="ov-head"><b>{tr('What happened')}</b></div>

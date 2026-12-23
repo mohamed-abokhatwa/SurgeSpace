@@ -1248,8 +1248,8 @@ export default function App() {
               </button>
               <button role="listitem" className={`kpi ${kpi.fails ? 'bad' : 'good'}`} onClick={() => openTab('checks')}>
                 <span className="kpi-l">{tr('Design checks')}</span>
-                <b>{kpi.checksPass} / {kpi.checksTotal}</b>
-                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
+                <b dir="ltr">{kpi.checksPass} / {kpi.checksTotal}</b>
+                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : kpi.checksPass < kpi.checksTotal ? `${tr('none fails')} · ${kpi.checksTotal - kpi.checksPass} ${tr('to note')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
               </button>
             </div>
           )}

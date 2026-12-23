@@ -1,3 +1,4 @@
+import { pipesOnSide } from '../src/engine/analysis';
 // What-if study (app/parametric.ts), pipe force histories and their spectrum (engine/forces.ts), the explanations of
 // the checks (app/diagnose.ts) and the client page.
 import { params, passRange, steps } from '../src/app/parametric';
@@ -51,6 +52,14 @@ const run1 = (n: Network) => runScenarios(n, [{ id: 'x', name: '', why: '', even
   t('the preview ends after the summary; parts can be left out', /4\. Results by node/.test(full) && !/2\. Model and method/.test(prev) && /1\. Summary/.test(prev) && prev.endsWith('</html>') && !/3\. Input data/.test(part) && /4\. Results by node/.test(part) && !/8\. Time histories/.test(part));
   const g: Network = { ...n, nodes: n.nodes.map((x, i) => (i === 1 ? { ...x, guess: ['elev'] } : x)) };
   t('assumed values are named in the report and on the client page', /Preliminary: 1 value is assumed/.test(buildReport(g, r, checks, o)) && /Preliminary/.test(clientPage(g, r, checks, { route: o.route, units: { system: 'SI', flow: 'L/s', pressure: 'm' } })));
+}
+{
+  // the cause names what already protects the line
+  const n0 = risingMain(), r0 = runTransient(n0, {});
+  if (n0.nodes.some((x) => x.vessel)) t('with an air vessel the cause says that it feeds the line', /air vessel at .* feeds the line/.test(causeText(n0, r0)) && !/nothing slows/.test(causeText(n0, r0)), causeText(n0, r0));
+  // a long suction main: only a vessel on its own side of the pumps can hold it
+  const S = pipesOnSide(n0, n0.pumps[0].from), D = pipesOnSide(n0, n0.pumps[0].to);
+  t('the pipes are told apart by the side of the pumps', S.size > 0 && D.size > 0 && [...S].every((x) => !D.has(x)) && S.size + D.size === n0.pipes.length, `${S.size} and ${D.size}`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

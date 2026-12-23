@@ -505,6 +505,8 @@ export const AR_PANELS: Record<string, string> = {
   fails: 'لم ينجح',
   fail: 'لم تنجح',
   'all pass': 'كلها ناجحة',
+  'none fails': 'لا إخفاق',
+  'to note': 'للملاحظة',
   'out of date': 'قديمة',
   Highest: 'الأعلى',
   Lowest: 'الأدنى',
