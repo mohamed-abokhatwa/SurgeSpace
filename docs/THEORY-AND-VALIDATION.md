@@ -135,10 +135,12 @@ against the peak followed at every time step. The spectrum is a Hann-windowed FF
   pocket whose hardest blow, a·Δv/g at the fastest it moved, could pass the extremes recorded along the line. A slow
   drift counts when, going on, it would reach the critical range. A line that drains by gravity is excused only while its
   air grows steadily. Events forecast after the longest run (default 3600 s) are named.
-- **Checked against half-hour runs** (`validation/run-length.ts`) of LENGTHN systems: built-in examples and generated pumping and
-  gravity mains, 0.4 to 40 km, with vessels, dipping tubes, air valves and standpipes. Compared at every point of every
+- **Checked against half-hour runs** (`validation/run-length.ts`) of 807 systems: 7 built-in examples and 800 generated pumping
+  and gravity mains (seeds 7, 555, 2026, 99, 4242, 31, 808, 12), 0.4 to 40 km, with vessels, dipping tubes, air valves and standpipes. Compared at every point of every
   pipe. Optimistic by more than 0.5 m without saying so: **0**. The earlier rule (double the length while the overall highest
   or lowest pressure grows) was optimistic on 38 of the first 107, 22 of them by more than 20 m, mostly cavities that closed after it.
+  The new rule was corrected on the way: fresh sets showed 6 misses (worst 31 m) in 642 systems. Seeds 808 and 12 were first run
+  with the final rule: 0 in 200.
 - **Accuracy** (`src/engine/accuracy.ts`). First order in the time step at sharp fronts: check valves that shut beside short pipes
   and air pockets that close send pulses a coarse step rounds off. Town example, lowest pressure with halved steps: −0.6, −3.1,
   −6.4, −8.9 m. Automatic halves the step until the extremes move by less than the target. If they still move when the

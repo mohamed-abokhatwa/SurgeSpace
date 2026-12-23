@@ -228,6 +228,7 @@ Asked by the owner: runs were too short and could be optimistic; an accuracy opt
   Settings: `runLength`, `maxDuration`, `accuracy`, `accuracyTarget`, `accuracyTime`, `timeStep`. No setting = automatic; own `maxAdjust` in older files = custom.
 - `results.ts`: checks for length and time step, `verdictOpen` (a pass that could still turn). `ui/AccuracyTable.tsx`.
 - Any change to `watch.ts` must pass `CACHE=/tmp/truth npx tsx validation/run-length.ts 100` (and another seed) with 0 misses.
+  24 Dec 2026: 0 in 8 seeds (7, 555, 2026, 99, 4242, 31, 808, 12). Use a seed never used before to judge a change; the known ones only guard it.
 - A run asked for while another is calculating replaces it (`replaceRun` in `ui/client.ts`).
 
 ## 1g. Interface redesign (4 Dec 2026)
