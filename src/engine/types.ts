@@ -75,6 +75,21 @@ export interface SurgeVessel {
   bypassDiameter?: number;
   /** Bypass loss coefficient (on bypass velocity). Default 1. */
   bypassK?: number;
+  /** Dipping-tube tank (vented, hybrid): a tube hangs from the top of the tank and is open to the atmosphere through an
+   *  air valve. Above the tube's lower end the trapped air is a gas cushion; once the water falls below it, outside
+   *  air enters, so the tank then works as an open tank and its pressure cannot fall below atmospheric. No compressor
+   *  is needed: the cushion is the air trapped in the space around the tube when the tank fills. */
+  dipTube?: DippingTube;
+}
+
+export interface DippingTube {
+  /** Length of the tube below the tank top, m. */
+  length: number;
+  /** Tube internal diameter, m. */
+  diameter: number;
+  /** Air valve on the tube: inflow and outflow orifice diameters, m (default the tube diameter). */
+  airIn?: number;
+  airOut?: number;
 }
 
 export type AirValveType = 'double' | 'threeStage' | 'vacuumBreaker' | 'releaseOnly' | 'curve';
@@ -195,6 +210,9 @@ export interface NetNode extends Guessed {
   emitter?: number;
   /** Fixed water surface elevation, m (reservoirs and tanks). */
   head?: number;
+  /** Tank filled from the top: elevation of the inlet, m. The pipe discharges freely there, above the water, so no water
+   *  can come back from the tank; when the flow stops, air follows the water down the pipe. */
+  topInlet?: number;
   /** Reservoirs: head varies with time during the transient. */
   headSchedule?: HeadSchedule;
   /** Free text label shown on the drawing. */
@@ -219,6 +237,9 @@ export interface NetNode extends Guessed {
   /** Pattern applied to `sourceConc`. */
   sourcePattern?: string;
 }
+
+/** The head a reservoir or tank gives the pipe: its water level, or the inlet level when it is filled from above. */
+export const fixedHead = (n: Pick<NetNode, 'head' | 'elev' | 'topInlet'>) => Math.max(n.head ?? n.elev, n.topInlet ?? -Infinity);
 
 /** Storage tank (levels are measured above the tank bottom, the node elevation). */
 export interface StorageTank {
@@ -589,6 +610,9 @@ export interface Settings {
   maxPressure?: number;
   /** Number of animation frames kept (default 600). */
   frames?: number;
+  /** 'standard' (default): pipes in series are joined and very short pipes rounded to the time step where that saves a
+   *  lot of time; 'fine': every pipe exactly as drawn. */
+  accuracy?: 'standard' | 'fine';
   /** Calculation engine for the surge run: 'wave' (method of characteristics with column separation, default) or
    *  'rigid' (rigid water columns: slow events, mass oscillation, long runs). */
   engine?: 'wave' | 'rigid';
@@ -626,6 +650,8 @@ export interface Network {
   cases?: ModelCase[];
   /** Id of the active case. */
   activeCase?: string;
+  /** A protection design given in the project's documents (a supplier's sheet, an earlier report): tested with the others. */
+  proposal?: { name: string; from: string; vessel: SurgeVessel };
   /** Saved long-section routes. */
   profiles?: { name: string; path: string[] }[];
   /** Background picture under the drawing (site plan, aerial photo, scanned drawing), placed by its corners. */

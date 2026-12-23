@@ -4,6 +4,8 @@ export interface Rates {
   currency: string;
   /** Air vessel: fixed + per m³^0.8 (vessel, compressor, foundation, connection). */
   vesselFixed: number; vesselPerM3: number;
+  /** Dipping-tube tank (no compressor): fixed + per m³^0.8. */
+  dipTankFixed: number; dipTankPerM3: number;
   /** Air valve: fixed + per mm of large orifice; anti-slam (three-stage) multiplier. */
   airValveFixed: number; airValvePerMm: number; antiSlamFactor: number;
   /** One-way feed tank: fixed + per m³. */
@@ -18,6 +20,7 @@ export interface Rates {
 export const DEFAULT_RATES: Rates = {
   currency: 'USD',
   vesselFixed: 30000, vesselPerM3: 9000,
+  dipTankFixed: 15000, dipTankPerM3: 7000,
   airValveFixed: 1200, airValvePerMm: 25, antiSlamFactor: 1.3,
   feedTankFixed: 20000, feedTankPerM3: 3000,
   flywheelFixed: 8000, flywheelPerKgm2: 15,

@@ -4,13 +4,15 @@
 import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
-import { runSettled } from '../../engine/transient';
+import { runSettled, runTransient } from '../../engine/transient';
 import type { Network, TransientEvent } from '../../engine/types';
 import { applyAirValvePlan, planAirValves, testAirValvePlan } from '../airValvePlan';
 import { deviceDefaults } from '../elements';
 import { margin, pumpStations, runScenarios, scenarioNet, type Scenario, type ScenarioResult } from './scenarios';
 
 export { DEFAULT_RATES, type Rates } from './rates';
+import { drainsAfterStop, drainText } from '../../engine/drain';
+import type { SurgeVessel } from '../../engine/types';
 import { DEFAULT_RATES, type Rates } from './rates';
 
 export interface CostItem { what: string; qty: string; cost: number }
@@ -34,6 +36,8 @@ export interface ProtectionStudy {
   best: ProtectionOption | null;
   /** The uncertainty check of the recommended option on its governing case. */
   robustness?: { pass: boolean; minPressure: number; maxRatio: number; variants: string[] };
+  /** Change of the lowest and highest pressure when the recommended design is run with half the time step, m. */
+  accuracy?: { lowest: number; highest: number };
   log: string[];
 }
 
@@ -42,6 +46,7 @@ const round = (x: number, k = 1) => Math.round(x / k) * k;
 function avCost(r: Rates, it: { inDiameter: number; type?: string }) {
   return (r.airValveFixed + r.airValvePerMm * it.inDiameter * 1000) * (it.type === 'threeStage' ? r.antiSlamFactor : 1);
 }
+const dipCost = (r: Rates, V: number) => r.dipTankFixed + r.dipTankPerM3 * V ** 0.8;
 const vesselCost = (r: Rates, V: number) => r.vesselFixed + r.vesselPerM3 * V ** 0.8;
 
 /** Designs are searched with the wave speeds adjusted by up to 2 % (the wave speed itself is known to about 10 %):
@@ -63,7 +68,7 @@ function evaluate(net: Network, scenarios: Scenario[], events: Record<string, Tr
   return { results, pass: results.every((r) => r.pass), margin: margin(net, results) };
 }
 
-export type Branch = 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'slower';
+export type Branch = 'dipTube' | 'proposed' | 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'slower';
 export interface StudyOptions { rates?: Partial<Rates>; onProgress?: (msg: string) => void; onOption?: (o: ProtectionOption) => void }
 
 /** Design and compare the protection. `scenarios` come from standardScenarios(net). The parts can also run side by
@@ -79,6 +84,7 @@ export function designProtection(net: Network, scenarios: Scenario[], o: StudyOp
 
 export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions = {}): ScenarioResult[] {
   o.onProgress?.(`Running ${scenarios.length} cases without new protection…`);
+  for (const d of drainsAfterStop(net)) o.onProgress?.(`${drainText(d)} An air vessel, however large, would only delay this, so tanks and valves that let air in are compared.`);
   const gov = scenarios.find((s) => s.governing) ?? scenarios[0];
   const base = runScenarios(screen(net), scenarios, undefined, gov?.id);
   // another case governs: keep its envelope instead
@@ -92,8 +98,10 @@ export function studyBranches(net: Network, scenarios: Scenario[], base: Scenari
   if (base.every((r) => r.pass)) return [];
   const low = base.some((r) => r.minP < net.settings.minPressure || r.cavity > 1e-4), pumped = pumpStations(net).some((s) => s.running.length);
   const network = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
+  // a line that empties by gravity would draw on a closed vessel for ever: only a tank that lets air in ends well there
+  const drains = drainsAfterStop(net).length > 0;
   return [
-    ...(low && pumped ? ['vessel' as const] : []), ...(low ? ['airValves' as const] : []), ...(low && pumped ? ['inertia' as const] : []), ...(low && pumped && !network ? ['feedTank' as const] : []),
+    ...(low && pumped && net.proposal ? ['proposed' as const] : []), ...(low && pumped ? ['dipTube' as const] : []), ...(low && pumped && !drains ? ['vessel' as const] : []), ...(low ? ['airValves' as const] : []), ...(low && pumped ? ['inertia' as const] : []), ...(low && pumped && !network ? ['feedTank' as const] : []),
     ...(scenarios.some((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen')) ? ['slower' as const] : []),
   ];
 }
@@ -115,6 +123,17 @@ function suctionFails(net: Network, nodes: string[]): string[] {
       return !!e && e.s.some((_, i) => e.hMin[i] - e.z[i] < net.settings.minPressure || e.cavMax[i] > 1e-4 || e.hMax[i] - e.z[i] > (p.pressureClass ?? 100));
     });
   });
+}
+
+const DIP_SIZES = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 65, 80, 100];
+/** A vertical dipping-tube tank of volume V at a pump discharge: three diameters high, the tube a quarter of its height,
+ *  standing above the highest pipe near the pumps so that its water can reach the line. */
+export function dippingTank(net: Network, node: string, V: number, flow: number): SurgeVessel {
+  const n = net.nodes.find((x) => x.id === node)!;
+  const near = net.pipes.filter((p) => p.length <= 60 && (p.from === node || p.to === node)).map((p) => net.nodes.find((x) => x.id === (p.from === node ? p.to : p.from))!).filter((x) => x.kind === 'junction').map((x) => x.elev);
+  const D = Math.cbrt((4 * V) / (3 * Math.PI)), H = 3 * D, conn = Math.max(0.08, Math.min(1, Math.ceil(Math.sqrt((4 * flow) / (Math.PI * 4)) * 40) / 40));
+  const tube = Math.max(0.05, round(conn * 0.5, 0.025));
+  return { volume: V, gasVolume: round(V * 0.03, 0.001), n: 1.2, connDiameter: conn, kIn: 2.5, kOut: 1, shape: 'vertical', diameter: round(D, 0.05) || 0.5, bottomElev: round(Math.max(n.elev, ...near) + 1.5, 0.01), gasInput: undefined, dipTube: { length: round(Math.max(0.4, H / 4), 0.05), diameter: tube, airIn: tube, airOut: Math.max(0.025, round(tube * 0.5, 0.005)) } };
 }
 
 /** One kind of protection: every design of that kind, each tested against every case. */
@@ -150,6 +169,42 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
         push('airValves', 'Air valve plan', 'Air valves at the high points, grade changes and long runs (AWWA M51), sized for draining and filling; anti-slam where they slam.', avNet, avItems);
       }
     } catch (e) { say(`Air valve plan not possible: ${(e as Error).message}`); }
+  }
+
+  // 0 · the design given in the documents, tested as it stands
+  if (branch === 'proposed' && net.proposal && stations.length) {
+    const node = stations[0].key.split('>')[1], v = net.proposal.vessel;
+    const pnet: Network = { ...net, nodes: net.nodes.map((x) => (x.id === node ? { ...x, vessel: v } : x)) };
+    push('proposed', `Proposed in the documents: ${net.proposal.name}`, `The design in ${net.proposal.from}, tested on this model as it stands.`, pnet, [{ what: v.dipTube ? `Dipping-tube tank at ${node}` : `Air vessel at ${node}`, qty: `${+v.volume.toFixed(2)} m³`, cost: v.dipTube ? dipCost(rates, v.volume) : vesselCost(rates, v.volume) }]);
+  }
+
+  // 1a · dipping-tube tank (vented, no compressor) at each pump station discharge: the smallest that passes
+  if (branch === 'dipTube') {
+    const drains = drainsAfterStop(net).length > 0, lim = net.settings.minPressure + 1;
+    const flows = solveSteady(govNet).flows;
+    const put = (V: number) => ({ ...net, nodes: net.nodes.map((x) => { const st = stations.find((s) => s.key.split('>')[1] === x.id); return st ? { ...x, vessel: dippingTank(net, x.id, V, st.running.reduce((s, id) => s + Math.abs(flows.get(id) ?? 0), 0)) } : x; }) }) as Network;
+    say(`Sizing a dipping-tube tank at ${stations.map((s) => s.key.split('>')[1]).join(' and ')}…`);
+    const good = (V: number) => {
+      const r = runSettled(scenarioNet(put(V), gov), { envelopeOnly: true }, { maxRuntimeMs: 12000, maxDuration: 900 });
+      let min = Infinity, ratio = 0, cav = 0;
+      for (const e of r.envelopes) { const cls = net.pipes.find((p) => p.id === e.id)?.pressureClass ?? 100; for (let i = 0; i < e.s.length; i++) { min = Math.min(min, e.hMin[i] - e.z[i]); ratio = Math.max(ratio, (e.hMax[i] - e.z[i]) / cls); cav = Math.max(cav, e.cavMax[i]); } }
+      return { ok: min >= lim && ratio <= 1 && cav < 1e-4 && (drains || !Object.values(r.vessels).some((v) => v.emptied)), min };
+    };
+    let lo = -1, hi = DIP_SIZES.length - 1, best = -1, top = -Infinity, topAt = 0;
+    // a coarse look first, then narrow: the lowest pressure rises with the volume until something else governs
+    for (const k of [6, 11, 15, 18]) { const g = good(DIP_SIZES[k]); if (g.min > top + 0.5) { top = g.min; topAt = k; } if (g.ok) { best = hi = k; break; } lo = k; }
+    if (best >= 0) while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (good(DIP_SIZES[mid]).ok) best = hi = mid; else lo = mid; }
+    const V = DIP_SIZES[best >= 0 ? best : topAt];
+    if (best < 0) say(`No dipping-tube tank up to ${DIP_SIZES[18]} m³ is enough on its own (the lowest pressure stays at ${top.toFixed(1)} m).`);
+    const dnet = put(V), items = stations.map((s) => ({ what: `Dipping-tube tank at ${s.key.split('>')[1]}`, qty: `${V} m³`, cost: dipCost(rates, V) }));
+    push('dipTube', 'Dipping-tube tank at the pumps', `A tank with the air it traps when filled as cushion, open to the air through a tube once the water falls: no compressor, and the pressure at the pumps cannot fall below atmospheric.${drains ? ' On this line, which empties by gravity after a stop, it also lets the air in where it does no harm.' : ''}`, dnet, items);
+    if (!options[options.length - 1].pass) {
+      const plan = planAirValves(dnet, isNetwork ? { minDiameter: 0.25 } : {}).filter((p) => !p.existing);
+      if (plan.length) {
+        const a = applyAirValvePlan(dnet, plan).net;
+        push('dipTube+av', 'Dipping-tube tank and air valves', 'The tank at the pumps, with the air valve plan along the main.', a, [...items, ...plan.map((p) => ({ what: `Air valve at ${'node' in p.at ? p.at.node : `${p.at.pipe} ${round(p.at.s)} m`}`, qty: `DN${round(p.inDiameter * 1000)}`, cost: avCost(rates, p) }))]);
+      }
+    }
   }
 
   // 2 · air vessel at each pump station discharge (sized on the governing case, grown until every case passes)
@@ -198,7 +253,7 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
   if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
     const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
     if (v) push('vessel', 'Air vessel at the pumps', v.items.length > stations.length ? 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop; the suction main, which surges on its own side of the pumps, has its own vessel.' : 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
-    if (avNet) {
+    if (avNet && !drainsAfterStop(net).length) {
       const va = vesselOn(avNet, 'Air vessel with air valves', true);
       if (va) push('vessel+av', 'Air vessel and air valves', 'A smaller vessel at the pumps, with the air valve plan along the main.', va.pnet, [...avItems, ...va.items], undefined, va.done);
     }
@@ -282,7 +337,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
   // 5b · nothing passes on its own: the best vessel option with flywheels (the vessel protects the main, the extra
   // inertia the parts it cannot reach, such as the suction side)
   if (!options.some((x) => x.pass) && stations.length) {
-    const vo = options.filter((x) => x.id === 'vessel' || x.id === 'vessel+av').sort((a, b) => b.margin - a.margin)[0];
+    const vo = options.filter((x) => x.id === 'vessel' || x.id === 'vessel+av' || x.id.startsWith('dipTube')).sort((a, b) => b.margin - a.margin)[0];
     if (vo) {
       const ids = new Set(stations.flatMap((st) => st.pumps));
       for (const f of [2, 3, 5]) {
@@ -335,21 +390,48 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     say(`${c.name} does not hold at full accuracy; trying the next one.`);
   }
   ranked.sort((a, b) => (a === best ? -1 : b === best ? 1 : a.pass !== b.pass ? (a.pass ? -1 : 1) : 0));
-  let robustness: ProtectionStudy['robustness'];
+  let robustness: ProtectionStudy['robustness'], accuracy: ProtectionStudy['accuracy'];
   if (best) {
     say(`Recommended: ${best.name}. Checking it against uncertain inputs (wave speed, closure time, inertia)…`);
-    const gNet = scenarioNet(best.net, best.events?.[gov.id] ? { ...gov, events: best.events[gov.id] } : gov);
-    const r0 = runSettled(gNet, { steady: solveSteady(gNet), envelopeOnly: true });
-    const u = uncertainty(gNet, r0);
-    let minP = Infinity, maxRatio = 0;
-    for (const e of u.envelopes) {
-      const cls = gNet.pipes.find((p) => p.id === e.id)?.pressureClass ?? 100;
-      for (let i = 0; i < e.s.length; i++) { minP = Math.min(minP, e.hMin[i] - e.z[i]); maxRatio = Math.max(maxRatio, (e.hMax[i] - e.z[i]) / cls); }
+    const check = (o: ProtectionOption): NonNullable<ProtectionStudy['robustness']> => {
+      const gNet = scenarioNet(o.net, o.events?.[gov.id] ? { ...gov, events: o.events[gov.id] } : gov);
+      const r0 = runSettled(gNet, { steady: solveSteady(gNet), envelopeOnly: true });
+      const u = uncertainty(gNet, r0);
+      let minP = Infinity, maxRatio = 0;
+      for (const e of u.envelopes) {
+        const cls = gNet.pipes.find((p) => p.id === e.id)?.pressureClass ?? 100;
+        for (let i = 0; i < e.s.length; i++) { minP = Math.min(minP, e.hMin[i] - e.z[i]); maxRatio = Math.max(maxRatio, (e.hMax[i] - e.z[i]) / cls); }
+      }
+      return { pass: minP >= net.settings.minPressure - 0.5 && maxRatio <= 1, minPressure: minP, maxRatio, variants: u.runs.map((r) => r.label) };
+    };
+    robustness = check(best);
+    // a tank or vessel that only just passes is enlarged until it holds with the inputs that are never known exactly
+    const sized = (o: ProtectionOption) => o.id !== 'proposed' && o.items.some((it) => /^(Dipping-tube tank|Air vessel) at /.test(it.what));
+    for (let k = 0; k < 6 && !robustness.pass && robustness.minPressure < net.settings.minPressure && sized(best); k++) {
+      const at = new Set(best.items.filter((it) => /^(Dipping-tube tank|Air vessel) at /.test(it.what)).map((it) => it.what.replace(/^.* at /, '')));
+      const c: ProtectionOption = { ...best, net: { ...best.net, nodes: best.net.nodes.map((x) => {
+        if (!at.has(x.id) || !x.vessel) return x;
+        if (x.vessel.dipTube) { const V = DIP_SIZES.find((v) => v > x.vessel!.volume + 1e-6) ?? round(x.vessel.volume * 1.25, 1); return { ...x, vessel: { ...dippingTank(best!.net, x.id, V, 0), connDiameter: x.vessel.connDiameter, dipTube: { ...x.vessel.dipTube, length: dippingTank(best!.net, x.id, V, 0).dipTube!.length } } }; }
+        return { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.2, 0.1), gasVolume: round(x.vessel.gasVolume * 1.2, 0.01) } };
+      }) } };
+      c.items = best.items.map((it) => { const v = c.net.nodes.find((x) => it.what.endsWith(` at ${x.id}`) && at.has(x.id))?.vessel; return v ? { ...it, qty: `${+v.volume.toFixed(1)} m³`, cost: v.dipTube ? dipCost(rates, v.volume) : vesselCost(rates, v.volume) } : it; });
+      c.cost = c.items.reduce((q, it) => q + it.cost, 0);
+      say(`With uncertain inputs the lowest pressure would reach ${robustness.minPressure.toFixed(1)} m: enlarging to ${c.items.filter((it) => /^(Dipping|Air vessel)/.test(it.what)).map((it) => it.qty).join(' and ')}…`);
+      const r2 = check(c);
+      if (r2.minPressure <= robustness.minPressure + 0.1 && !r2.pass) break; // size is not what limits it
+      Object.assign(c, evaluate(c.net, scenarios, c.events, gov.id));
+      if (!c.pass) break;
+      Object.assign(best, c); robustness = r2;
     }
-    robustness = { pass: minP >= net.settings.minPressure - 0.5 && maxRatio <= 1, minPressure: minP, maxRatio, variants: u.runs.map((r) => r.label) };
-    say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${minP.toFixed(1)} m and the highest ${Math.round(maxRatio * 100)} % of class: allow a margin.`);
+    say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${robustness.minPressure.toFixed(1)} m and the highest ${Math.round(robustness.maxRatio * 100)} % of class: allow a margin.`);
+    // how much the answer depends on the calculation itself: the governing case again with half the time step
+    try {
+      const gn = scenarioNet(best.net, best.events?.[gov.id] ? { ...gov, events: best.events[gov.id] } : gov), ends = (r: ReturnType<typeof runTransient>) => { let lo = Infinity, hi = -Infinity; for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { lo = Math.min(lo, e.hMin[i] - e.z[i]); hi = Math.max(hi, e.hMax[i] - e.z[i]); } return { lo, hi }; };
+      const r1 = runTransient(gn, { envelopeOnly: true });
+      if (r1.runtimeMs < 15000) { const a = ends(r1), b = ends(runTransient(gn, { envelopeOnly: true, dtMax: r1.dt / 2 })); accuracy = { lowest: Math.abs(a.lo - b.lo), highest: Math.abs(a.hi - b.hi) }; say(`Half the time step changes the lowest pressure by ${accuracy.lowest.toFixed(1)} m and the highest by ${accuracy.highest.toFixed(1)} m.`); }
+    } catch { /* the check is extra: the design stands without it */ }
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
-  return { base, options: ranked, best, robustness, log };
+  return { base, options: ranked, best, robustness, accuracy, log };
 }
 
 /** The recommended design set up for its governing case (with the option's own operation, e.g. a slower closure),

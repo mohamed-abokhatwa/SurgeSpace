@@ -5,6 +5,7 @@ import { thin } from '../thin';
 import { designChecks, DEFAULT_CLASS, type Check } from '../../engine/results';
 import { runSettled, type TransientResult } from '../../engine/transient';
 import { solveSteady } from '../../engine/steady';
+import { drainsAfterStop, drainText } from '../../engine/drain';
 import { allEvents, type Network, type TransientEvent } from '../../engine/types';
 
 export type SystemKind = 'pumped' | 'gravity' | 'network' | 'hydro' | 'mixed';
@@ -110,11 +111,13 @@ export function standardScenarios(net: Network): Scenario[] {
   // the user's own operation stays as the first case
   const own = allEvents(net);
   if (own.length) out.push({ id: 'as-modelled', name: 'As modelled', why: 'The operation set in the model.', events: own, duration: Math.max(dur, net.settings.duration) });
+  const drains = drainsAfterStop(net);
   stations.forEach((st, k) => {
+    const drain = drains.find((d) => d.station === st.key.split('>')[1]);
     const sfx = stations.length > 1 ? ` (${st.label})` : '';
     if (st.running.length) {
       out.push({ id: `pf-all-${k}`, name: `Power failure, all running pumps${sfx}`, governing: k === 0,
-        why: 'All pumps stop at once and run down on their inertia: the largest flow change, usually the governing case for the protection.',
+        why: 'All pumps stop at once and run down on their inertia: the largest flow change, usually the governing case for the protection.' + (drain ? ` ${drainText(drain)}` : ''),
         events: [{ kind: 'pumpTrip', targets: st.running, start: 1, pumpMode: 'trip' }], duration: dur });
       if (st.running.length > 1) {
         const one = st.running[0];
@@ -126,7 +129,9 @@ export function standardScenarios(net: Network): Scenario[] {
         why: 'A soft stop (variable-speed drive or soft starter) is the normal shutdown and should be surge-free.',
         events: [{ kind: 'pumpTrip', targets: st.running, start: 1, pumpMode: 'ramp', duration: 20 }], duration: Math.max(dur, 40) });
     }
-    // start: the last pump starts while the others (if any) run
+    // start: the last pump starts while the others (if any) run. A line that has emptied by gravity is not started but
+    // filled (Operate, Fill and drain), so a start of the first pump is no surge case there
+    if (drain && !st.running.filter((id) => id !== st.pumps[st.pumps.length - 1]).length) return;
     const startId = st.pumps[st.pumps.length - 1];
     const others = st.running.filter((id) => id !== startId);
     out.push({ id: `start-${k}`, name: `${others.length ? 'Start of an additional pump' : 'Pump start'}${sfx}`,

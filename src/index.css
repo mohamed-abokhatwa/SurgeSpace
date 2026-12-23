@@ -764,7 +764,7 @@ details.pgroup > summary:hover { color: var(--accent); }
 .cv-del:disabled { opacity: 0.3; cursor: default; }
 .cv-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .cv-hint { margin-left: auto; font-size: 11px; color: var(--faint); }
-.duty-quick { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; margin-top: 10px; padding: 10px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line-2)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.duty-quick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 10px; padding: 10px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line-2)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
 .duty-quick .dq-l { grid-column: 1 / -1; font-size: 12px; font-weight: 600; color: var(--text); }
 
 /* ═══ Autopilot ═══ */
@@ -1345,3 +1345,8 @@ details.pgroup > summary:hover { color: var(--select); }
 .sec th, .kd th { white-space: nowrap; }
 .rb-fact small { text-align: start; } .canvas-wrap canvas { direction: ltr; }
 @media (max-width: 1360px) { .sec-fact.hi { display: none; } }
+
+.duty-quick .field, .duty-quick input { min-width: 0; width: 100%; }
+.empty > span { max-width: 46ch; }
+.sec-unread { margin: 8px 0 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, #d97706 12%, var(--panel)); color: var(--text); border-inline-start: 3px solid #d97706; overflow-wrap: anywhere; }
+.pv-note { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-inline-start: 3px solid var(--accent); }

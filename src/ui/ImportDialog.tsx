@@ -4,7 +4,7 @@ import { parseInp } from '../engine/inp';
 import { defaultSettings, type Network } from '../engine/types';
 import { download } from './util';
 
-type Tab = 'epanet' | 'sheet' | 'profile' | 'dxf';
+type Tab = 'epanet' | 'db' | 'sheet' | 'profile' | 'dxf';
 
 const NODE_TEMPLATE = 'id\tx\ty\televation\tdemand (L/s)\ttype\thead\nR1\t0\t0\t100\t\treservoir\t105\nJ1\t500\t0\t92\t5\tjunction\t\nJ2\t1200\t150\t88\t8\tjunction\t\n';
 const PIPE_TEMPLATE = 'id\tfrom\tto\tlength (m)\tdiameter (mm)\troughness (mm)\twave speed (m/s)\tclass (bar)\nP1\tR1\tJ1\t500\t300\t0.1\t1100\tPN16\nP2\tJ1\tJ2\t720\t250\t0.1\t1100\tPN16\n';
@@ -56,7 +56,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
           <button className="btn ghost" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="tabs" style={{ padding: 0, margin: '10px 0 14px' }}>
-          {([['epanet', 'EPANET file'], ['sheet', 'Spreadsheet'], ['profile', 'Long-section profile'], ['dxf', 'CAD drawing (DXF)']] as const).map(([k, l]) => (
+          {([['epanet', 'EPANET file'], ['db', 'Bentley model (.sqlite)'], ['sheet', 'Spreadsheet'], ['profile', 'Long-section profile'], ['dxf', 'CAD drawing (DWG, DXF)']] as const).map(([k, l]) => (
             <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setErr(''); }}>{l}</button>
           ))}
         </div>
@@ -66,6 +66,13 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
           <div>
             <p className="small muted">Open an EPANET <span className="mono">.inp</span> file, exported from EPANET, WaterGEMS, WaterCAD, InfoWater or most network tools. Nodes, pipes, pumps, valves, curves and coordinates are read; wave speeds and pump inertia get defaults you can review.</p>
             <button className="btn primary" onClick={() => readFile('.inp,.txt', (f) => f.text().then((t) => { try { const r = parseInp(t, f.name.replace(/\.\w+$/, '')); onImport(r.network, r.notes); } catch (e) { fail(e); } }))}>Choose .inp file</button>
+          </div>
+        )}
+
+        {tab === 'db' && (
+          <div>
+            <p className="small muted">Open the database a WaterGEMS, WaterCAD or other Bentley water model keeps next to its project file: <span className="mono">name.wtg.sqlite</span>. Pipes with their wave speeds, pumps with curve and inertia, valves, air valves, tanks and surge vessels (dipping-tube tanks too), levels and coordinates are read. Nothing is changed in the file.</p>
+            <button className="btn primary" onClick={() => readFile('.sqlite,.db', (f) => void (async () => { try { const { importModelDb } = await import('../app/modelDb'); const m = importModelDb(new Uint8Array(await f.arrayBuffer()), f.name.replace(/\.wtg\.sqlite$|\.\w+$/i, '')); onImport(m.network, m.notes); } catch (e) { fail(e); } })())}>Choose .sqlite file</button>
           </div>
         )}
 
@@ -126,13 +133,14 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
               <label className="field"><span>Wave speed (m/s)</span><input type="number" value={dxfOpt.wavespeed} onChange={(e) => setDxfOpt({ ...dxfOpt, wavespeed: +e.target.value })} /></label>
               <label className="field"><span>Only layers containing (optional)</span><input value={dxfOpt.layerFilter} placeholder="e.g. WATER" onChange={(e) => setDxfOpt({ ...dxfOpt, layerFilter: e.target.value })} /></label>
             </div>
-            <button className="btn primary" style={{ marginTop: 10 }} onClick={() => readFile('.dxf', (f) => f.text().then((t) => {
+            <button className="btn primary" style={{ marginTop: 10 }} onClick={() => readFile('.dxf,.dwg', (f) => void (/\.dwg$/i.test(f.name) ? Promise.all([import('../app/dwg'), f.arrayBuffer()]).then(([m, b]) => m.readDwg(new Uint8Array(b), f.name)) : f.text()).catch((e) => { fail(e); return ''; }).then((t) => {
+              if (!t) return;
               try {
                 const r = importDxf(t, { ...dxfOpt, diameter: dxfOpt.diameter / 1000, layerFilter: dxfOpt.layerFilter || undefined });
                 const net: Network = { name: f.name.replace(/\.\w+$/, ''), nodes: r.nodes, pipes: r.pipes, pumps: [], valves: [], event: { kind: 'none', targets: [], start: 1 }, settings: defaultSettings() };
                 onImport(net, r.notes);
               } catch (e) { fail(e); }
-            }))}>Choose .dxf file</button>
+            }))}>Choose a .dwg or .dxf file</button>
           </div>
         )}
       </div>

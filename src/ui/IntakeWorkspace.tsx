@@ -3,7 +3,7 @@
 // built, checked against the documents, and protected (air valve plan tested in surge runs, air vessel sizing).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
-import { buildBasis, buildFromBasis, chainageAt, findGaps, lineChainage, newId, readDocument, sheetEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc, type VerifyItem } from '../app/intake';
+import { buildBasis, buildFromBasis, chainageAt, findGaps, lineChainage, newId, planDocs, readDocument, ruleEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc, type VerifyItem } from '../app/intake';
 import type { AirValvePlanItem } from '../app/airValvePlan';
 import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../app/planNetwork';
 import type { VesselSizing } from '../engine/analysis';
@@ -36,7 +36,7 @@ export interface IntakeSession {
 type Stage = 'docs' | 'review' | 'gaps' | 'build' | 'protect';
 const STAGES: [Stage, string][] = [['docs', 'Documents'], ['review', 'Review'], ['gaps', 'Missing data'], ['build', 'Build and check'], ['protect', 'Protection']];
 const TYPE_NAMES: Record<EvType, string> = { profilePoint: 'Long section point', reservoir: 'Reservoir', tank: 'Tank', pump: 'Pump', pumpCurvePoint: 'Pump curve point', pipe: 'Pipe', valve: 'Valve', checkValve: 'Check valve', airValve: 'Air valve', washout: 'Washout', junction: 'Junction', design: 'Design data', note: 'Note' };
-const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.xlsm,.xls,.csv,.tsv,.dxf,.txt,.md';
+const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.xlsm,.xls,.csv,.tsv,.dxf,.dwg,.txt,.md';
 const fmtVal = (v: number | string) => (typeof v === 'number' ? (Math.abs(v) >= 1000 || Number.isInteger(v) ? String(Math.round(v * 100) / 100) : v.toPrecision(4)) : v);
 const valuesText = (e: Evidence) => Object.entries(e.values).map(([k, v]) => `${k} = ${fmtVal(v)}`).join('; ');
 const parseValues = (s: string): Record<string, number | string> => {
@@ -72,9 +72,9 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
       setBusy(`${tr('Opening')} ${f.name}…`);
       try {
         const d = await readDocument(f, (m) => setBusy(m));
-        const ev = d.kind === 'sheet' ? sheetEvidence(d) : [];
+        const { items: ev, summary } = ruleEvidence(d), whole = d.kind === 'sheet' || d.kind === 'dxf';
         added.push(d);
-        setSession((s) => ({ ...s, docs: [...s.docs, d], evidence: [...s.evidence, ...ev], read: { ...s.read, [d.id]: ev.length > 0 }, summaries: ev.length ? { ...s.summaries, [d.id]: `${ev.length} ${tr('items read from the table headers (no AI needed)')}` } : s.summaries }));
+        setSession((s) => ({ ...s, docs: [...s.docs, d], evidence: [...s.evidence, ...ev], read: { ...s.read, [d.id]: whole && ev.length > 0 }, summaries: ev.length ? { ...s.summaries, [d.id]: `${summary} (${tr('no AI needed')})` } : s.summaries }));
       } catch (e) { setErr(`${f.name}: ${(e as Error).message}`); }
     }
     setBusy(null);
@@ -104,10 +104,10 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
   };
 
   // ── gaps follow the evidence ──
-  const hasPlan = S.docs.some((d) => d.kind === 'dxf' && (d.dxf?.layers.length ?? 0) > 0);
+  const fewProfile = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
+  const hasPlan = fewProfile && planDocs(S.docs, S.evidence).length > 0;
   const hasItems = S.evidence.some((e) => e.status !== 'rejected' && e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
   useEffect(() => { setSession((s) => ({ ...s, gaps: findGaps(s.evidence, s.gaps, hasPlan || hasItems) })); }, [S.evidence, hasPlan, hasItems, setSession]);
-  const fewProfile = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
   const mode: 'line' | 'network' | 'items' = S.mode ?? (hasPlan && fewProfile ? 'network' : hasItems && fewProfile ? 'items' : 'line');
   const openCritical = S.gaps.filter((g) => g.critical && g.status === 'open');
   const basis = useMemo(() => buildBasis(S.evidence, S.gaps, S.docs), [S.evidence, S.gaps, S.docs]);
@@ -126,7 +126,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
   const itemsCfg = (): NonNullable<IntakeSession['netPlan']> => ({ doc: '', layers: [], units: 'm', symbols: {}, roles: {} });
   const planCfg = (): NonNullable<IntakeSession['netPlan']> => {
     if (S.netPlan && S.netPlan.doc !== '') return S.netPlan;
-    const d = S.docs.find((x) => x.kind === 'dxf' && x.dxf?.layers.length)!;
+    const d = planDocs(S.docs, S.evidence)[0];
     // symbols and pipe layers: the AI's mapping where it gave one, else a guess from the names
     const aiSym: Record<string, SymbolKind> = {}, aiLayers: string[] = [];
     for (const e of S.evidence) if (e.status !== 'rejected' && e.type === 'note' && e.source.doc === d.id) {

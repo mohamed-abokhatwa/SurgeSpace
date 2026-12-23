@@ -1,6 +1,7 @@
 // Reading results: design checks, turbine speeds and pipe forces (no engine runs, so the interface can load it
 // without the solvers).
 import type { PipeEnvelope, TransientResult } from './transient';
+import { drainsAfterStop } from './drain';
 import { G, HB, HV, RHO, allEvents, area, type Network } from './types';
 
 export type CheckLevel = 'fail' | 'warn' | 'pass' | 'info';
@@ -59,6 +60,10 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   );
   if (cav.sig)
     out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${cav.v >= 1e-3 ? `${(cav.v * 1000).toFixed(0)} L` : `${(cav.v * 1e6).toFixed(1)} mL`} in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge; their height depends on the grid, the friction model and the free gas assumed, so run Uncertainty for the range (it re-runs at half the time step, with quasi-steady friction and with less free gas).`, where: { pipe: cav.pipe, s: cav.s } });
+  // a steady state that cannot exist: the water column would be below full vacuum before anything happens
+  let dry = { p: Infinity, pipe: '', s: 0 };
+  for (const e of envs) for (let i = 0; i < e.s.length; i++) { const p = e.hSteady[i] - e.z[i]; if (p < dry.p) dry = { p, pipe: e.id, s: e.s[i] }; }
+  if (dry.p < HV - HB) out.push({ level: 'fail', title: 'The line cannot be full before the event', detail: `The level lines put ${dry.pipe} at ${fmt(dry.s)} m at ${fmt(dry.p)} m before the event, below full vacuum (${fmt(HV - HB)} m): the water column breaks there and the line stands partly empty. The pressures of this run do not apply; look at the filling instead (Operate, Fill and drain).`, where: { pipe: dry.pipe, s: dry.s } });
   // a duty beyond the last point of the head curve is extrapolated: the flow, and so the surge, may be wrong
   for (const p of net.pumps) {
     const q = Math.abs(r.steady.flows[p.id] ?? 0), qEnd = Math.max(0, ...(p.curve ?? []).map((c) => c[0]));
@@ -67,6 +72,14 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   }
   for (const [id, v] of Object.entries(r.vessels)) {
     const reserve = v.minWater > 1e-9 ? ` (dip tube keeps ${v.minWater.toFixed(2)} m³)` : '';
+    const vented = !!net.nodes.find((n) => n.id === id)?.vessel?.dipTube;
+    if (vented) {
+      const drains = drainsAfterStop(net).length > 0, air = r.airValves[id]?.maxAir ?? 0;
+      if (v.emptied && !drains) out.push({ level: 'fail', title: `Dipping-tube tank ${id} runs dry`, detail: `All its ${v.volume.toFixed(1)} m³ went into the line and ${(air * 1000).toFixed(0)} L of air followed. Make it larger.`, where: { node: id } });
+      else if (v.emptied) out.push({ level: 'info', title: `Dipping-tube tank ${id} runs dry, then lets air in`, detail: `Its ${v.volume.toFixed(1)} m³ carry the line through the surge; the line then goes on emptying by gravity and air enters through the tube (up to ${(air * 1000).toFixed(0)} L in this run), which holds the pressure near zero. The line must be refilled slowly before the next start.`, where: { node: id } });
+      else out.push({ level: 'pass', title: `Dipping-tube tank ${id}`, detail: `Air volume ${v.minGas.toFixed(2)}–${v.maxGas.toFixed(2)} m³ of ${v.volume.toFixed(1)} m³ (start ${v.initialGas.toFixed(2)} m³); it does not run dry.`, where: { node: id } });
+      continue;
+    }
     if (v.emptied) out.push({ level: 'fail', title: `Air vessel ${id} empties`, detail: `The usable water ran out${reserve}. Increase its volume or its initial water volume (less gas or a lower pre-charge).`, where: { node: id } });
     else {
       const minWater = v.volume - v.maxGas;
@@ -120,10 +133,16 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
     const set = v.control.type === 'FCV' ? `${(v.control.set * 1000).toFixed(1)} L/s` : `${fmt(v.control.set)} m`;
     out.push({ level: 'info', title: `${name} ${v.id}`, detail: `Set point ${set}; ${v.control.active ? 'active during the transient' : 'locked at its steady opening during the transient'}. Opening ${(lo * 100).toFixed(1)}–${(hi * 100).toFixed(1)} % of full area.` });
   }
+  if (r.balance) {
+    const b = r.balance, pct = (Math.abs(b.error) / Math.max(b.moved, 1e-9)) * 100;
+    out.push(pct > 1 && Math.abs(b.error) > 0.01
+      ? { level: 'warn', title: 'Water balance does not close', detail: `${(b.error * 1000).toFixed(0)} L unaccounted for (${pct.toFixed(1)} % of the water moved): check the devices and use the fine accuracy in Run Setup.` }
+      : { level: 'pass', title: 'Water balance closes', detail: `Every litre is accounted for to within ${Math.max(Math.abs(b.error) * 1000, 0.1).toFixed(1)} L of ${b.moved.toFixed(1)} m³ moved (${pct < 0.01 ? 'under 0.01' : pct.toFixed(2)} %).` });
+  }
   if (r.maxAdjust > net.settings.maxAdjust)
     out.push({ level: 'warn', title: 'Wave speeds adjusted beyond the target', detail: `Up to ${(r.maxAdjust * 100).toFixed(2)} %.` });
   else
-    out.push({ level: 'pass', title: 'Exact geometry', detail: `Wave speeds adjusted by at most ${(r.maxAdjust * 100).toFixed(2)} %; pipe lengths unchanged.${r.rigidPipes.length ? ` ${r.rigidPipes.length} very short pipe(s) modelled as rigid columns.` : ''}` });
+    out.push({ level: 'pass', title: 'Exact geometry', detail: `Wave speeds adjusted by at most ${(r.maxAdjust * 100).toFixed(2)} %; pipe lengths unchanged.${r.rounded?.pipes ? ` The travel time of ${r.rounded.pipes} short pipe${r.rounded.pipes > 1 ? 's' : ''} was rounded by at most ${(r.rounded.worst * 1000).toFixed(0)} ms.` : ''}${r.rigidPipes.length ? ` ${r.rigidPipes.length} very short pipe(s) modelled as rigid columns.` : ''}` });
   for (const tr of turbineSpeeds(net, r)) {
     if (tr.mode !== 'rejection') { out.push({ level: 'info', title: `Turbine ${tr.id}`, detail: `Synchronised to the grid; rated output ${tr.ratedPower.toFixed(0)} kW.` }); continue; }
     const pct = Math.round((tr.maxSpeed - 1) * 100);

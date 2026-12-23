@@ -1,7 +1,7 @@
 // Steady state by the global gradient algorithm (Todini & Pilati), the method EPANET uses.
 // Gives the initial heads and flows for the transient.
 import { pipeR, pumpCurve, valveKv } from './hydraulics';
-import { G, applyFluid, area, type Network } from './types';
+import { G, applyFluid, area, fixedHead, type Network } from './types';
 import { controlArea, valveArea } from './devices';
 import { prepareNetwork } from './prepare';
 
@@ -69,6 +69,22 @@ export function solveSteady(netIn: Network): SteadyResult {
 }
 
 function solveSteadyBase(netIn: Network): SteadyResult {
+  // a tank filled from the top cannot feed the line: where the solution would draw from it, its pipe carries nothing
+  const tops = new Set(netIn.nodes.filter((n) => n.kind === 'reservoir' && n.topInlet !== undefined && n.topInlet >= (n.head ?? n.elev)).map((n) => n.id));
+  if (!tops.size) return solveSteadyOnce(netIn);
+  let net = netIn;
+  for (let k = 0; k < 6; k++) {
+    const r = solveSteadyOnce(net);
+    const back = net.pipes.filter((p) => !p.closed && ((tops.has(p.from) && (r.flows.get(p.id) ?? 0) > 1e-6) || (tops.has(p.to) && (r.flows.get(p.id) ?? 0) < -1e-6)));
+    if (!back.length) return r;
+    // the worst one first: closing it can turn the others round
+    const w = back.reduce((a, b) => (Math.abs(r.flows.get(b.id)!) > Math.abs(r.flows.get(a.id)!) ? b : a));
+    net = { ...net, pipes: net.pipes.map((p) => (p.id === w.id ? { ...p, closed: true } : p)) };
+  }
+  return solveSteadyOnce(net);
+}
+
+function solveSteadyOnce(netIn: Network): SteadyResult {
   applyFluid(netIn.settings);
   const net = prepareNetwork(netIn);
   const areas = new Map(net.valves.map((v) => [v.id, valveArea(v, v.opening)] as [string, number]));
@@ -112,7 +128,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
   net.pumps.forEach((p, k) => links.push({ id: p.id, i: nodeOf(p.from, p.id), j: nodeOf(p.to, p.id), kind: 'pump', ref: k }));
   net.valves.forEach((v, k) => links.push({ id: v.id, i: nodeOf(v.from, v.id), j: nodeOf(v.to, v.id), kind: 'valve', ref: k }));
 
-  const H = net.nodes.map((n) => (n.kind === 'reservoir' ? n.head ?? n.elev : NaN));
+  const H = net.nodes.map((n) => (n.kind === 'reservoir' ? fixedHead(n) : NaN));
   const maxFixed = Math.max(...H.filter((h) => !Number.isNaN(h)), ...net.nodes.map((n) => n.elev));
   for (let i = 0; i < N; i++) if (!fixed[i]) H[i] = init?.heads.get(net.nodes[i].id) ?? maxFixed;
   if (!fixed.some(Boolean)) throw new Error('The network needs at least one reservoir or tank (a fixed head).');

@@ -1,5 +1,6 @@
 // The long section of a route as something to edit: the levels of its nodes and of the points between them, read and
 // changed in one place (drag, type or paste). Pure functions; the editor is ui/SectionEditor.tsx.
+import { inStations, parseStation } from './stations';
 import type { Network, Pipe } from '../engine/types';
 import { findPath } from '../ui/util';
 
@@ -81,10 +82,18 @@ export function removeLevel(net: Network, pt: SecPoint): Network {
 
 /** Rows of chainage and level pasted from a spreadsheet or typed (tabs, spaces, commas or semicolons; "1+250" is
  *  read as 1250; thousands commas are allowed when tabs separate the columns). */
-export function parseRows(text: string): [number, number][] {
-  const num = (s: string, tabbed: boolean) => { const m = /^(\d+)\+(\d+(?:\.\d+)?)$/.exec(s.trim()); if (m) return Number(m[1]) * 1000 + Number(m[2]); return Number((tabbed ? s.replace(/,(?=\d{3}\b)/g, '') : s).trim()); };
-  return text.split(/\r?\n/).map((l) => { const tab = l.includes('\t'); const c = (tab ? l.split('\t') : l.trim().split(/[\s;,]+/)).filter((x) => x.trim() !== ''); return c.length >= 2 ? [num(c[0], tab), num(c[1], tab)] as [number, number] : null; })
-    .filter((r): r is [number, number] => !!r && r.every(Number.isFinite)).sort((x, y) => x[0] - y[0]);
+export function parseRows(text: string): [number, number][] { return readRows(text).rows; }
+/** The rows read and the lines that could not be (never dropped in silence). The first line may be a heading. */
+export function readRows(text: string): { rows: [number, number][]; unread: string[] } {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const cells = lines.map((l) => { const tab = l.includes('\t'); return (tab ? l.split('\t') : l.trim().split(/[\s;,]+/)).map((x) => x.trim()).filter((x) => x !== ''); });
+  const st = inStations(cells.map((c) => c[0]));
+  const rows: [number, number][] = [], unread: string[] = [];
+  cells.forEach((c, i) => {
+    const a = parseStation(c[0], st), b = c.length > 1 ? parseStation(c[1]) : null;
+    if (a !== null && b !== null) rows.push([a, b]); else if (i > 0 || (a !== null) !== (b !== null)) unread.push(lines[i].trim());
+  });
+  return { rows: rows.sort((x, y) => x[0] - y[0]), unread };
 }
 
 /** Lay a long section (chainage, level) on the route: the pipes take its length, the nodes their levels from it, and

@@ -37,6 +37,7 @@ export const NODE_FIELDS: FieldDef<NetNode>[] = [
   { key: 'demand_lps', label: 'Demand', type: 'number', unit: 'L/s', q: 'flow', help: 'Base demand of a junction.', get: (e) => (e.demand ?? 0) * 1000, set: (e, v) => ({ ...e, demand: n(v) / 1000 }) },
   { key: 'emitter_lps_at_1m', label: 'Emitter coefficient', type: 'number', unit: 'L/s at 1 m', min: 0, help: 'Leakage, sprinkler or hydrant: flow C·p^γ to the atmosphere (0 = none).', get: (e) => (e.emitter ?? 0) * 1000, set: (e, v) => ({ ...e, emitter: n(v) > 0 ? n(v) / 1000 : undefined }) },
   { key: 'water_level_m', label: 'Water level', type: 'number', unit: 'm', q: 'head', help: 'Water surface level of a source.', get: (e) => e.head, set: (e, v) => ({ ...e, head: n(v) }) },
+  { key: 'top_inlet_m', label: 'Filled from the top: inlet level', type: 'number', unit: 'm', q: 'elevation', help: 'A tank filled from above its water: level of the inlet. The line then ends in the air at this level and the tank can never feed it. 0 = the pipe enters below the water.', get: (e) => e.topInlet ?? 0, set: (e, v) => ({ ...e, topInlet: n(v) ? n(v) : undefined }) },
   { key: 'kind', label: 'Type', type: 'enum', options: ['junction', 'reservoir'], help: 'Junction or fixed-level source.', get: (e) => e.kind, set: (e, v) => (v === 'reservoir' ? { ...e, kind: 'reservoir', head: e.head ?? e.elev + 5 } : { ...e, kind: 'junction', headSchedule: undefined }) },
 ];
 
@@ -119,6 +120,8 @@ export const DEVICE_FIELDS: Record<string, { key: string; unit?: string; help: s
     { key: 'k_out', help: 'Loss coefficient out of the vessel.', get: (x) => x.vessel?.kOut, set: (x, v) => ({ ...x, vessel: { ...x.vessel!, kOut: +v } }) },
     { key: 'polytropic_n', help: 'Gas polytropic exponent (1.0–1.4, 1.2 typical).', get: (x) => x.vessel?.n, set: (x, v) => ({ ...x, vessel: { ...x.vessel!, n: +v } }) },
     { key: 'shape', help: 'vertical, horizontal or sphere.', get: (x) => x.vessel?.shape ?? 'vertical', set: (x, v) => ({ ...x, vessel: { ...x.vessel!, shape: String(v) as 'vertical' } }) },
+    { key: 'dip_tube_m', unit: 'm', help: 'Dipping tube open to the atmosphere: its length from the top of the tank (0 = closed air vessel).', get: (x) => x.vessel?.dipTube?.length ?? 0, set: (x, v) => ({ ...x, vessel: { ...x.vessel!, dipTube: +v > 0 ? { diameter: 0.1, ...x.vessel!.dipTube, length: +v } : undefined } }) },
+    { key: 'dip_tube_mm', unit: 'mm', help: 'Diameter of the dipping tube.', get: (x) => (x.vessel?.dipTube ? x.vessel.dipTube.diameter * 1000 : undefined), set: (x, v) => ({ ...x, vessel: { ...x.vessel!, dipTube: { length: 1, ...x.vessel!.dipTube, diameter: +v / 1000 } } }) },
     { key: 'bladder', help: 'Bladder separates gas and water.', get: (x) => !!x.vessel?.bladder, set: (x, v) => ({ ...x, vessel: { ...x.vessel!, bladder: !!v || undefined } }) },
   ],
   airValve: [

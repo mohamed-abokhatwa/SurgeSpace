@@ -55,6 +55,19 @@ export function waterDepthOf(g: VesselGeometry, Vw: number): number {
   return (lo + hi) / 2;
 }
 
+/** Air trapped above the lower end of a dipping tube when the tank fills: the space `chamber` at atmospheric pressure,
+ *  compressed (slowly, isothermal) to the operating pressure. */
+export function dippingTubeGas(V: number, chamber: number, headAt: (Vg: number) => number): number {
+  let Vg = chamber * 0.2;
+  for (let k = 0; k < 60; k++) {
+    const p0 = headAt(Vg);
+    const next = p0 > HB ? Math.min((chamber * HB) / p0, V * 0.98) : chamber;
+    if (Math.abs(next - Vg) < 1e-10 * V) { Vg = next; break; }
+    Vg = 0.5 * (Vg + next);
+  }
+  return Vg;
+}
+
 /** Initial gas volume of a bladder tank from its pre-charge (isothermal charging: p_pre·V = p0·Vg).
  *  `headAt(Vg)` gives the absolute gas head at the operating point for a gas volume (it depends on the water level). */
 export function prechargeGas(V: number, prechargeHead: number, headAt: (Vg: number) => number): { gas: number; holdsWater: boolean } {

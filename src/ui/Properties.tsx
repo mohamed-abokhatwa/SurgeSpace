@@ -13,7 +13,7 @@ import { EL, nodeDevices, nodeKind, valveKind } from '../app/elements';
 import { dutyCurve, isAssumed } from '../app/guess';
 import { matchName, pipeLengthFromDrawing, renameElement, reversePipe, type ElRef } from '../app/edit';
 import { fmtQ, unitOf, useUnits, type Quantity } from '../app/units';
-import { DEFAULT_FLUID, PIPE_MATERIALS, waveSpeed } from '../app/catalogues';
+import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from '../app/catalogues';
 import { ElIcon } from './Icons';
 import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
@@ -159,6 +159,9 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
         ) : (
           <Group title="Water level">
             <QNum label="Water surface level" q="head" assumed={isAssumed(n, 'head')} value={n.head ?? n.elev} onChange={(v) => v !== undefined && set({ head: v })} />
+            <label className="row dev-check"><input type="checkbox" checked={n.topInlet !== undefined} onChange={(e) => set({ topInlet: e.target.checked ? +((n.head ?? n.elev) + 0.5).toFixed(2) : undefined })} /> {tr('The pipe fills this tank from the top')}</label>
+            {n.topInlet !== undefined && <><QNum label="Level of the inlet" q="elevation" value={n.topInlet} digits={2} onChange={(v) => v !== undefined && set({ topInlet: v })} />
+              <p className="hint">{tr('The line ends in the air at this level. The tank can never feed it back, and air follows the water when the line drains.')}</p></>}
             {n.headSchedule && (
               <>
                 <label className="field" style={{ marginTop: 8 }}><span>Level varies by</span>
@@ -277,7 +280,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
   const drawn = pipeLengthFromDrawing(net, p);
   const mat = PIPE_MATERIALS.find((m) => m.name === p.material);
   const fluid = net.settings.fluid ?? DEFAULT_FLUID;
-  const wallM = (p.wall ?? (mat ? mat.wallRatio * p.diameter * 1000 : NaN)) / 1000;
+  const wallM = (p.wall ?? (mat ? typicalWall(mat, p.diameter) * 1000 : NaN)) / 1000;
   const aCalc = mat && wallM > 0 ? waveSpeed({ D: p.diameter, e: wallM, E: mat.E, nu: mat.poisson, K: fluid.bulkModulus ?? 2.19, rho: fluid.density, restraint: 'anchoredJoints' }) : NaN;
   const e = result?.envelopes.find((x) => x.id === p.id);
   let maxP = -Infinity, minP = Infinity;
@@ -323,7 +326,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         </label>
         <div className="grid2" style={{ marginTop: 8 }}>
           <label className="field"><span>{dw ? 'Roughness ε' : 'Hazen–Williams C'}{dw ? <em className="unit"> mm</em> : null}</span><input type="number" step="any" value={p.roughness} onChange={(e) => set({ roughness: num(e.target.value) || 0 })} /></label>
-          <label className="field"><span>Wall thickness <em className="unit">mm</em></span><input type="number" step="any" value={p.wall ?? ''} placeholder={mat ? (mat.wallRatio * p.diameter * 1000).toFixed(1) : 'optional'} onChange={(e) => set({ wall: num(e.target.value) || undefined })} /></label>
+          <label className="field"><span>Wall thickness <em className="unit">mm</em></span><input type="number" step="any" value={p.wall ?? ''} placeholder={mat ? (typicalWall(mat, p.diameter) * 1000).toFixed(1) : 'optional'} onChange={(e) => set({ wall: num(e.target.value) || undefined })} /></label>
           <QNum label="Wave speed" q="wavespeed" assumed={isAssumed(p, 'material')} value={p.wavespeed} digits={1} onChange={(v) => v !== undefined && set({ wavespeed: v })} />
           <QNum label="Pressure class" q="pressureHead" value={p.pressureClass} digits={1} placeholder="optional" onChange={(v) => set({ pressureClass: v })} />
         </div>

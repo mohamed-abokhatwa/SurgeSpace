@@ -3,6 +3,7 @@ import { DEFAULT_RATES, type Rates } from '../app/autopilot/rates';
 import { tr } from '../app/i18n';
 
 const RATE_FIELDS: [keyof Rates, string, string][] = [
+  ['dipTankFixed', 'Dipping-tube tank, fixed', 'per tank'], ['dipTankPerM3', 'Dipping-tube tank, size', '× V^0.8 (m³)'],
   ['vesselFixed', 'Air vessel, fixed', 'per vessel'], ['vesselPerM3', 'Air vessel, size', '× V^0.8 (m³)'],
   ['airValveFixed', 'Air valve, fixed', 'each'], ['airValvePerMm', 'Air valve, size', 'per mm of orifice'], ['antiSlamFactor', 'Anti-slam (three-stage)', '× air valve'],
   ['feedTankFixed', 'Feed tank, fixed', 'each'], ['feedTankPerM3', 'Feed tank, size', 'per m³'],

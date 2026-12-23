@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { dayToDate } from './core';
 import { activate, askMoreTime, checkIn, DEMO, demoIssue, getLicence, planLabel, removeLicence, requestLicence, sendFeedback, startTrial, subscribeLicence } from './licence';
 
@@ -7,7 +7,17 @@ export const useLicence = () => useSyncExternalStore(subscribeLicence, getLicenc
 const date = (d: number | null | undefined) => (d === null || d === undefined ? 'perpetual' : dayToDate(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
 type Msg = { ok: boolean; text: string } | null;
 
+/** Escape closes the window, as in every other window of the app. */
+function useEscape(onClose: () => void) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+}
+
 export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: () => void }) {
+  useEscape(onClose);
   const lic = useLicence();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -125,6 +135,7 @@ export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: (
 }
 
 export function TellUsDialog({ where, onClose }: { where: string; onClose: () => void }) {
+  useEscape(onClose);
   const [f, setF] = useState({ message: '', detail: '', reply_to: '', level: 'info' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);

@@ -1030,9 +1030,11 @@ export default function App() {
   ) : result && kpi && !stale && stage !== 'build' ? (
     <Suspense fallback={LOADING}><ResultBrief net={net} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : goStage('report'))} nextLabel={fails ? tr('Compare protection') : tr('Go to the report')} /></Suspense>
   ) : undefined;
+  const modelErrors = useMemo(() => (result || home || !net.pipes.length ? [] : healthCheck(net).filter((i) => i.level === 'error')), [net, result, home]);
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
     : !net.pipes.length ? { label: tr('Start: draw the network'), go: () => { goStage('build'); pickTool(net.nodes.some((x) => x.kind === 'reservoir') ? 'pipe' : 'reservoir'); }, tone: 'go' }
     : stage === 'build' && assumed && (!result || stale) && !(selected.length === 0 && showRight && right === 'props') ? { label: `${tr('Next')}: ${tr('enter the data')} (${assumed})`, go: () => { setSelected([]); setShowRight(true); setRight('props'); }, tone: 'go' }
+    : !result && modelErrors.length ? { label: `${tr('Next')}: ${tr('complete the model')} (${modelErrors.length})`, go: () => void run(undefined, false, true), tone: 'go' }
     : !result ? { label: `${tr('Next')}: ${tr('run the surge')}`, go: () => void run(undefined, false, true), tone: 'go' }
     : stale ? { label: tr('Model changed: run again'), go: () => void run(undefined, false, true), tone: 'go' }
     : fails ? { label: `${fails} ${tr(fails === 1 ? 'check fails' : 'checks fail')} → ${tr('Protect')}`, go: () => goStage('protect'), tone: 'bad' }
@@ -1359,7 +1361,7 @@ export default function App() {
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
-                {!result && !['section', 'whatif', 'filling', 'report', 'forces', 'tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty">Results appear here after a run. Press <b>Run</b> (F5).</div> : result && (
+                {!result && !['section', 'whatif', 'filling', 'report', 'forces', 'tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty"><span>Results appear here after a run. Press <b>Run</b> (F5).</span></div> : result && (
                   <>
                     {bottom === 'profile' && (
                       <div className="profile-wrap">

@@ -1,6 +1,6 @@
 // Guided model wizard: a pumped rising main or a gravity main from a few plain questions. It builds the model
 // through the same commands the copilot and scripts use, so the result is ordinary, editable data.
-import { PIPE_MATERIALS, waveSpeed } from './catalogues';
+import { PIPE_MATERIALS, typicalWall, waveSpeed } from './catalogues';
 import { execute, localContext } from './commands';
 import { solveSteady } from '../engine/steady';
 import type { Network } from '../engine/types';
@@ -41,7 +41,7 @@ const FRIC_EST = (Q: number, D: number, L: number, eps: number) => {
 export function wizardWaveSpeed(material: string, diameterMm: number): number {
   const m = PIPE_MATERIALS.find((x) => x.id === material) ?? PIPE_MATERIALS[0];
   const D = diameterMm / 1000;
-  return Math.round(waveSpeed({ D, e: D * m.wallRatio, E: m.E, nu: m.poisson, K: 2.19, rho: 998.2, restraint: 'anchoredJoints' }));
+  return Math.round(waveSpeed({ D, e: typicalWall(m, D), E: m.E, nu: m.poisson, K: 2.19, rho: 998.2, restraint: 'anchoredJoints' }));
 }
 
 /** The duty head per pump that delivers the flow: static lift plus friction, plus 5 % margin. */

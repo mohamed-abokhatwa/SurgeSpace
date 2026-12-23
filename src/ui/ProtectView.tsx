@@ -5,6 +5,7 @@ import type { CaseEnvelope, Scenario, ScenarioResult } from '../app/autopilot/sc
 import type { ProtectionOption, ProtectionStudy } from '../app/autopilot/protect';
 import type { Rates } from '../app/autopilot/rates';
 import { HB, HV, type Network } from '../engine/types';
+import { drainsAfterStop, drainText } from '../engine/drain';
 import { fmtQ, unitOf, useUnits } from '../app/units';
 import { tr } from '../app/i18n';
 import { Chart, Fill, type Series } from './Chart';
@@ -42,6 +43,7 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
   const list = study?.done?.options ?? study?.options ?? [];
   const cur = list.find((o) => o.id === pick) ?? study?.done?.best ?? list[0] ?? null;
   const b0 = study?.base.length ? worst(study.base) : null;
+  const drains = useMemo(() => { try { return drainsAfterStop(net); } catch { return []; } }, [net]);
   const chart = useMemo(() => {
     if (!study || !cur) return null;
     const g = cur.results.find((r) => r.env), before = study.base.find((r) => r.env);
@@ -100,6 +102,7 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
       </div>
       <div className="pv-main">
         {cur ? <>
+          {drains.map((d) => <p className="pv-note" key={d.high.where}>{drainText(d)}</p>)}
           <div className="pv-title"><div><h3>{cur.name}</h3><p>{cur.description}</p></div>
             <div className="pv-act"><button className="btn primary" disabled={running || stale} onClick={() => onApply(cur)}>{tr('Use this design')}</button><button className="btn" disabled={running || stale} onClick={() => onCase(cur)} title={tr('Keeps the present model and adds this design as a new case')}>{tr('Add as a case')}</button></div></div>
           <div className="pv-chart"><div className="pv-cap">{tr('Pressure along the line')}{chart ? ` · ${chart.name}` : ''}</div>
@@ -111,7 +114,7 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
             <table className="grid"><thead><tr><th>{tr('Case')}</th><th className="num">{tr('Lowest')}</th><th className="num">{tr('Highest')}</th><th>{tr('Result')}</th></tr></thead><tbody>
               {cur.results.map((r) => <tr key={r.id} title={r.fails.join('\n')}><td>{r.name}</td><td className={`num ${r.minP < net.settings.minPressure ? 'bad' : ''}`}>{P(r.minP)}</td><td className={`num ${r.maxRatio > 1 ? 'bad' : ''}`}>{P(r.maxP)}</td><td className={r.pass ? 'good' : 'bad'}>{r.pass ? tr('passes') : tr('fails')}</td></tr>)}</tbody></table>
           </div>
-          {study.done?.robustness && study.done.best?.id === cur.id && <p className="hint">{study.done.robustness.pass ? tr('It also holds when the wave speed, closure time, inertia and time step are varied.') : `${tr('With uncertain wave speed, inertia and closure time the lowest pressure reaches')} ${P(study.done.robustness.minPressure)}: ${tr('allow a margin.')}`}</p>}
+          {study.done?.robustness && study.done.best?.id === cur.id && <p className="hint">{study.done.robustness.pass ? tr('It also holds when the wave speed, closure time, inertia and time step are varied.') : `${tr('With uncertain wave speed, inertia and closure time the lowest pressure reaches')} ${P(study.done.robustness.minPressure)}: ${tr('allow a margin.')}`}{study.done.accuracy ? ` ${tr('Checked again with half the time step: the lowest pressure changes by')} ${P(study.done.accuracy.lowest)}.` : ''}</p>}
         </> : <div className="empty">{tr('The first design appears here in a moment.')}</div>}
       </div>
     </div>

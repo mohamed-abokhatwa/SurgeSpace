@@ -2,7 +2,7 @@
 // what blocks it, builds and verifies the model, runs every credible case, designs and compares the protection and
 // writes the report. The heavy steps (AI reading, surge runs) come in as dependencies, so the same conductor runs
 // in the app (AI provider + engine worker + question cards) and in the tests (stand-ins).
-import { buildBasis, buildFromBasis, findGaps, materialId, sheetEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
+import { buildBasis, buildFromBasis, findGaps, materialId, planDocs, ruleEvidence, surveyLines, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
 import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../planNetwork';
 import { healthCheck } from '../health';
 import type { Network } from '../../engine/types';
@@ -110,8 +110,9 @@ export function briefByRules(narrative: string): Brief {
 /** Conflicting values of one quantity (more than 5 % apart, or different text) among the accepted evidence. */
 const KEY_FIELDS: [EvType, string, string][] = [['pipe', 'diameter_mm', 'Internal diameter of the main (mm)'], ['pipe', 'material', 'Pipe material'], ['design', 'design_flow_lps', 'Design flow (L/s)'], ['pump', 'duty_flow_lps', 'Pump duty flow (L/s)'], ['pump', 'duty_head_m', 'Pump duty head (m)'], ['pump', 'count', 'Number of duty pumps'], ['pump', 'speed_rpm', 'Pump speed (rpm)']];
 export function conflicts(ev: Evidence[], docName: (id: string) => string): Question[] {
-  const out: Question[] = [];
+  const out: Question[] = [], sized = surveyLines(ev).linked?.some((l) => l.points.some((p) => p.dn));
   for (const [type, field, label] of KEY_FIELDS) {
+    if (sized && field === 'diameter_mm') continue; // the long sections say which diameter is where
     const vals = ev.filter((e) => e.status !== 'rejected' && e.type === type && e.values[field] !== undefined && e.values[field] !== '');
     const groups: { value: string | number; items: Evidence[] }[] = [];
     for (const e of vals) {
@@ -168,13 +169,15 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
     set({ stage: 'read' });
     for (const d of S.docs) {
       stop();
-      const rules = d.kind === 'sheet' ? sheetEvidence(d) : [];
-      if (rules.length) { set({ evidence: [...S.evidence, ...rules.map((e) => ({ ...e, status: 'accepted' as const }))], summaries: { ...S.summaries, [d.id]: `${rules.length} items from the table headers` } }); log(`${d.name}: ${rules.length} items read from the table headers (no AI needed).`, 'ok'); continue; }
-      if (!deps.ai) { if (d.kind !== 'dxf') log(`${d.name}: needs an AI account to be read; skipped.`, 'warn'); continue; }
+      // tables, long sections in drawings and stated values are read by rule; AI reads what is left
+      const rule = ruleEvidence(d), rules = rule.items.map((e) => ({ ...e, status: 'accepted' as const })), whole = d.kind === 'sheet' || d.kind === 'dxf';
+      if (rules.length && (whole || !deps.ai)) { set({ evidence: [...S.evidence, ...rules], summaries: { ...S.summaries, [d.id]: rule.summary } }); log(`${d.name}: ${rule.summary}, no AI needed.`, 'ok'); continue; }
+      if (!deps.ai) { if (d.kind !== 'dxf') log(`${d.name}: no values could be read by rule; with an AI account it can be read too. Skipped.`, 'warn'); continue; }
       log(`Reading ${d.name}…`);
       const r = await deps.ai.extract(d, input.narrative, (m) => log(m));
       // full auto: what the AI read is accepted; low confidence is kept but listed as an assumption to check
-      const items = r.items.map((e) => ({ ...e, status: 'accepted' as const }));
+      const ai = r.items.map((e) => ({ ...e, status: 'accepted' as const })), said = new Set(ai.flatMap((e) => Object.keys(e.values).map((k) => `${e.type}.${k}`)));
+      const items = [...ai, ...rules.filter((e) => !Object.keys(e.values).some((k) => said.has(`${e.type}.${k}`)))];
       set({ evidence: [...S.evidence, ...items], summaries: { ...S.summaries, [d.id]: r.summary } });
       for (const e of items.filter((x) => x.confidence < 0.6)) S.assumptions.push({ what: `${e.label ?? e.type} (${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''})`, value: Object.entries(e.values).map(([k, v]) => `${k} ${v}`).join(', '), why: 'Read with low confidence; check it on the page.', confidence: 'low' });
       log(`${d.name}: ${items.length} item${items.length === 1 ? '' : 's'}. ${r.summary}`, 'ok');
@@ -182,7 +185,8 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
 
     // ── 3 · ask ──
     set({ stage: 'ask' });
-    const hasPlan = S.docs.some((d) => d.kind === 'dxf' && (d.dxf?.layers.length ?? 0) > 0);
+    const fewProfile0 = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
+    const hasPlan = fewProfile0 && planDocs(S.docs, S.evidence).length > 0;
     const hasItems = S.evidence.some((e) => e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
     let gaps = findGaps(S.evidence, [], hasPlan || hasItems);
     const tri = triageGaps(gaps);
@@ -223,7 +227,8 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
     const basis = buildBasis(S.evidence, gaps, S.docs);
     const fewProfile = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
     const mode: 'line' | 'network' | 'items' = hasPlan && fewProfile ? 'network' : hasItems && fewProfile ? 'items' : 'line';
-    log(mode === 'line' ? 'Building a single main from the long section…' : mode === 'network' ? 'Building the network from the plan drawing…' : 'Building the network from the schedules…');
+    for (const c of basis.checks ?? []) log(c, /differ/.test(c) ? 'warn' : 'ok');
+    log(mode === 'line' ? ((basis.lines?.length ?? 0) > 1 ? `Building ${basis.lines!.length} lines: ${basis.lines!.map((l) => `${l.from} to ${l.to}`).join(', ')}…` : 'Building a single main from the long section…') : mode === 'network' ? 'Building the network from the plan drawing…' : 'Building the network from the schedules…');
     let net: Network, notes: string[], verify: { what: string; ok: boolean; detail: string }[];
     if (mode === 'line') {
       const b = await buildFromBasis(basis, S.name);
@@ -235,7 +240,7 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       let r;
       if (mode === 'items') r = networkFromItems(S.evidence, opts, S.name);
       else {
-        const d = S.docs.find((x) => x.kind === 'dxf' && x.dxf?.layers.length)!;
+        const d = planDocs(S.docs, S.evidence)[0];
         const aiSym: Record<string, SymbolKind> = {}, aiLayers: string[] = [];
         for (const e of S.evidence) if (e.status !== 'rejected' && e.type === 'note' && e.source.doc === d.id) {
           if (e.values.block && SYMBOL_KINDS.includes(String(e.values.kind) as SymbolKind)) aiSym[String(e.values.block)] = String(e.values.kind) as SymbolKind;

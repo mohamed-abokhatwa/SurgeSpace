@@ -43,11 +43,13 @@ export interface PipeMaterial {
   hwC: number;
   /** Typical wall thickness as a fraction of the internal diameter (first guess for the calculator). */
   wallRatio: number;
+  /** Wall thickness of a standard pipe, mm, where the standard gives it by size. */
+  wallMm?: (dn: number) => number;
   note?: string;
 }
 export const PIPE_MATERIALS: PipeMaterial[] = [
-  { id: 'di', name: 'Ductile iron (cement lined)', E: 169, poisson: 0.28, roughness: 0.1, hwC: 130, wallRatio: 0.0165 },
-  { id: 'steel', name: 'Carbon steel (lined)', E: 207, poisson: 0.3, roughness: 0.045, hwC: 120, wallRatio: 0.012 },
+  { id: 'di', name: 'Ductile iron (cement lined)', E: 169, poisson: 0.28, roughness: 0.1, hwC: 130, wallRatio: 0.0165, wallMm: (dn) => Math.max(6, 9 * (0.5 + 0.001 * dn)), note: 'Wall to EN 545, class K9: 9 (0.5 + 0.001 DN), at least 6 mm.' },
+  { id: 'steel', name: 'Carbon steel (lined)', E: 207, poisson: 0.3, roughness: 0.045, hwC: 120, wallRatio: 0.012, wallMm: (dn) => Math.max(4.5, 0.012 * dn) },
   { id: 'ss', name: 'Stainless steel', E: 193, poisson: 0.3, roughness: 0.015, hwC: 140, wallRatio: 0.01 },
   { id: 'ci', name: 'Grey cast iron (old)', E: 110, poisson: 0.25, roughness: 0.26, hwC: 100, wallRatio: 0.03 },
   { id: 'pvcu', name: 'PVC-U', E: 3.3, poisson: 0.45, roughness: 0.0015, hwC: 150, wallRatio: 0.06 },
@@ -59,6 +61,9 @@ export const PIPE_MATERIALS: PipeMaterial[] = [
   { id: 'ac', name: 'Asbestos cement', E: 24, poisson: 0.2, roughness: 0.05, hwC: 140, wallRatio: 0.06 },
   { id: 'cu', name: 'Copper', E: 117, poisson: 0.34, roughness: 0.0015, hwC: 140, wallRatio: 0.04 },
 ];
+
+/** Wall thickness to assume for a material and an internal diameter (m), in m. */
+export const typicalWall = (m: PipeMaterial, D: number) => (m.wallMm ? m.wallMm(D * 1000) / 1000 : m.wallRatio * D);
 
 export type Restraint = 'anchoredUpstream' | 'anchoredJoints' | 'expansionJoints';
 export const RESTRAINTS: { id: Restraint; name: string }[] = [

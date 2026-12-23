@@ -51,7 +51,9 @@ export function CurveEditor({ value, onChange, xLabel, yLabel, title, note, mark
     if (pr.length < 2 && !/\n/.test(t.trim())) return; // a single number: normal paste
     e.preventDefault();
     const add = pr.map(([a, b]) => [fmtN(a), fmtN(b)]);
-    commit([...rows.slice(0, i).filter((r) => r[0] || r[1]), ...add, ...rows.slice(i + 1).filter((r) => r[0] || r[1])], true);
+    // a block pasted in the first row is the whole curve; further down it takes the place of the rows it covers
+    const rest = i === 0 && add.length >= 2 ? [] : rows.slice(i + add.length).filter((r) => r[0] || r[1]);
+    commit([...rows.slice(0, i).filter((r) => r[0] || r[1]), ...add, ...rest], true);
   };
   const tableRef = useRef<HTMLTableElement>(null);
   const focusCell = (i: number, j: number) => setTimeout(() => (tableRef.current?.querySelector(`input[data-c="${i}-${j}"]`) as HTMLInputElement | null)?.focus(), 0);

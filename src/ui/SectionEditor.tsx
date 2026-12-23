@@ -1,7 +1,7 @@
 // The long section as a drawing you edit: drag the levels, double-click to add a point, or paste chainage and level
 // from a spreadsheet. The hydraulic grade line of the steady state follows live.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { addLevel, layProfile, levelAt, parseRows, removeLevel, routeSection, setLevel, type SecPoint } from '../app/section';
+import { addLevel, layProfile, levelAt, readRows, removeLevel, routeSection, setLevel, type SecPoint } from '../app/section';
 import { fmtQ, unitOf, useUnits } from '../app/units';
 import { tr } from '../app/i18n';
 import { solveSteady } from '../engine/steady';
@@ -87,7 +87,7 @@ export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: 
   const hgl = steady ? sec.points.filter((p) => p.node).map((p) => ({ ch: p.ch, h: steady.heads.get(p.node!)! })) : null;
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));
   const water = sec.points.filter((p) => p.water !== undefined).map((p) => ({ ch: p.ch, level: p.water!, side: (p.ch > sec.L / 2 ? 1 : -1) as 1 | -1, assumed: !!nodes.get(p.node!)?.guess?.includes('head') }));
-  const rows = parseRows(text);
+  const { rows, unread } = readRows(text);
   const assumed = sec.points.filter((p) => p.assumed).length;
   const hi = sec.points.reduce((m, p) => (p.z > m.z ? p : m));
   let low: { ch: number; p: number } | null = null;
@@ -114,6 +114,7 @@ export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: 
             <p>{tr('Copy two columns from the spreadsheet and paste them here. The line takes this length.')}</p>
             <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={'0\t96\n1200\t120\n2600\t146\n5000\t140'} aria-label={tr('Chainage and level')} />
             <span className="muted small">{rows.length ? `${rows.length} ${tr('points')} · ${((rows[rows.length - 1][0] - rows[0][0])).toLocaleString('en-US')} ${uL}` : tr('No points yet')}</span>
+            {unread.length > 0 && rows.length > 0 && <p className="sec-unread" role="alert">{unread.length} {tr(unread.length === 1 ? 'line could not be read:' : 'lines could not be read:')} <span dir="ltr">{unread.slice(0, 3).join(' · ')}{unread.length > 3 ? ' …' : ''}</span></p>}
             <div className="row" style={{ gap: 6 }}><button className="btn small primary" disabled={rows.length < 2 || rows[rows.length - 1][0] <= rows[0][0]} onClick={lay}>{tr('Use these levels')}</button><button className="btn small ghost" onClick={() => setPaste(false)}>{tr('Cancel')}</button></div>
           </div>
         ) : (<>

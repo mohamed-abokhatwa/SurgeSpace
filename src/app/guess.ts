@@ -3,7 +3,7 @@
 // shows them as "assumed", asks for them before a run, and prints them in the report.
 import type { NetNode, Network, Pipe, Pump, Valve } from '../engine/types';
 import { estimateInertia, pumpRatedQ } from '../engine/hydraulics';
-import { DEFAULT_FLUID, PIPE_MATERIALS, waveSpeed } from './catalogues';
+import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from './catalogues';
 import type { ElRef } from './edit';
 
 type El = NetNode | Pipe | Pump | Valve;
@@ -26,7 +26,7 @@ export function catalogueWaveSpeed(net: Network, p: Pipe): number | null {
   const m = PIPE_MATERIALS.find((x) => x.name === p.material);
   if (!m) return null;
   const fluid = net.settings.fluid ?? DEFAULT_FLUID;
-  const e = p.wall ? p.wall / 1000 : m.wallRatio * p.diameter;
+  const e = p.wall ? p.wall / 1000 : typicalWall(m, p.diameter);
   return Math.round(waveSpeed({ D: p.diameter, e, E: m.E, nu: m.poisson, K: fluid.bulkModulus ?? 2.19, rho: fluid.density, restraint: 'anchoredJoints' }));
 }
 

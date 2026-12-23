@@ -67,10 +67,22 @@ export function drainFlow(D: number, slope: number, C = 130): number {
 }
 
 type Pt = { s: number; z: number };
+/** The shape of a surveyed line without its small undulations: points that leave the straight line between their
+ *  neighbours by less than `tol` metres of level are dropped (a survey every 25–50 m has one at nearly every point). */
+function shape(p: Pt[], tol: number): Pt[] {
+  if (p.length <= 25) return p;
+  const keep = new Set([0, p.length - 1]), st: [number, number][] = [[0, p.length - 1]];
+  while (st.length) {
+    const [a, b] = st.pop()!; let w = -1, d = tol;
+    for (let i = a + 1; i < b; i++) { const e = Math.abs(p[i].z - (p[a].z + ((p[b].z - p[a].z) * (p[i].s - p[a].s)) / Math.max(p[b].s - p[a].s, 1e-9))); if (e > d) { d = e; w = i; } }
+    if (w > 0) { keep.add(w); st.push([a, w], [w, b]); }
+  }
+  return p.filter((_, i) => keep.has(i));
+}
 /** Long section of a pipe from its `from` end: end nodes plus intermediate profile points. */
 function pipeProfile(net: Network, p: Pipe): Pt[] {
   const za = net.nodes.find((n) => n.id === p.from)!.elev, zb = net.nodes.find((n) => n.id === p.to)!.elev;
-  return [{ s: 0, z: za }, ...(p.profile ?? []).filter((q) => q.s > 0 && q.s < p.length).sort((a, b) => a.s - b.s), { s: p.length, z: zb }];
+  return shape([{ s: 0, z: za }, ...(p.profile ?? []).filter((q) => q.s > 0 && q.s < p.length).sort((a, b) => a.s - b.s), { s: p.length, z: zb }], Math.max(0.5, p.diameter));
 }
 const hwC = (net: Network, p: Pipe) => (net.settings.friction === 'HW' ? p.roughness : 130);
 
@@ -136,6 +148,16 @@ export function planAirValves(net: Network, o: AirValvePlanOptions = {}, steadyI
       else if (g1 <= 0 && g2 < 0 && g1 - g2 >= dg) add(at, b.z, 'Increase in downward slope');
       const h0 = steady?.heads.get(p.from), h1 = steady?.heads.get(p.to);
       if (h0 !== undefined && h1 !== undefined) { const hs = h0 + ((h1 - h0) * toPipeS(b.s)) / p.length; if (hs - b.z < 0) add(at, b.z, 'Above the steady hydraulic grade line (negative pressure)', true); }
+    }
+  }
+  // on a surveyed line, points closer together than a quarter of the spacing are one place: the one that matters most
+  const rank = (it: AirValvePlanItem) => (it.critical ? 4 : 0) + (it.reasons.some((r) => r.startsWith('High point')) ? 2 : 1);
+  for (const p of open) {
+    if ((p.profile?.length ?? 0) <= 25) continue;
+    const on = [...items.values()].filter((it) => 'pipe' in it.at && it.at.pipe === p.id).sort((a, b) => (a.at as { s: number }).s - (b.at as { s: number }).s);
+    let last: AirValvePlanItem | null = null;
+    for (const it of on) {
+      if (last && (it.at as { s: number }).s - (last.at as { s: number }).s < spacing / 4) { if (rank(it) > rank(last) || (rank(it) === rank(last) && it.z > last.z)) { items.delete(last.id); last = it; } else items.delete(it.id); } else last = it;
     }
   }
   // 3. pump discharges

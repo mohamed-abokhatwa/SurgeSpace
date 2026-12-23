@@ -3,12 +3,12 @@
 // vessel mass oscillation, slow valve strokes, pump start-up and run-down over minutes, fast screening of
 // options. For fast events (pump trip with a long main, quick valve closure) use the wave engine.
 // Solved implicitly at each step (Newton on all heads, flows, pump speeds and device flows together).
-import { interpTable, motorTorque, turbineFactors, valveArea } from './devices';
+import { dippingTubeGas, interpTable, motorTorque, turbineFactors, valveArea } from './devices';
 import { fourQuadrant, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ } from './hydraulics';
 import { prepareNetwork } from './prepare';
 import { solveSteady, type SteadyResult } from './steady';
 import type { PipeEnvelope, RunOptions, TransientResult } from './transient';
-import { G, HB, HV, RHO, allEvents, applyFluid, area, type Network, type TransientEvent } from './types';
+import { G, HB, HV, RHO, allEvents, applyFluid, area, fixedHead, type Network, type TransientEvent } from './types';
 
 export const RIGID_MAX_UNKNOWNS = 40000;
 
@@ -81,7 +81,7 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
     return (valveBase[k] ** 2 * dh) / (q * q);
   });
   // storage devices at nodes
-  type Dev = { node: number; kind: 'vessel' | 'tank' | 'chamber'; chamber?: number; Qs: number; Vg: number; C: number; n: number; bottom: number; area: number; total: number; kIn: number; kOut: number; z: number; oneWay: boolean; top: number; minGas: number; maxGas: number; spilled: number; emptied: boolean; minLevel: number; maxLevel: number };
+  type Dev = { node: number; kind: 'vessel' | 'tank' | 'chamber'; chamber?: number; /** dipping tube: gas volume at which the tube opens to the air */ chamber0?: number; Qs: number; Vg: number; C: number; n: number; bottom: number; area: number; total: number; kIn: number; kOut: number; z: number; oneWay: boolean; top: number; minGas: number; maxGas: number; spilled: number; emptied: boolean; minLevel: number; maxLevel: number };
   const devs: Dev[] = [];
   const tankCurves = new Map<number, [number, number][]>();
   nodes.forEach((n, i) => {
@@ -92,10 +92,11 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
       const bottom = v.bottomElev ?? n.elev;
       const D = v.diameter ?? Math.cbrt((4 * v.volume) / (Math.PI * 2));
       const Aw = area(D);
-      const Vg = Math.min(v.gasVolume, v.volume * 0.98);
+      const tube = v.dipTube && v.dipTube.length > 0 ? v.dipTube : null, chamber = tube ? Math.min(tube.length * Aw, v.volume) : 0;
+      const Vg = tube && v.gasInput !== 'volume' ? dippingTubeGas(v.volume, chamber, (g) => H0 - (bottom + (v.volume - g) / Aw) + HB) : Math.min(v.gasVolume, v.volume * 0.98);
       const zw = bottom + (v.volume - Vg) / Aw;
       const pAbs = H0 - zw + HB;
-      devs.push({ node: i, kind: 'vessel', Qs: 0, Vg, C: pAbs * Vg ** v.n, n: v.n, bottom, area: Aw, total: v.volume, kIn: v.kIn / (2 * G * A * A), kOut: v.kOut / (2 * G * A * A), z: zw, oneWay: false, top: bottom + v.volume / Aw, minGas: Vg, maxGas: Vg, spilled: 0, emptied: false, minLevel: zw, maxLevel: zw });
+      devs.push({ node: i, kind: 'vessel', ...(tube ? { chamber0: chamber } : {}), Qs: 0, Vg, C: pAbs * Vg ** v.n, n: v.n, bottom, area: Aw, total: v.volume, kIn: v.kIn / (2 * G * A * A), kOut: v.kOut / (2 * G * A * A), z: zw, oneWay: false, top: bottom + v.volume / Aw, minGas: Vg, maxGas: Vg, spilled: 0, emptied: false, minLevel: zw, maxLevel: zw });
     } else if (n.tank) {
       const tk = n.tank, A = area(tk.connDiameter);
       const z = tk.oneWay ? tk.initialLevel ?? tk.bottomElev + 0.9 * (tk.topElev - tk.bottomElev) : H0;
@@ -149,8 +150,8 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
   });
 
   // ── state ──
-  const H = nodes.map((n) => (n.kind === 'reservoir' ? n.head ?? n.elev : steady.heads.get(n.id) ?? n.elev));
-  const res0 = nodes.map((n) => n.head ?? n.elev);
+  const H = nodes.map((n) => (n.kind === 'reservoir' ? fixedHead(n) : steady.heads.get(n.id) ?? n.elev));
+  const res0 = nodes.map((n) => fixedHead(n));
   const demand = nodes.map((n) => (n.kind !== 'junction' ? 0 : steady.outflow?.has(n.id) ? Math.max(steady.outflow.get(n.id)! - (steady.emitterFlow?.get(n.id) ?? 0), 0) : n.demand ?? 0));
   const emG = Math.max(st.emitterExp ?? 0.5, 0.05);
   const emC = nodes.map((n) => (n.kind === 'junction' ? Math.max(n.emitter ?? 0, 0) : 0));
@@ -385,6 +386,8 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
       d.Qs = Qs;
       if (d.kind === 'vessel') {
         d.Vg = Math.min(Math.max(d.Vg - Qs * dt, 1e-6), d.total);
+        // dipping tube uncovered: the gas is at atmospheric pressure (slow events: the air keeps up)
+        if (d.chamber0 !== undefined && d.Vg >= d.chamber0) d.C = HB * d.Vg ** d.n;
         if (d.Vg >= d.total - 1e-6) d.emptied = true;
         d.minGas = Math.min(d.minGas, d.Vg); d.maxGas = Math.max(d.maxGas, d.Vg);
         d.z = d.bottom + (d.total - d.Vg) / d.area;

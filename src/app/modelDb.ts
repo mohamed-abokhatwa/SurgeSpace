@@ -1,0 +1,128 @@
+// A Bentley water model database (.wtg.sqlite) opened directly: nodes, pipes, pumps, valves, tanks, air valves and
+// surge vessels with their data, in SI. The database keeps feet, cubic feet per second and psi whatever units were shown.
+import { PIPE_MATERIALS, typicalWall } from './catalogues';
+import { dutyCurve } from './guess';
+import { SqliteFile, type Row } from './sqliteRead';
+import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type Valve } from '../engine/types';
+
+const FT = 0.3048, CFS = FT ** 3, PSI = 0.70307, LBFT2 = 0.0421401;
+const N = (x: unknown) => (typeof x === 'number' ? x : Number(x ?? 0) || 0);
+const r = (x: number, d = 4) => +x.toFixed(d);
+
+export function importModelDb(data: Uint8Array, name: string): { network: Network; notes: string[] } {
+  const db = new SqliteFile(data), notes: string[] = [];
+  if (!db.has('IdahoPipe_Physical_Data') || !db.has('HMIModelingElement')) throw new Error('This database does not hold a water model.');
+  // the scenario: its alternatives, each falling back to its parent
+  const scen = db.rows('HMIScenario').filter((s) => !s.IsDeleted), s0 = scen[0];
+  const parentOf = new Map(db.rows('HMIAlternative').map((a) => [N(a.AlternativeID), a.ParentID === null ? 0 : N(a.ParentID)]));
+  const order = new Map<number, number>(); // alternative → how close it is to the scenario
+  for (const a of db.rows('HMIScenarioAlternative')) if (s0 && N(a.ScenarioID) === N(s0.ScenarioID)) { let id = N(a.AlternativeID), k = 0; while (id && !order.has(id) && k < 40) { order.set(id, k++); id = parentOf.get(id) ?? 0; } }
+  const table = (t: string) => { const out = new Map<number, Row>(), rank = new Map<number, number>(); for (const x of db.rows(t)) { const id = N(x.DomainElementID), k = order.get(N(x.AlternativeID)) ?? 99; if (!out.has(id) || k < rank.get(id)!) { out.set(id, x); rank.set(id, k); } } return out; };
+  const list = (t: string) => { const m = new Map<number, Row[]>(); for (const x of db.rows(t)) { if (x.AlternativeID !== undefined && !order.has(N(x.AlternativeID))) continue; const id = N(x.DomainElementID ?? x.SupportElementID); m.set(id, [...(m.get(id) ?? []), x]); } return m; };
+  if (scen.length > 1) notes.push(`The file holds ${scen.length} scenarios; the first one was taken.`);
+
+  const label = new Map<number, string>(), gone = new Set<number>(), used = new Map<string, number>();
+  for (const e of db.rows('HMIModelingElement')) { label.set(N(e.ElementID), String(e.Label ?? '').trim()); if (e.IsDeleted) gone.add(N(e.ElementID)); }
+  const uid = (want: string) => { const k = used.get(want) ?? 0; used.set(want, k + 1); return k ? `${want} (${k + 1})` : want; };
+  const active = new Map<number, boolean>();
+  for (const t of ['BaseIdahoNode', 'BaseLink', 'BaseDirectedNode']) for (const [id, x] of table(`${t}_HMIActiveTopology_Data`)) active.set(id, !!x.HMIActiveTopologyIsActive);
+  const live = (id: number) => !gone.has(id) && active.get(id) !== false;
+  const kinds = new Map<number, string>();
+  for (const t of ['IdahoJunction', 'IdahoHydrant', 'IdahoReservoir', 'IdahoTank', 'AirValve', 'HydropneumaticTank', 'DischargeToAtmosphere', 'SurgeTank', 'CheckValve', 'StandardPump', 'VariableSpeedPumpBattery', 'PRV', 'PSV', 'PBV', 'FCV', 'TCV', 'GPV', 'OrificeBetweenTwoPipes', 'ValveWithLinearAreaChange', 'Turbine', 'SavSrv', 'RuptureDisk', 'PeriodicHeadFlow']) for (const x of db.rows(t)) kinds.set(N(x.DomainElementID), t);
+
+  const elev = new Map<number, number>(), xy = new Map<number, [number, number]>();
+  for (const t of ['BaseIdahoNode', 'BaseDirectedNode']) {
+    for (const [id, x] of table(`${t}_Physical_Data`)) elev.set(id, r(N(x.Physical_NodeElevation) * FT));
+    for (const [id, x] of table(`${t}_HmiDataSetGeometry_Data`)) { const g = x.HMIGeometry; if (g instanceof Uint8Array && g.length >= 21) { const v = new DataView(g.buffer, g.byteOffset, g.byteLength), le = g[0] === 1; xy.set(id, [r(v.getFloat64(5, le) * FT, 2), r(v.getFloat64(13, le) * FT, 2)]); } }
+  }
+
+  // ── nodes ──
+  const nodes: NetNode[] = [], pipes: Pipe[] = [], pumps: Pump[] = [], valves: Valve[] = [], idOf = new Map<number, string>(), split = new Map<number, { s: string; d: string; down: number }>(), skipped = new Map<string, number>();
+  const demand = new Map<number, number>(); for (const [id, a] of list('IdahoDemandNode_Demand_DemandCollection')) demand.set(id, a.reduce((q, x) => q + N(x.DemandCollection_BaseFlow) * CFS, 0));
+  const T = Object.fromEntries(['IdahoTank_Physical_Data', 'ConventionalTank_Physical_Data', 'ConventionalTank_InitialSettings_Data', 'AirValve_Hammer_Data', 'HydropneumaticTank_Hammer_Data', 'HydropneumaticTank_Physical_Data', 'SurgeTank_Hammer_Data', 'BaseDirectedNode_HMIDataSetTopology_Data', 'BaseLink_HMIDataSetTopology_Data', 'BaseLink_Physical_Data', 'IdahoPipe_Physical_Data', 'IdahoPipe_Hammer_Data', 'IdahoPipe_InitialSettings_Data', 'StandardPump_Physical_Data', 'BasePump_InitialSettings_Data', 'BasePump_Hammer_Data', 'BaseValve_Physical_Data', 'BaseValve_InitialSettings_Data', 'BaseValve_Hammer_Data', 'PressureValve_InitialSettings_PressureValveSetting_ValvePressureType', 'PressureValve_InitialSettings_PressureValveSetting_ValveHGLType', 'BaseLink_HmiDataSetGeometry_Data'].map((t) => [t, table(t)])) as Record<string, Map<number, Row>>;
+  const levels = list('HydropneumaticTank_Hammer_VariableLevelCurve');
+  const directed = new Set(['StandardPump', 'VariableSpeedPumpBattery', 'PRV', 'PSV', 'PBV', 'FCV', 'TCV', 'GPV', 'CheckValve', 'OrificeBetweenTwoPipes', 'ValveWithLinearAreaChange', 'Turbine']);
+  // only what the pipes in use touch
+  const topo = [...T.IdahoPipe_Physical_Data.keys()].filter(live).map((id) => ({ id, a: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStartNodeID), b: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStopNodeID) })).filter((p) => p.a && p.b);
+  const touched = new Set(topo.flatMap((p) => [p.a, p.b]));
+  let vented = 0, airs = 0;
+  for (const id of touched) {
+    const kind = kinds.get(id) ?? 'IdahoJunction', z = elev.get(id) ?? 0, [x, y] = xy.get(id) ?? [0, 0], lb = label.get(id) || `N${id}`;
+    if (directed.has(kind)) {
+      const down = N(T.BaseDirectedNode_HMIDataSetTopology_Data.get(id)?.HMITopologyDownstreamLinkID) || topo.find((p) => p.a === id)?.id || 0, s = uid(`${lb}-S`), d = uid(`${lb}-D`);
+      nodes.push({ id: s, kind: 'junction', x: x - 0.5, y, elev: z }, { id: d, kind: 'junction', x: x + 0.5, y, elev: z }); split.set(id, { s, d, down }); continue;
+    }
+    const nid = uid(lb); idOf.set(id, nid);
+    const n: NetNode = { id: nid, kind: 'junction', x, y, elev: z }; nodes.push(n);
+    if (demand.get(id)) n.demand = r(demand.get(id)!, 6);
+    if (kind === 'IdahoReservoir') { n.kind = 'reservoir'; n.head = z; const inv = db.rows('IdahoReservoir_Hammer_Data').find((q) => N(q.DomainElementID) === id); n.elev = Math.min(z, inv ? r(N(inv.Hammer_InvertElevation) * FT) : z - 1); if (n.elev >= z) n.elev = r(z - 1); }
+    else if (kind === 'DischargeToAtmosphere') { n.kind = 'reservoir'; n.head = z; n.topInlet = z; n.elev = r(z - 1); }
+    else if (kind === 'IdahoTank') {
+      const p = T.IdahoTank_Physical_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id), i = T.ConventionalTank_InitialSettings_Data.get(id), base = c ? r(N(c.Physical_TankBaseElevation) * FT) : z;
+      n.kind = 'reservoir'; n.elev = base; n.head = i ? r(N(i.InitialSettings_TankInitialElevation) * FT) : base; if (n.head < base) n.head = r(base + N(i?.InitialSettings_TankInitialLevel) * FT);
+      if (p?.Physical_TankFillsFromTop) n.topInlet = r(N(p.Physical_InletInvertLevel) * FT);
+    } else if (kind === 'AirValve') {
+      const a = T.AirValve_Hammer_Data.get(id); if (!a) continue; airs++;
+      const inD = N(a.Hammer_AirInflowOrificeDiameter) * FT, out = N(a.Hammer_AirOutflowOrificeDiameter) * FT, small = N(a.Hammer_SmallAirOutflowOrificeDiameter) * FT, large = N(a.Hammer_LargeAirOutflowDiameter) * FT, t = N(a.AirValveType);
+      n.airValve = { inDiameter: r(inD, 5), outDiameter: r((t === 2 && large) || out || inD, 5), type: t === 2 ? 'threeStage' : t === 3 ? 'vacuumBreaker' : 'double', ...(small ? { smallDiameter: r(small, 5) } : {}) };
+    } else if (kind === 'HydropneumaticTank') {
+      const h = T.HydropneumaticTank_Hammer_Data.get(id), p = T.HydropneumaticTank_Physical_Data.get(id); if (!h || !p) continue;
+      const V = N(p.Physical_HydropneumaticTankVolume) * CFS, bottom = N(p.Physical_HydroTankBaseElevation) * FT, dip = N(h.HydroTankType) === 2, lv = levels.get(id), D = lv?.length ? N(lv[0].VariableLevelCurve_EquivalentDiameter) * FT : undefined;
+      const conn = N(h.Hammer_TankInletOrificeDiameter) * FT || 0.1, k = N(p.Physical_InflowMinorLossCoefficient) || 1, ratio = N(h.Hammer_HydroTankPneumRatioOfLosses) || 1;
+      const v: SurgeVessel = { volume: r(V), gasVolume: r(Math.min(N(h.Hammer_InitialVolumeOfGas) * CFS, V)), n: N(h.Hammer_GasLawExponent) || 1.2, connDiameter: r(conn), kIn: r(k * ratio), kOut: r(k), shape: 'vertical', ...(D ? { diameter: r(D) } : {}), bottomElev: r(bottom) };
+      if (h.Hammer_HasBladder && !dip) { v.bladder = true; if (N(h.Hammer_GasPresetPressure) > 0) { v.gasInput = 'precharge'; v.prechargeHead = r(N(h.Hammer_GasPresetPressure) * PSI, 2); } }
+      if (dip) { const top = N(h.Hammer_TopElevationDippingTube) * FT, bot = N(h.Hammer_BottomElevationDippingTube) * FT; v.dipTube = { length: r(top - bot), diameter: r(N(h.Hammer_DippingTubeDiameter) * FT), ...(N(h.Hammer_HTAirInflowOrificeDiameter) ? { airIn: r(N(h.Hammer_HTAirInflowOrificeDiameter) * FT), airOut: r(N(h.Hammer_HTAirOutflowOrificeDiameter) * FT) } : {}) }; vented++; }
+      n.vessel = v;
+    } else if (kind === 'SurgeTank') { const h = T.SurgeTank_Hammer_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id); if (h && c) n.tank = { diameter: r(N(c.CircularTankSectionType_TankDiameter) * FT) || 1, bottomElev: r(N(c.Physical_TankBaseElevation) * FT), topElev: r(N(c.Physical_TankMaximumElevation) * FT), connDiameter: r(N(h.Hammer_TankOrificeDiameter) * FT) || 0.1, kIn: N(h.Hammer_SurgeTankHeadlossCoefficient) || 1, kOut: N(h.Hammer_SurgeTankHeadlossCoefficient) || 1, ...(h.SimpleType_HasCheckValve ? { oneWay: true } : {}) }; }
+    else if (kind !== 'IdahoJunction' && kind !== 'IdahoHydrant') skipped.set(kind, (skipped.get(kind) ?? 0) + 1);
+  }
+
+  // ── pipes ──
+  const end = (node: number, pipe: number) => { const s = split.get(node); return s ? (s.down === pipe ? s.d : s.s) : idOf.get(node)!; };
+  const DI = PIPE_MATERIALS.find((m) => /ductile/i.test(m.name)); let noWave = 0;
+  for (const p of topo) {
+    const f = T.IdahoPipe_Physical_Data.get(p.id)!, w = N(T.IdahoPipe_Hammer_Data.get(p.id)?.Hammer_WaveSpeed) * FT, l = T.BaseLink_Physical_Data.get(p.id), g = N(T.BaseLink_HmiDataSetGeometry_Data.get(p.id)?.HMIGeometryScaledLength) * FT;
+    const L = l?.Physical_IsUserDefinedLength ? N(l.Physical_UserDefinedLength) * FT : g || N(l?.Physical_UserDefinedLength) * FT, D = N(f.Physical_PipeDiameter) * FT; if (!(w > 0)) noWave++;
+    const material = f.Physical_PipeMaterial ? String(f.Physical_PipeMaterial) : undefined, K = N(f.Physical_CompositeMinorLoss);
+    pipes.push({ id: uid(label.get(p.id) || `P${p.id}`), from: end(p.a, p.id), to: end(p.b, p.id), length: r(Math.max(L, 0.1), 3), diameter: r(D), roughness: r(N(f.Physical_HazenWilliamsC) || 130, 1), wavespeed: r(w > 0 ? w : 1000, 1), pressureClass: 160, ...(material ? { material } : {}), ...(DI && /ductile/i.test(material ?? '') ? { wall: r(typicalWall(DI, D) * 1000, 1) } : {}), ...(K ? { minorLoss: r(K, 3) } : {}), ...(N(T.IdahoPipe_InitialSettings_Data.get(p.id)?.PipeStatus) === 1 ? { closed: true } : {}), ...(f.Physical_HasCheckValve ? { checkValve: { mode: 'ideal' } } : {}) });
+  }
+
+  // ── pumps and valves ──
+  const defs = new Map(db.rows('IdahoPumpDefinition').map((d) => [N(d.SupportElementID), d])), pts = list('IdahoPumpDefinition_PumpCurve'), bep = new Map(db.rows('IdahoPumpDefinition_PumpEfficiencyType_BestEfficiencyPointType').map((d) => [N(d.SupportElementID), N(d.BestEfficiencyPointType_BEPEfficiency)]));
+  const trips: { id: string; at: number }[] = [];
+  for (const [id, s] of split) {
+    const kind = kinds.get(id)!, lid = uid(label.get(id) || `V${id}`);
+    if (kind === 'StandardPump' || kind === 'VariableSpeedPumpBattery') {
+      const did = N(T.StandardPump_Physical_Data.get(id)?.Physical_PumpDefinitionID), d = defs.get(did), h = T.BasePump_Hammer_Data.get(id), i = T.BasePump_InitialSettings_Data.get(id);
+      let curve = (pts.get(did) ?? []).map((q): [number, number] => [r(N(q.PumpCurve_Discharge) * CFS, 6), r(N(q.PumpCurve_Head) * FT, 3)]).sort((a, b) => a[0] - b[0]);
+      const qd = N(d?.DesignDischarge) * CFS, hd = N(d?.DesignHead) * FT;
+      if (curve.length < 3 && qd > 0 && hd > 0) curve = N(d?.ShutoffHead) > 0 && N(d?.MaxOperatingDischarge) > 0 ? [[0, r(N(d!.ShutoffHead) * FT, 3)], [r(qd, 6), r(hd, 3)], [r(N(d!.MaxOperatingDischarge) * CFS, 6), r(N(d!.MaxOperatingHead) * FT, 3)]] : dutyCurve(qd, hd);
+      if (curve.length < 3) { curve = dutyCurve(0.05, 50); notes.push(`Pump ${lid} has no head curve that can be read: 50 L/s at 50 m was put in. Enter its curve.`); }
+      if (curve.length > 3) curve = [curve[0], curve[Math.min(curve.length - 2, Math.max(1, curve.length >> 1))], curve[curve.length - 1]];
+      const J = N(d?.IdahoPumpDefinition_PumpAndMotorInertia) * LBFT2;
+      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: (bep.get(did) || 75) / 100, speed: N(d?.IdahoPumpDefinition_FullSpeed) || 1480, inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
+      if (!(J > 0)) notes.push(`Pump ${lid} has no inertia in the file: 1 kg·m² was put in. Enter the value of pump and motor.`);
+      if (h && N(h.HammerPumpType) === 0) trips.push({ id: lid, at: N(h.ShutDownType_TimeDelayUntilShutdown) });
+      continue;
+    }
+    const z = elev.get(id) ?? 0, D = N(T.BaseValve_Physical_Data.get(id)?.Physical_ValveDiameter) * FT || pipes.find((p) => p.from === s.d || p.to === s.d)?.diameter || 0.2, K = Math.max(N(T.BaseValve_Physical_Data.get(id)?.Physical_CompositeMinorLoss), 0.2);
+    const v: Valve = { id: lid, from: s.s, to: s.d, diameter: r(D), k0: r(K, 3), opening: 1 };
+    if (kind === 'CheckValve') { v.check = true; v.k0 = 0.05; }
+    else if (kind === 'PRV' || kind === 'PSV') { const p = N(T.PressureValve_InitialSettings_PressureValveSetting_ValvePressureType.get(id)?.ValvePressureType_ValvePressureSetting) * PSI, g = N(T.PressureValve_InitialSettings_PressureValveSetting_ValveHGLType.get(id)?.ValveHGLType_ValveHGLSetting) * FT; v.control = { type: kind, set: r(p || g - z, 2) } as ControlValve; }
+    else if (kind === 'FCV') v.control = { type: 'FCV', set: r(N(T.BaseValve_Hammer_Data.get(id)?.Hammer_ValveFlowSetting) * CFS, 6) } as ControlValve;
+    else if (kind === 'OrificeBetweenTwoPipes') v.orifice = true;
+    else if (kind === 'Turbine') notes.push(`Turbine ${lid} was taken as an open valve; enter its rated head, flow and inertia.`);
+    if (N(T.BaseValve_InitialSettings_Data.get(id)?.ValveSetting) === 2) { v.opening = 0; notes.push(`Valve ${lid} is closed at the start.`); }
+    valves.push(v);
+  }
+  // an inactive option leaves nodes nobody uses
+  if (!nodes.some((n) => n.kind === 'reservoir')) notes.push('No reservoir was found in the active part of the model.');
+  const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: 'HW', duration: 300 } };
+  const km = pipes.reduce((q, p) => q + p.length, 0) / 1000;
+  notes.unshift(`${nodes.length} nodes, ${pipes.length} pipes (${km.toFixed(1)} km), ${pumps.length} pump${pumps.length === 1 ? '' : 's'}, ${valves.length} valve${valves.length === 1 ? '' : 's'}, ${airs} air valves, ${nodes.filter((n) => n.vessel).length} surge vessels${vented ? ` (${vented} with a dipping tube)` : ''}.`);
+  if (trips.length) notes.push(`The pump stop of the file was kept: ${trips.map((t) => t.id).join(', ')} at ${Math.min(...trips.map((t) => t.at))} s.`);
+  notes.push('Pressure classes are not in the file: PN16 was put in for every pipe. Enter the real classes before the checks are used.');
+  if (noWave) notes.push(`${noWave} pipes have no wave speed in the file: 1000 m/s was put in.`);
+  for (const [k, c] of skipped) notes.push(`${c} element${c > 1 ? 's' : ''} of a kind not carried over (${k}): taken as plain junctions.`);
+  return { network: net, notes };
+}

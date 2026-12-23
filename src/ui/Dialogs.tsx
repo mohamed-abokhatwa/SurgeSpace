@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Network, Settings } from '../engine/types';
 import { barometricHead } from '../engine/types';
-import { DEFAULT_FLUID, FLUIDS, PIPE_MATERIALS, RESTRAINTS, waveSpeed, type Restraint } from '../app/catalogues';
+import { DEFAULT_FLUID, FLUIDS, PIPE_MATERIALS, typicalWall, RESTRAINTS, waveSpeed, type Restraint } from '../app/catalogues';
 import { FLOW_UNITS, PRESSURE_UNITS, fmtQ, setUnits, useUnits } from '../app/units';
 import { healthCheck, type Issue } from '../app/health';
 import type { ElRef, ElementDefaults } from '../app/edit';
@@ -108,6 +108,12 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults }: 
           <>
             <div className="grid2">
               <label className="field"><span>Largest wave-speed adjustment <em className="unit">%</em></span><input type="number" step="0.1" value={+(s.maxAdjust * 100).toFixed(3)} onChange={(e) => set({ maxAdjust: (num(e.target.value) || 0.5) / 100 })} /></label>
+              <label className="field"><span>Accuracy</span>
+                <select value={s.accuracy ?? 'standard'} onChange={(e) => set({ accuracy: e.target.value === 'fine' ? 'fine' : undefined })}>
+                  <option value="standard">Standard (joins survey points, very short pipes simplified)</option>
+                  <option value="fine">Fine (every pipe exactly as drawn, slower)</option>
+                </select>
+              </label>
               <label className="field"><span>Computational reach budget</span><input type="number" step="1000" value={s.maxReaches} onChange={(e) => set({ maxReaches: num(e.target.value) || 60000 })} /></label>
               <label className="field"><span>Free gas fraction (cavity model)</span><input type="number" step="any" value={s.gasFraction} onChange={(e) => set({ gasFraction: num(e.target.value) || 1e-7 })} /></label>
               <label className="field"><span>Rigid-column limit <em className="unit">s, 0 = auto</em></span><input type="number" step="0.005" value={s.rigidTravel} onChange={(e) => set({ rigidTravel: num(e.target.value) || 0 })} /></label>
@@ -180,7 +186,7 @@ export function CataloguesDialog({ net, onClose, onApplyWave }: { net: Network; 
   const [e, setE] = useState<number | undefined>(undefined);
   const [E, setEm] = useState<number | undefined>(undefined);
   const [restraint, setRestraint] = useState<Restraint>('anchoredJoints');
-  const wall = e ?? m.wallRatio * D;
+  const wall = e ?? typicalWall(m, D);
   const a = waveSpeed({ D, e: wall, E: E ?? m.E, nu: m.poisson, K: fluid.bulkModulus ?? 2.19, rho: fluid.density, restraint });
   const units = useUnits();
   return (
@@ -213,7 +219,7 @@ export function CataloguesDialog({ net, onClose, onApplyWave }: { net: Network; 
         {tab === 'materials' && (
           <table className="grid">
             <thead><tr><th>Material</th><th>E (GPa)</th><th>Poisson</th><th>ε (mm)</th><th>H-W C</th><th>Typical e/D</th></tr></thead>
-            <tbody>{PIPE_MATERIALS.map((x) => <tr key={x.id}><td>{x.name}</td><td className="mono">{x.E}</td><td className="mono">{x.poisson}</td><td className="mono">{x.roughness}</td><td className="mono">{x.hwC}</td><td className="mono">{(x.wallRatio * 100).toFixed(1)} %</td></tr>)}</tbody>
+            <tbody>{PIPE_MATERIALS.map((x) => <tr key={x.id}><td>{x.name}</td><td className="mono">{x.E}</td><td className="mono">{x.poisson}</td><td className="mono">{x.roughness}</td><td className="mono">{x.hwC}</td><td className="mono">{x.wallMm ? 'by size' : `${(x.wallRatio * 100).toFixed(1)} %`}</td></tr>)}</tbody>
           </table>
         )}
         {tab === 'liquids' && (
