@@ -75,7 +75,7 @@ export function ProfileView({ net, result, a, b, framePos, uEnv, showNow, height
   const prof = useMemo(() => buildProfile(net, result, a, b, uEnv), [net, result, a, b, uEnv]);
   // route samples for the live line: chainage and an index into each pipe's frame data
   const live = useMemo(() => {
-    if (!prof) return null;
+    if (!prof || !result.times.length) return null; // an envelope-only result has no frames to play
     const ch: number[] = [], src: { arr: Float32Array; ns: number; k: number }[] = [];
     for (const pc of prof.pieces) {
       const ss = result.frameSamples[pc.pipe], hs = result.frameHeads[pc.pipe];
@@ -117,6 +117,7 @@ export function ProfileView({ net, result, a, b, framePos, uEnv, showNow, height
     };
   }, [live, result, framePos]);
   if (!prof) return <div className="empty">No route between {a} and {b}.</div>;
+  if (!prof.ch.length) return <div className="empty" />; // the model has just been replaced and its own result is on its way
   const vap = prof.z.map((z) => z - HB + HV);
   const minLim = net.settings.minPressure;
   const under = prof.z.map((z, i) => (prof.min[i] - z < minLim ? z : NaN)), over = prof.z.map((z, i) => (prof.max[i] > prof.cls[i] ? z : NaN));

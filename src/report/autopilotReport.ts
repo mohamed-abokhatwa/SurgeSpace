@@ -66,7 +66,7 @@ export function autopilotReport(S: AutopilotState, o: { version: string; detaile
   const rows = (cells: (string | number)[][]) => cells.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'number' ? c : c}</td>`).join('')}</tr>`).join('');
   const table = (head: string[], body: (string | number)[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(T(h))}</th>`).join('')}</tr></thead><tbody>${rows(body)}</tbody></table>`;
   const res = (x: { pass: boolean }) => `<span class="${x.pass ? 'pass' : 'fail'}">${T(x.pass ? 'pass' : 'fail')}</span>`;
-  const optItems = (op: ProtectionOption) => op.items.map((i) => `${esc(N(i.what))} (${esc(N(i.qty))})`).join('<br>') || '–';
+  const optItems = (op: ProtectionOption) => op.items.slice(0, 8).map((i) => `${esc(N(i.what))} (${esc(N(i.qty))})`).join('<br>') + (op.items.length > 8 ? `<br>+ ${op.items.length - 8}` : '') || '–';
 
   const worstAfter = best ? best.results.reduce((a, b) => (b.minP < a.minP ? b : a), best.results[0]) : undefined;
   const maxAfter = best ? Math.max(...best.results.map((r) => r.maxRatio)) : undefined;

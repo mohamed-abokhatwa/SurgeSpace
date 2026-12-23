@@ -216,7 +216,7 @@ export default function App() {
   const [sizing, setSizing] = useState<VesselSizing | null>(null);
   const [airSugg, setAirSugg] = useState<AirValveSuggestion[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [framePos, setFramePos] = useState(0);
+  const [frameRaw, setFramePos] = useState(0), framePos = result && !(frameRaw <= result.times.length - 1) ? 0 : frameRaw; // a new result may be shorter than the one before
   const [flowDashes, setFlowDashes] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
@@ -560,7 +560,7 @@ export default function App() {
 
   const tNow = result ? (() => { const T = result.times, f0 = Math.min(Math.floor(framePos), T.length - 1), f1 = Math.min(f0 + 1, T.length - 1); return T[f0] + (T[f1] - T[f0]) * (framePos - f0); })() : 0;
   const sScale = useMemo(() => (result ? surgeScale(result) : 1), [result]);
-  useEffect(() => { if (result && !(framePos <= result.times.length - 1)) setFramePos(0); }, [result, framePos]);
+  useEffect(() => { if (frameRaw !== framePos) setFramePos(framePos); }, [frameRaw, framePos]);
   const live = mode === 'surge' || mode === 'pressure';
   const togglePlay = useCallback(() => {
     if (!result) return;
