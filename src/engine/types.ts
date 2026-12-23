@@ -580,6 +580,11 @@ export interface Settings {
   friction: 'DW' | 'HW';
   /** Simulation length, s. */
   duration: number;
+  /** 'auto' (default): the run goes on, beyond `duration` if need be, until nothing that can still happen would change the
+   *  answer; 'fixed': exactly `duration`. */
+  runLength?: 'auto' | 'fixed';
+  /** Longest run the program may choose by itself, s (default 3600). */
+  maxDuration?: number;
   /** Maximum allowed wave-speed adjustment (fraction). SurgeSpace default 0.005 (0.5 %). */
   maxAdjust: number;
   /** Upper limit on computational reaches (performance). */
@@ -610,9 +615,16 @@ export interface Settings {
   maxPressure?: number;
   /** Number of animation frames kept (default 600). */
   frames?: number;
-  /** 'standard' (default): pipes in series are joined and very short pipes rounded to the time step where that saves a
-   *  lot of time; 'fine': every pipe exactly as drawn. */
-  accuracy?: 'standard' | 'fine';
+  /** How finely the surge is calculated (accuracy.ts). 'auto' (default): the time step is halved until the highest and lowest
+   *  pressures change by less than `accuracyTarget`; 'quick', 'standard', 'high': one run at that fineness; 'exact': every
+   *  pipe exactly as drawn; 'custom': `maxAdjust`, `maxReaches` and `timeStep` as set. */
+  accuracy?: 'auto' | 'quick' | 'standard' | 'high' | 'exact' | 'custom';
+  /** Accepted change of the extreme pressures when the time step is halved, m (default 1). */
+  accuracyTarget?: number;
+  /** Computing time the automatic level may use, s (default 30). */
+  accuracyTime?: number;
+  /** Largest time step, s ('custom'). */
+  timeStep?: number;
   /** Calculation engine for the surge run: 'wave' (method of characteristics with column separation, default) or
    *  'rigid' (rigid water columns: slow events, mass oscillation, long runs). */
   engine?: 'wave' | 'rigid';

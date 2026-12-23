@@ -44,7 +44,7 @@ export function ChecksPanel({ net, result, checks, onShow, onFix }: { net: Netwo
 }
 
 /** Beside the results, with nothing selected: what happened, in a few lines, and what to do next. */
-export function ResultBrief({ net, result, kpi, fails, onChecks, onShow, onNext, nextLabel }: { net: Network; result: TransientResult; kpi: Kpis; fails: number; onChecks: () => void; onShow: (d: NonNullable<Diagnosis['show']>) => void; onNext: () => void; nextLabel: string }) {
+export function ResultBrief({ unsure, net, result, kpi, fails, onChecks, onShow, onNext, nextLabel }: { /** Every check passes, but a longer or finer run could still change that. */ unsure?: string | null; net: Network; result: TransientResult; kpi: Kpis; fails: number; onChecks: () => void; onShow: (d: NonNullable<Diagnosis['show']>) => void; onNext: () => void; nextLabel: string }) {
   const units = useUnits();
   const f = { head: (x: number) => fmtQ(x, 'pressureHead', 1, units), flow: (x: number) => fmtQ(x, 'flow', 0, units), len: (x: number) => fmtQ(x, 'length', 0, units) };
   const cause = useMemo(() => causeText(net, result, f), [net, result, units]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -57,7 +57,7 @@ export function ResultBrief({ net, result, kpi, fails, onChecks, onShow, onNext,
       {cause && <p className="rb-cause" dir="auto">{cause}</p>}
       <Fact t={tr('Lowest pressure')} v={fmtQ(kpi.minP, 'pressureHead', 1, units)} bad={kpi.minP < kpi.minLimit} go={() => onShow({ pipe: kpi.minPipe, s: kpi.minS, t: tLo, view: 'min' })} sub={`${kpi.minPipe} ${tr('at')} ${fmtQ(kpi.minS, 'length', 0, units)}, ${tLo.toFixed(1)} s · ${kpi.vapour ? tr('the water boils') : `${tr('limit')} ${fmtQ(kpi.minLimit, 'pressureHead', 1, units)}`}`} />
       <Fact t={tr('Highest pressure')} v={fmtQ(kpi.maxP, 'pressureHead', 1, units)} bad={kpi.maxRatio > 1} go={() => onShow({ pipe: kpi.maxPipe, s: kpi.maxS, t: tHi, view: 'max' })} sub={`${kpi.maxPipe} ${tr('at')} ${fmtQ(kpi.maxS, 'length', 0, units)}, ${tHi.toFixed(1)} s · ${Math.round(kpi.maxRatio * 100)} % ${tr('of class')}`} />
-      <p className={`rb-verdict ${fails ? 'bad' : 'good'}`}>{fails ? `${fails} ${tr(fails === 1 ? 'check fails.' : 'checks fail.')}` : tr('Every check passes for this event.')} <button className="linkbtn" onClick={onChecks}>{tr('See why')}</button></p>
+      <p className={`rb-verdict ${fails ? 'bad' : unsure ? 'open' : 'good'}`}>{fails ? `${fails} ${tr(fails === 1 ? 'check fails.' : 'checks fail.')}` : unsure ? `${tr('Every check passes, but this is not proven yet:')} ${tr(unsure)}.` : tr('Every check passes for this event.')} <button className="linkbtn" onClick={onChecks}>{tr('See why')}</button></p>
       <button className="btn primary rb-next" onClick={onNext}>{nextLabel}</button>
       <p className="ov-tip">{tr('Select an element on the drawing to see its data and results.')}</p>
     </div>

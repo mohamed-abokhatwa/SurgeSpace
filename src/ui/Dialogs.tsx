@@ -1,5 +1,6 @@
 // Dialogs: Run Setup, Units, Catalogues (materials, liquids, wave speed calculator), Model Health Check,
 // Project details, Element Defaults and Help.
+import { AccuracyTable, RunLength } from './AccuracyTable';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Network, Settings } from '../engine/types';
 import { barometricHead } from '../engine/types';
@@ -37,7 +38,7 @@ function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, string][]
   return <div className="tabs inline">{tabs.map(([k, l]) => <button key={k} className={`tab ${value === k ? 'on' : ''}`} onClick={() => onChange(k)}>{l}</button>)}</div>;
 }
 
-export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults }: { net: Network; setNet: SetNet; onClose: () => void; defaults: ElementDefaults; setDefaults: (d: ElementDefaults) => void }) {
+export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, result }: { result?: TransientResult | null; net: Network; setNet: SetNet; onClose: () => void; defaults: ElementDefaults; setDefaults: (d: ElementDefaults) => void }) {
   const [tab, setTab] = useState<'run' | 'liquid' | 'accuracy' | 'checks' | 'units' | 'defaults'>('run');
   const s = net.settings;
   const set = (p: Partial<Settings>) => setNet((n) => ({ ...n, settings: { ...n.settings, ...p } }), 'Run setup');
@@ -45,12 +46,12 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults }: 
   const fluid = s.fluid ?? DEFAULT_FLUID;
   return (
     <Modal title="Run Setup" onClose={onClose} wide icon={<Ic name="setup" />} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
-      <Tabs tabs={[['run', 'Run'], ['liquid', 'Liquid & site'], ['accuracy', 'Solver accuracy'], ['checks', 'Design limits'], ['units', 'Units'], ['defaults', 'Element defaults']]} value={tab} onChange={setTab} />
+      <Tabs tabs={[['run', 'Run'], ['liquid', 'Liquid & site'], ['accuracy', 'Accuracy'], ['checks', 'Design limits'], ['units', 'Units'], ['defaults', 'Element defaults']]} value={tab} onChange={setTab} />
       <div className="modal-pane">
         {tab === 'run' && (
           <>
+            <RunLength s={s} set={set} result={result ?? null} />
             <div className="grid2">
-              <label className="field"><span>Simulation time <em className="unit">s</em></span><input type="number" value={s.duration} onChange={(e) => set({ duration: Math.max(num(e.target.value) || 1, 0.1) })} /></label>
               <label className="field"><span>Animation frames kept</span><input type="number" step={100} value={s.frames ?? 600} onChange={(e) => set({ frames: Math.max(50, Math.min(5000, num(e.target.value) || 600)) })} /></label>
               <label className="field"><span>Surge engine</span>
                 <select value={s.engine ?? 'wave'} onChange={(e) => set({ engine: e.target.value as 'wave' | 'rigid' })}>
@@ -104,23 +105,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults }: 
             <button className="btn small" onClick={() => set({ fluid: undefined, siteElevation: undefined })}>Reset to water 20 °C at sea level</button>
           </>
         )}
-        {tab === 'accuracy' && (
-          <>
-            <div className="grid2">
-              <label className="field"><span>Largest wave-speed adjustment <em className="unit">%</em></span><input type="number" step="0.1" value={+(s.maxAdjust * 100).toFixed(3)} onChange={(e) => set({ maxAdjust: (num(e.target.value) || 0.5) / 100 })} /></label>
-              <label className="field"><span>Accuracy</span>
-                <select value={s.accuracy ?? 'standard'} onChange={(e) => set({ accuracy: e.target.value === 'fine' ? 'fine' : undefined })}>
-                  <option value="standard">Standard (joins survey points, very short pipes simplified)</option>
-                  <option value="fine">Fine (every pipe exactly as drawn, slower)</option>
-                </select>
-              </label>
-              <label className="field"><span>Computational reach budget</span><input type="number" step="1000" value={s.maxReaches} onChange={(e) => set({ maxReaches: num(e.target.value) || 60000 })} /></label>
-              <label className="field"><span>Free gas fraction (cavity model)</span><input type="number" step="any" value={s.gasFraction} onChange={(e) => set({ gasFraction: num(e.target.value) || 1e-7 })} /></label>
-              <label className="field"><span>Rigid-column limit <em className="unit">s, 0 = auto</em></span><input type="number" step="0.005" value={s.rigidTravel} onChange={(e) => set({ rigidTravel: num(e.target.value) || 0 })} /></label>
-            </div>
-            <p className="hint">Pipe lengths are never changed. Wave speeds are adjusted by at most the value above to fit a common time step (default 0.5 %). Pipes too short to carry a wave at that step become rigid water columns instead of being distorted. Column separation uses the discrete gas cavity model; 1e-7 is the research-recommended free gas fraction.</p>
-          </>
-        )}
+        {tab === 'accuracy' && <AccuracyTable net={net} result={result ?? null} set={set} />}
         {tab === 'checks' && (
           <>
             <div className="grid2">

@@ -16,6 +16,10 @@ export interface RunProg {
   nodeMax?: Float32Array;
   nodeMin?: Float32Array;
   elapsed?: number;
+  /** What a run that chooses its own length is waiting for. */
+  waiting?: string;
+  /** The check with a finer time step. */
+  refining?: string;
 }
 
 const STAGES: { k: RunProg['stage']; label: string }[] = [
@@ -30,7 +34,7 @@ export function RunScreen({ net, route, prog, onCancel }: { net: Network; route:
   const now = performance.now();
   const elapsed = prog.elapsed ?? (now - prog.t0) / 1000;
   const frac = prog.stage === 'surge' ? prog.frac ?? 0 : at > 1 ? 1 : 0;
-  const left = prog.stage === 'surge' && frac > 0.04 ? (elapsed * (1 - frac)) / frac : null;
+  const left = prog.stage === 'surge' && prog.waiting === undefined && frac > 0.04 ? (elapsed * (1 - frac)) / frac : null;
   // long section along the profile route
   const prof = useMemo(() => {
     const path = route[0] && route[1] ? findPath(net, route[0], route[1]) : null;
@@ -83,9 +87,10 @@ export function RunScreen({ net, route, prog, onCancel }: { net: Network; route:
         </ol>
         <div className="run-bar"><i style={{ width: `${(prog.stage === 'steady' ? 0.04 : prog.stage === 'surge' ? 0.06 + 0.88 * frac : prog.stage === 'checks' ? 0.97 : 1) * 100}%` }} /></div>
         <div className="run-meta mono small">
-          <span>{prog.stage === 'surge' && prog.t !== undefined ? `t = ${prog.t.toFixed(1)} of ${prog.duration?.toFixed(0)} s simulated` : prog.stage === 'steady' ? 'Balancing flows and heads…' : prog.stage === 'checks' ? 'Checking limits, cavities and slams…' : 'Results ready'}</span>
+          <span>{prog.stage === 'surge' && prog.t !== undefined ? (prog.waiting !== undefined && !prog.refining ? `t = ${prog.t.toFixed(0)} s simulated, until nothing more can change it` : `t = ${prog.t.toFixed(1)} of ${prog.duration?.toFixed(0)} s simulated`) : prog.stage === 'steady' ? 'Balancing flows and heads…' : prog.stage === 'checks' ? 'Checking limits, cavities and slams…' : 'Results ready'}</span>
           <span>{left !== null ? `about ${left < 1 ? '1' : left.toFixed(0)} s left` : ''}</span>
         </div>
+        {prog.stage === 'surge' && (prog.refining || prog.waiting) && <p className="small muted run-wait">{prog.refining ?? `Waiting: ${prog.waiting}`}</p>}
         {chart}
         {chart && <div className="run-legend small muted"><span><i className="lg-steady" />steady</span><span><i className="lg-max" />highest so far</span><span><i className="lg-min" />lowest so far</span></div>}
         {prog.stage !== 'done' && <div className="run-foot"><button className="btn small" onClick={onCancel}>Cancel</button></div>}

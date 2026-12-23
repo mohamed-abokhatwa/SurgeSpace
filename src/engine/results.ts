@@ -1,6 +1,6 @@
 // Reading results: design checks, turbine speeds and pipe forces (no engine runs, so the interface can load it
 // without the solvers).
-import type { PipeEnvelope, TransientResult } from './transient';
+import { runTooShort, type PipeEnvelope, type TransientResult } from './transient';
 import { drainsAfterStop } from './drain';
 import { G, HB, HV, RHO, allEvents, area, type Network } from './types';
 
@@ -23,6 +23,38 @@ export function cavityThreshold(pipe: { diameter: number } | undefined, e: PipeE
 
 /** Whether a gauge pressure is at the vapour pressure of the liquid: the lowest a liquid can reach before it boils. */
 export const atVapour = (p: number) => p < HV - HB + 0.15;
+
+/** Could a longer or finer run still turn a pass into a fail? Three times the largest change any halving brought is
+ *  allowed for what further refinement may bring: sharp pulses do not converge smoothly. Null = no: the verdict stands. */
+export function verdictOpen(net: Network, r: TransientResult): string | null {
+  const w = r.settle?.watch, a = r.accuracy;
+  if (w?.pending.length) return 'the run had to stop before everything had settled';
+  if (!a || a.level === 'quick') return a ? 'a quick run is for first ideas only' : null;
+  if (a.level !== 'auto' || a.ok) return null;
+  if (!a.change) return 'the time step has not been checked';
+  let low = Infinity, room = Infinity;
+  for (const e of r.envelopes) { const cls = Math.min(net.pipes.find((p) => p.id === e.id)?.pressureClass ?? DEFAULT_CLASS, net.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { low = Math.min(low, e.hMin[i] - e.z[i]); room = Math.min(room, cls - (e.hMax[i] - e.z[i])); } }
+  let dl = 0, dh = 0; for (let k = 1; k < a.rows.length; k++) { dl = Math.max(dl, Math.abs(a.rows[k].low - a.rows[k - 1].low)); dh = Math.max(dh, Math.abs(a.rows[k].high - a.rows[k - 1].high)); }
+  return low - 3 * dl < net.settings.minPressure || room - 3 * dh < 0 ? 'a finer time step may still bring a pressure outside the limits' : null;
+}
+
+/** Can the numbers above be relied on: was the run long enough, and fine enough? */
+function runChecks(net: Network, r: TransientResult, low: number): Check[] {
+  const out: Check[] = [], w = r.settle?.watch, a = r.accuracy;
+  if (w) {
+    const why = w.seen.length ? ` It waited for: ${w.seen.slice(-4).join('; ')}.` : '';
+    if (w.pending.length) out.push({ level: 'warn', title: 'The run may be too short', detail: `After ${Math.round(w.at)} s: ${w.pending.join('; ')}. A later pressure could be higher or lower than shown. Allow a longer run in Run Setup.` });
+    else if (w.beyond.length) out.push({ level: 'warn', title: 'Something still happens after the run', detail: `${w.beyond.join('; ')}. The longest run allowed is ${net.settings.maxDuration ?? 3600} s.` });
+    else out.push({ level: 'pass', title: 'The run is long enough', detail: `${Math.round(w.at)} s were simulated. The highest and lowest pressures last changed at ${Math.round(w.calm)} s and nothing that is still to come can change them.${why}` });
+  } else if (runTooShort(r).length) out.push({ level: 'warn', title: 'The run may be too short', detail: `${runTooShort(r).join('; ')}. Let the program choose the length in Run Setup.` });
+  if (a?.change) {
+    const d = Math.max(a.change.high, a.change.low), last = a.rows[a.rows.length - 1], thin = low - net.settings.minPressure;
+    const close = low >= net.settings.minPressure && thin < a.change.low ? ` The lowest pressure is only ${thin.toFixed(1)} m above the limit, less than this uncertainty: allow a margin.` : '';
+    out.push(a.ok && !close ? { level: 'pass', title: 'The time step is fine enough', detail: `Halving it to ${last.dt.toPrecision(2)} s changes the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m.` }
+      : { level: 'warn', title: a.ok ? 'Little margin for the accuracy of the calculation' : 'The answer still depends on the time step', detail: `Halving it to ${last.dt.toPrecision(2)} s changed the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m${a.ok ? '' : `, more than the ${a.target} m accepted (${d.toFixed(1)} m)`}. ${a.note ? `${a.note[0].toUpperCase()}${a.note.slice(1)}. ` : ''}The true extremes can lie further out.${close}` });
+  } else if (a) out.push({ level: 'info', title: 'Accuracy not checked', detail: `${a.note ? `${a.note[0].toUpperCase()}${a.note.slice(1)}` : 'One run only'}. Run Setup → Accuracy.` });
+  return out;
+}
 
 export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
   const out: Check[] = [];
@@ -60,6 +92,7 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   );
   if (cav.sig)
     out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${cav.v >= 1e-3 ? `${(cav.v * 1000).toFixed(0)} L` : `${(cav.v * 1e6).toFixed(1)} mL`} in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge; their height depends on the grid, the friction model and the free gas assumed, so run Uncertainty for the range (it re-runs at half the time step, with quasi-steady friction and with less free gas).`, where: { pipe: cav.pipe, s: cav.s } });
+  out.push(...runChecks(net, r, worstMin.p));
   // a steady state that cannot exist: the water column would be below full vacuum before anything happens
   let dry = { p: Infinity, pipe: '', s: 0 };
   for (const e of envs) for (let i = 0; i < e.s.length; i++) { const p = e.hSteady[i] - e.z[i]; if (p < dry.p) dry = { p, pipe: e.id, s: e.s[i] }; }

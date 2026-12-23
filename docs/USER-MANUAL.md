@@ -212,10 +212,16 @@ the day colours the drawing hour by hour with the tank levels.
      oscillation, long runs and quick screening. It handles models of thousands of pipes.
    - *Demand model*: demand-driven (demands always met) or pressure-driven (EPANET 2.2: a junction gets its full demand
      above the required pressure and none below the minimum), for the steady state and daily operation.
-   - *Simulation time*: every run checks itself and is lengthened (doubling, up to 30 min) when it stopped too
-     early: the highest or lowest pressure still growing near the end, a vessel or tank that has not swung out and
-     back, or air still being expelled at an air valve. The run log says by how much; set that length in Run Setup to
-     keep it. Vessel sizing, air valve sizing, uncertainty and the optimiser judge every trial on such a settled run.
+   - *Run length*: Automatic (default) lets the run stop only when nothing more can change the answer: the operations have
+     ended, the extremes no longer change at any point, vessels and tanks have swung out and back, no vapour cavity or air
+     pocket is left that could still strike, and no tank is about to run dry or overflow. *At least* and *At most* set the
+     bounds. What comes later than the longest run is named with its time and size. *Fixed* keeps your own length, and
+     the checks say if it was too short.
+   - *Accuracy*: a table shows each level on your model before you run: time step, change of the wave speeds (maximum,
+     mean, RMS), calculation points and computing time. **Automatic** (default) halves the time step until the highest and
+     lowest pressures change by less than 1 m (you can set it) and shows every step it tried. *Quick*, *Standard*,
+     *High* and *Exact geometry* are one run each; *Custom* takes your own time step and limits.
+   - *Not proven yet*: every check passes, but a longer or finer run could still change that. One click gives it more time.
    - *Demands during the surge run* can follow pressure (orifice law); from a script: `set_run_settings`
      `surge_pressure_dependent_demand`.
 3. **Run** (F5). Results: the map coloured by maximum, minimum or steady pressure, or animated; the long-section
@@ -253,8 +259,6 @@ the day colours the drawing hour by hour with the tank levels.
   tube, outside air enters and the tank feeds the line at atmospheric pressure; when it rises, the air above the tube
   end is trapped and cushions the return. No compressor.
 - **Tank filled from the top:** Properties of a tank → *The pipe fills this tank from the top*, with the inlet level.
-- **Accuracy:** Run Setup → Solver accuracy. *Standard* calculates surveyed lines of many short pipes as the long pipes
-  they are and gives the results back pipe by pipe; *Fine* runs every pipe exactly as drawn (slower).
 - **Water balance:** every run compares the water that entered and left with what the pipes, tanks and air pockets hold;
   the difference is one of the checks.
 - **Protect → What if:** one input changes step by step (vessel volume, inertia, stroke time, diameter, a water level…)

@@ -58,7 +58,7 @@ export function uncertainty(net: Network, base: TransientResult, onProgress?: (d
   const runs: UncertaintyRun[] = [{ label: 'Base case', ...(() => { const s = summary(base); return { maxHead: s.maxH, minPressure: s.minP }; })(), result: base }];
   variants.forEach((v, k) => {
     onProgress?.(k, variants.length);
-    const r = runTransient(withDuration(v.net ? v.net(net) : net, base.settle?.duration), { ...v.opt, steady, envelopeOnly: true });
+    const r = runSettled(withDuration(v.net ? v.net(net) : net, base.settle?.duration), { ...v.opt, steady, envelopeOnly: true }); // each at least as long as the base case
     const s = summary(r);
     runs.push({ label: v.label, maxHead: s.maxH, minPressure: s.minP, result: r });
   });

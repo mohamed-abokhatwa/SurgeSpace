@@ -63,6 +63,12 @@ export function call<T = any>(req: Req, onProgress?: (m: string, data?: any) => 
   });
 }
 
+/** A new run replaces the one still calculating: nobody waits for an answer to the model of before. */
+export function replaceRun() {
+  if (![...pending.values()].some((p) => p.req.type === 'run')) return;
+  worker?.terminate(); worker = null;
+  for (const [id, p] of [...pending]) { pending.delete(id); if (p.req.type === 'run') p.reject(new Error('Cancelled')); else { pending.set(id, p); getWorker()?.postMessage(p.req); } }
+}
 /** Stop a long job (sizing, uncertainty) by restarting the engine. */
 export function cancelAll() {
   worker?.terminate();

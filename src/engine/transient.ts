@@ -15,11 +15,12 @@
 import { runRigid } from './rigid';
 import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve } from './hydraulics';
 import { solveSteady, type SteadyResult } from './steady';
-import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent } from './types';
+import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
 import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, interpTable, motorTorque, outletOpening, turbineFactors, prechargeGas, dippingTubeGas, reliefFlow, savOpening, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
 import { prepareNetwork } from './prepare';
 import { joinSeries, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
+import { SettleWatch, type WatchReport, type WatchStore } from './watch';
 
 export interface PipeEnvelope {
   id: string;
@@ -43,6 +44,9 @@ export interface TransientResult {
   steps: number;
   reaches: number;
   maxAdjust: number;
+  grid?: GridInfo;
+  /** How far the answer depends on the time step (accuracy.ts). */
+  accuracy?: import('./accuracy').AccuracyReport;
   pipeAdjust: Record<string, number>;
   /** Pipes modelled as rigid columns (too short to carry a wave at this time step). */
   rigidPipes: string[];
@@ -88,7 +92,9 @@ export interface TransientResult {
   runtimeMs: number;
   /** Whether the run was long enough: when the highest or lowest pressure (anywhere) last grew by a meaningful step,
    *  when each vessel and tank last reached a new extreme, and the air still in the pipe at the end. */
-  settle?: { tLastExtreme: number; tLastDevice: number; airLeft: number; maxAir: number; duration: number; swingOpen?: number; airLeaving?: number };
+  settle?: { tLastExtreme: number; tLastDevice: number; airLeft: number; maxAir: number; duration: number; swingOpen?: number; airLeaving?: number;
+    /** Runs that choose their own length: what was waited for, and what was still open at the end. */
+    watch?: WatchReport };
 }
 
 export interface RunOptions {
@@ -105,6 +111,11 @@ export interface RunOptions {
   frames?: number;
   /** Skip per-frame storage (sizing loops only need envelopes). */
   envelopeOnly?: boolean;
+  /** Let the run choose its own length: it stops when nothing that can still happen would change the answer (watch.ts), not
+   *  before `min` and at the latest at `max` seconds or after `ms` of computing. Envelopes only. */
+  until?: { min: number; max: number; ms: number };
+  /** Run the set length, but watch it the same way, so that the result can say whether it was long enough. */
+  observe?: boolean;
   steady?: SteadyResult;
   /** Upper limit on the time step (convergence studies). */
   dtMax?: number;
@@ -117,7 +128,7 @@ export interface RunOptions {
   /** Progress about 50 times per run: fraction done, simulated time and the node head envelopes so far. */
   onProgress?: (p: RunProgress) => void;
 }
-export interface RunProgress { frac: number; t: number; duration: number; nodeMax: Float32Array; nodeMin: Float32Array }
+export interface RunProgress { /** A run that chooses its own length: what it waits for. */ waiting?: string; frac: number; t: number; duration: number; nodeMax: Float32Array; nodeMin: Float32Array }
 
 /** Pick the largest time step that keeps every pipe's wave-speed adjustment under the tolerance. */
 export function selectTimeStep(
@@ -191,6 +202,72 @@ function brunoneK(re: number): number {
 /** Point-steps per second of simulated time above which the time step is chosen with short pipes rounded. */
 const HEAVY = 1.5e6;
 
+/** The step the operations need: a valve stroke or a point of an operating curve is followed in twenty steps. */
+function eventStep(evs: TransientEvent[], strokeFactor = 1): number {
+  let dt = Infinity;
+  for (const e of evs) {
+    if (e.kind !== 'valveClose' && e.kind !== 'valveOpen') continue;
+    const stroke = (e.duration ?? 0) * strokeFactor;
+    if (e.curve && e.curve.length >= 2) {
+      const c = [...e.curve].sort((x, y) => x[0] - y[0]), seg = Math.min(...c.slice(1).map((q, k) => (q[0] - c[k][0]) * strokeFactor).filter((d) => d > 0), Infinity);
+      if (Number.isFinite(seg)) dt = Math.min(dt, Math.max(seg / 20, 1e-3));
+    } else if (stroke > 0) dt = Math.min(dt, Math.max(stroke / 20, 1e-3));
+  }
+  return dt;
+}
+
+/** Time step, reaches per pipe, and which pipes are too short to carry a wave. */
+function pickGrid(net: Network, livePipes: Pipe[], st: Network['settings'], opt: RunOptions, evStep: number) {
+  const waveF = opt.waveFactor ?? 1;
+  const allTravel = livePipes.map((p) => p.length / (p.wavespeed * waveF));
+  // very short pipes carry no meaningful wave: model them as rigid columns instead of distorting wave speeds
+  let rigidT = st.rigidTravel > 0 ? st.rigidTravel : Math.min(0.02, 0.05 * Math.max(...allTravel, 0));
+  let openPipes = livePipes.filter((_, k) => allTravel[k] >= rigidT || livePipes.length === 1);
+  if (openPipes.length === 0) throw new Error('All pipes are shorter than the rigid-column limit; lower it in the settings.');
+  let travel = openPipes.map((p) => p.length / (p.wavespeed * waveF));
+  const dtMax = Math.min(opt.dtMax ?? 0.05, evStep);
+  let sel: { dt: number; N: number[]; err: number; round?: number; rounded?: boolean[] } = opt.fixedDt
+    ? (() => {
+        const fdt = opt.fixedDt!;
+        const N = travel.map((t) => Math.max(1, Math.round(t / fdt)));
+        return { dt: fdt, N, err: Math.max(...travel.map((t, k) => Math.abs(t / (N[k] * fdt) - 1))) };
+      })()
+    : selectTimeStep(travel, st.maxAdjust, st.maxReaches, dtMax);
+  if (!opt.fixedDt && !opt.exact && sel.N.reduce((s, n) => s + n, 0) / sel.dt > HEAVY) {
+    // a few very short pipes force a tiny step on the whole model: judge them by the time scale of the system instead
+    const T = systemTravel(net, waveF), tol = Math.min(0.02, 5e-4 * T), short = st.rigidTravel > 0 ? rigidT : Math.max(rigidT, tol);
+    const open2 = livePipes.filter((_, k) => allTravel[k] >= short);
+    if (open2.length && livePipes.length - open2.length <= 60) {
+      const tr2 = open2.map((p) => p.length / (p.wavespeed * waveF));
+      const rel = relaxedTimeStep(tr2, st.maxAdjust, dtMax, tol) ?? relaxedTimeStep(tr2, st.maxAdjust, dtMax, tol * 2);
+      if (rel && rel.dt > sel.dt * 1.5) { sel = rel; openPipes = open2; travel = tr2; rigidT = short; }
+    }
+  }
+  return { sel, openPipes };
+}
+
+/** What a run will calculate with: shown before it starts, and kept with its result. */
+export interface GridInfo {
+  dt: number;
+  /** Calculation points along all pipes. */
+  points: number;
+  /** Change of the wave speeds to fit the step (fractions): largest, mean and root mean square over the length of pipe. */
+  adjust: { max: number; mean: number; rms: number };
+  /** Pipes taken as rigid water columns, pipes whose travel time was rounded, joints of pipes in series removed. */
+  rigid: number; rounded: number; joined: number;
+}
+const gridInfo = (sel: { dt: number; N: number[]; rounded?: boolean[] }, open: Pipe[], all: number, waveF: number, joined = 0): GridInfo => {
+  let L = 0, m = 0, q = 0, max = 0;
+  open.forEach((p, k) => { const e = Math.abs(p.length / (sel.N[k] * sel.dt) / (p.wavespeed * waveF) - 1); if (sel.rounded?.[k]) return; L += p.length; m += e * p.length; q += e * e * p.length; max = Math.max(max, e); });
+  return { dt: sel.dt, points: sel.N.reduce((s, n) => s + n + 1, 0), adjust: { max, mean: L ? m / L : 0, rms: L ? Math.sqrt(q / L) : 0 }, rigid: all - open.length, rounded: sel.rounded?.filter(Boolean).length ?? 0, joined };
+};
+/** The grid of a run without running it. */
+export function gridOf(net0: Network, opt: RunOptions = {}): GridInfo {
+  const j = opt.exact || opt.fixedDt ? null : joinSeries(net0), net = prepareNetwork(j?.net ?? net0), live = net.pipes.filter((p) => !p.closed);
+  const { sel, openPipes } = pickGrid(net, live, net.settings, opt, eventStep(allEvents(net), opt.strokeFactor));
+  return gridInfo(sel, openPipes, live.length, opt.waveFactor ?? 1, j ? net0.pipes.length - j.net.pipes.length : 0);
+}
+
 interface PipeState {
   N: number;
   dx: number;
@@ -249,7 +326,7 @@ type Element =
 
 export function runTransient(net: Network, opt: RunOptions = {}): TransientResult {
   if (net.settings.engine === 'rigid') return runRigid(net, opt);
-  if (net.settings.accuracy === 'fine' && !opt.exact) opt = { ...opt, exact: true };
+  if (net.settings.accuracy === 'exact' && !opt.exact) opt = { ...opt, exact: true };
   // surveyed lines often come as hundreds of short pipes in series: calculated as the long pipes they are
   const joined = opt.exact || opt.fixedDt ? null : joinSeries(net);
   if (joined && opt.onProgress) { // progress by the points of the model as drawn; those inside a joined pipe have no value until the end
@@ -297,44 +374,13 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   // ── time step and geometry ─────────────────────────────────────────────
   const waveF = opt.waveFactor ?? 1;
   const livePipes = net.pipes.filter((p) => !p.closed);
-  const allTravel = livePipes.map((p) => p.length / (p.wavespeed * waveF));
-  // very short pipes carry no meaningful wave: model them as rigid columns instead of distorting wave speeds
-  let rigidT = st.rigidTravel > 0 ? st.rigidTravel : Math.min(0.02, 0.05 * Math.max(...allTravel, 0));
-  let openPipes = livePipes.filter((_, k) => allTravel[k] >= rigidT || livePipes.length === 1);
-  if (openPipes.length === 0) throw new Error('All pipes are shorter than the rigid-column limit; lower it in the settings.');
-  let travel = openPipes.map((p) => p.length / (p.wavespeed * waveF));
-  let dtMax = opt.dtMax ?? 0.05;
-  for (const e of evs) {
-    if (!isValveEv(e)) continue;
-    const evCurve = evCurves.get(e);
-    const stroke = strokeOfEv(e);
-    if (evCurve) {
-      const seg = Math.min(...evCurve.slice(1).map((c, k) => c[0] - evCurve[k][0]).filter((d) => d > 0), Infinity);
-      if (Number.isFinite(seg)) dtMax = Math.min(dtMax, Math.max(seg / 20, 1e-3));
-    } else if (stroke > 0) dtMax = Math.min(dtMax, Math.max(stroke / 20, 1e-3));
-  }
-  let sel: { dt: number; N: number[]; err: number; round?: number; rounded?: boolean[] } = opt.fixedDt
-    ? (() => {
-        const fdt = opt.fixedDt!;
-        const N = travel.map((t) => Math.max(1, Math.round(t / fdt)));
-        return { dt: fdt, N, err: Math.max(...travel.map((t, k) => Math.abs(t / (N[k] * fdt) - 1))) };
-      })()
-    : selectTimeStep(travel, st.maxAdjust, st.maxReaches, dtMax);
-  if (!opt.fixedDt && !opt.exact && sel.N.reduce((s, n) => s + n, 0) / sel.dt > HEAVY) {
-    // a few very short pipes force a tiny step on the whole model: judge them by the time scale of the system instead
-    const T = systemTravel(net, waveF), tol = Math.min(0.02, 5e-4 * T), short = st.rigidTravel > 0 ? rigidT : Math.max(rigidT, tol);
-    const open2 = livePipes.filter((_, k) => allTravel[k] >= short);
-    if (open2.length && livePipes.length - open2.length <= 60) {
-      const tr2 = open2.map((p) => p.length / (p.wavespeed * waveF));
-      const rel = relaxedTimeStep(tr2, st.maxAdjust, dtMax, tol) ?? relaxedTimeStep(tr2, st.maxAdjust, dtMax, tol * 2);
-      if (rel && rel.dt > sel.dt * 1.5) { sel = rel; openPipes = open2; travel = tr2; rigidT = short; }
-    }
-  }
+  const { sel, openPipes } = pickGrid(net, livePipes, st, opt, eventStep(evs, opt.strokeFactor));
   const rigidPipes = livePipes.filter((p) => !openPipes.includes(p));
   const dt = sel.dt;
   if (sel.err > st.maxAdjust)
     warnings.push(`Wave speeds adjusted by up to ${(sel.err * 100).toFixed(2)} % (limit ${(st.maxAdjust * 100).toFixed(2)} %) within the ${st.maxReaches.toLocaleString()}-reach budget. Shorten very short pipes or raise the budget for exact geometry.`);
-  const steps = Math.ceil(st.duration / dt);
+  const until = opt.until && opt.envelopeOnly ? opt.until : opt.observe ? { min: Infinity, max: st.duration, ms: Infinity } : null, endT = until ? until.max : st.duration;
+  const steps = Math.ceil(endT / dt);
   const pipeAdjust: Record<string, number> = {};
 
   const alpha0 = Math.max(st.gasFraction, 1e-12);
@@ -789,7 +835,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     if (sw.dir === 0) { if (Math.abs(v - sw.v0) > h) { sw.dir = Math.sign(v - sw.v0); sw.ext = v; } }
     else if ((v - sw.ext) * sw.dir > 0) sw.ext = v;
     else if (Math.abs(v - sw.ext) > h) { sw.turns++; sw.dir = -sw.dir; sw.ext = v; }
-    if (sw.v90 === undefined && t >= 0.9 * st.duration) sw.v90 = v;
+    if (sw.v90 === undefined && t >= 0.9 * endT) sw.v90 = v;
   };
   const swingOpen = () => [...swing.values()].filter((w) => w.amp > 1e-3 * w.scale && w.turns < 2 && Math.abs(w.v - (w.v90 ?? w.v0)) > 0.01 * w.amp).length;
   // ── node residual pieces ───────────────────────────────────────────────
@@ -1269,7 +1315,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   };
   record(0);
 
-  const prog = opt.onProgress ? { every: Math.max(1, Math.floor(steps / 50)), max: Float32Array.from(Hn), min: Float32Array.from(Hn) } : null;
+  const prog = opt.onProgress ? { every: opt.until ? 300 : Math.max(1, Math.floor(steps / 50)), max: Float32Array.from(Hn), min: Float32Array.from(Hn) } : null;
   let huBuf = new Float64Array(16);
   const elIn = new Float64Array(NN); // net flow into each node from pumps, valves and rigid pipes
   // water balance: held in the pipes (elastic storage: dt/B per reach and metre of head), less every gas pocket
@@ -1278,11 +1324,36 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const held0 = elastic() - pockets();
   let entered = 0, left = 0, tankGain = 0;
   let air90 = -1;
+  // ── the run that chooses its own length ──
+  let tEnd = endT, watch: SettleWatch | null = null, stopped = false;
+  if (until) {
+    const stores: WatchStore[] = [], nm = (i: number) => nodes[i].id;
+    vessels.forEach((v) => v && stores.push({ key: `v${v.node}`, name: `the vessel at ${nm(v.node)}`, v: () => v.Vg, scale: v.cfg.volume, ends: [...(v.vent ? [{ at: v.vent.chamber, what: 'would take in outside air' }] : []), { at: v.VgMax, what: 'would run dry' }] }));
+    tanks.forEach((k) => { if (!k) return; const ends = [{ at: k.cfg.bottomElev, what: 'would run dry' }, { at: k.diff ? k.diff.top : k.cfg.topElev, what: 'would overflow' }]; stores.push({ key: `t${k.node}`, name: `the tank at ${nm(k.node)}`, v: () => k.z, scale: 10, ends: k.oneWay ? ends.slice(0, 1) : ends }); if (k.diff) { const d = k.diff; stores.push({ key: `c${k.node}`, name: `the chamber of the tank at ${nm(k.node)}`, v: () => d.zc, scale: 10, ends }); } });
+    const joint = nodes.map(() => 0); for (const p of pipes) { joint[p.from] += 1 / p.B; joint[p.to] += 1 / p.B; }
+    const gMax = nodes.map((_, i) => Hprev[i]), gMin = nodes.map((_, i) => Hprev[i]);
+    const speeds = () => elements.map((e) => (e.kind === 'pump' ? e.alpha : e.kind === 'valve' ? (govern.get(e.idx)?.w ?? 0) / (govern.get(e.idx)?.w0 || 1) + (turbs.get(e.idx)?.w ?? 0) / (turbs.get(e.idx)?.w0 || 1) : 0));
+    let was = speeds();
+    const evEnd = (e: TransientEvent) => e.start + (e.kind === 'pumpTrip' && (e.pumpMode ?? 'trip') === 'trip' ? 0 : isValveEv(e) ? Math.max(strokeOfEv(e), ...(evCurves.get(e) ?? []).map((c) => c[0])) : (e.duration ?? 0) * (opt.strokeFactor ?? 1));
+    watch = new SettleWatch({
+      opsEnd: Math.max(0, ...evs.filter((e) => e.kind !== 'none').map(evEnd)), travel: systemTravel(net, waveF), minPressure: st.minPressure, drains: drainsAfterStop(net).length > 0, min: until.min, max: until.max, ms: until.ms,
+      spinning: () => { const s = speeds(), moved = s.some((x, k) => Math.abs(x - was[k]) > 0.02); was = s; return moved; },
+      pipes: pipes.map((p) => ({ get H() { return p.H; }, hMax: p.env.hMax as Float64Array, hMin: p.env.hMin as Float64Array, z: p.z, cls: net.pipes.find((q) => q.id === p.env.id)?.pressureClass ?? 100 })),
+      stores,
+      pockets: [
+        ...airv.flatMap((a, i) => (a ? [{ name: nm(i), V: () => a.V, node: () => Hprev[i], B: joint[i] ? 1 / joint[i] : 0, max: () => (gMax[i] = Math.max(gMax[i], nodeTop(i, gMax[i]))), min: () => (gMin[i] = Math.min(gMin[i], nodeLow(i, gMin[i]))) }] : [])),
+        // real cavities only (at vapour pressure), not the trace of free gas; heads here are pressures, against the lowest peak of the pipe
+        ...pipes.map((p) => { const boil = HV - HB + 0.5, at = (i: number) => p.H[i] - p.z[i] < boil; return { name: p.env.id, vapour: true, V: () => { let v = 0; for (let i = 1; i < p.N; i++) if (at(i)) v += p.V[i]; if (at(0) && !airv[p.from] && !isRes[p.from]) v += nodeV[p.from]; if (at(p.N) && !airv[p.to] && !isRes[p.to]) v += nodeV[p.to]; return v; }, each: () => { const o = new Float64Array(p.N + 1); for (let i = 1; i < p.N; i++) if (at(i)) o[i] = p.V[i]; if (at(0) && !airv[p.from] && !isRes[p.from]) o[0] = nodeV[p.from]; if (at(p.N) && !airv[p.to] && !isRes[p.to]) o[p.N] = nodeV[p.to]; return o; }, node: () => HV - HB, B: p.B / 2, max: () => { let m = Infinity; for (let i = 0; i <= p.N; i++) m = Math.min(m, p.env.hMax[i] - p.z[i]); return m; }, min: () => 0 }; }),
+      ],
+    });
+  }
+  function nodeTop(i: number, h: number) { for (const p of pipes) { if (p.from === i) h = Math.max(h, p.env.hMax[0]); if (p.to === i) h = Math.max(h, p.env.hMax[p.N]); } return h; }
+  function nodeLow(i: number, h: number) { for (const p of pipes) { if (p.from === i) h = Math.min(h, p.env.hMin[0]); if (p.to === i) h = Math.min(h, p.env.hMin[p.N]); } return h; }
   for (let step = 1; step <= steps; step++) {
     const t = step * dt;
     tNow = t;
     for (const a of airv) if (a?.gate) a.isOpen = a.gate(); // decided once a step: solving and book-keeping must agree
-    if (air90 < 0 && t >= 0.9 * st.duration) air90 = airv.reduce((sum, a) => sum + (a ? a.V : 0), 0);
+    if (air90 < 0 && t >= 0.9 * endT) air90 = airv.reduce((sum, a) => sum + (a ? a.V : 0), 0);
     // events
     elements.forEach((e) => {
       const ev = e.kind === 'pump' ? pumpEv.get(e.ids[0]) : undefined;
@@ -1674,12 +1745,13 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     if (frames && step % every === 0 && frame < nFrames) record(t);
     if (prog) {
       for (let i = 0; i < NN; i++) { if (Hn[i] > prog.max[i]) prog.max[i] = Hn[i]; if (Hn[i] < prog.min[i]) prog.min[i] = Hn[i]; }
-      if (step % prog.every === 0 || step === steps) opt.onProgress!({ frac: step / steps, t, duration: st.duration, nodeMax: prog.max.slice(), nodeMin: prog.min.slice() });
+      if (step % prog.every === 0 || step === steps) opt.onProgress!({ ...(opt.until && watch ? { waiting: watch.waiting() } : {}), frac: opt.until && watch ? 1 - Math.exp(-t / Math.max(st.duration, 120)) : step / steps, t, duration: endT, nodeMax: prog.max.slice(), nodeMin: prog.min.slice() });
     }
     if (!Number.isFinite(Hn[0]) || Hn.some((h) => !Number.isFinite(h))) {
       warnings.push(`The solution became unstable at t = ${t.toFixed(3)} s. Check device data (vessel size, pump curve, inertia).`);
       break;
     }
+    if (watch) { if (watch.step(t, dt)) { stopped = true; tEnd = t; break; } if (step % 200 === 0 && watch.overtime()) { tEnd = t; break; } }
   }
 
   vessels.forEach((v) => {
@@ -1705,7 +1777,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   savs.forEach((sv) => sv && Object.assign(savOut[nodes[sv.node].id], { opened: sv.opened, maxFlow: sv.maxQ }));
   reliefs.forEach((rv) => rv && Object.assign(reliefOut[nodes[rv.node].id], { maxFlow: rv.maxQ, volume: rv.vol }));
   airv.forEach((a, i) => a && (airOut[nodes[i].id].maxAir = a.maxAir));
-  outlets.forEach((ou) => ou && Object.assign(outletOut[nodes[ou.node].id], { openedAt: ou.tOpen >= 0 && ou.tOpen <= st.duration ? ou.tOpen : -1, maxFlow: ou.maxQ, volume: ou.vol }));
+  outlets.forEach((ou) => ou && Object.assign(outletOut[nodes[ou.node].id], { openedAt: ou.tOpen >= 0 && ou.tOpen <= tEnd ? ou.tOpen : -1, maxFlow: ou.maxQ, volume: ou.vol }));
   Object.entries(pumpOut).forEach(([id, o]) => {
     const pp = net.pumps.find((x) => x.id === id);
     if (pp?.fourQuadrant) {
@@ -1732,6 +1804,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     steps,
     reaches: sel.N.reduce((s, v) => s + v, 0),
     maxAdjust: sel.err,
+    grid: gridInfo(sel, openPipes, livePipes.length, waveF),
     pipeAdjust,
     balance,
     ...(sel.rounded ? { rounded: { pipes: sel.rounded.filter(Boolean).length, worst: sel.round ?? 0 } } : {}),
@@ -1758,7 +1831,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries(steady.flows) },
     warnings,
     runtimeMs: performance.now() - t0,
-    settle: { swingOpen: swingOpen(), airLeaving: ((d: number) => (d < 0 && drainsAfterStop(net).length ? 0 : Math.abs(d)))(air90 - airv.reduce((sum, a) => sum + (a ? a.V : 0), 0)), tLastExtreme, tLastDevice, airLeft: airv.reduce((sum, a) => sum + (a ? a.V : 0), 0), maxAir: airv.reduce((m, a) => Math.max(m, a ? a.maxAir : 0), 0), duration: st.duration },
+    settle: { swingOpen: swingOpen(), airLeaving: ((d: number) => (d < 0 && drainsAfterStop(net).length ? 0 : Math.abs(d)))(air90 - airv.reduce((sum, a) => sum + (a ? a.V : 0), 0)), tLastExtreme, tLastDevice, airLeft: airv.reduce((sum, a) => sum + (a ? a.V : 0), 0), maxAir: airv.reduce((m, a) => Math.max(m, a ? a.maxAir : 0), 0), duration: tEnd , ...(watch ? { watch: watch.report(tEnd, stopped) } : {}) },
   };
 }
 
@@ -1767,6 +1840,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
 export function runTooShort(r: TransientResult): string[] {
   const s = r.settle;
   if (!s) return [];
+  if (s.watch) return [...s.watch.pending, ...s.watch.beyond];
   const out: string[] = [];
   const late = 0.75 * s.duration;
   if (s.tLastExtreme > late) out.push(`the highest or lowest pressure was still growing at ${s.tLastExtreme.toFixed(0)} s`);
@@ -1781,6 +1855,27 @@ export function runTooShort(r: TransientResult): string[] {
  *  pocket expelled through a small orifice, a vessel's return swing, a surge tank's oscillation) can bring the
  *  lowest or highest pressure long after the first waves. The result says by how much the run was lengthened. */
 export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?: number; maxRuntimeMs?: number } = {}): TransientResult {
+  const maxMs = o.maxRuntimeMs ?? 60000, own = net.settings.duration;
+  if (net.settings.engine === 'rigid') return runDoubled(net, opt, o);
+  if (net.settings.runLength === 'fixed') { // exactly the length asked for; the result still says whether it was enough
+    const r = runTransient(net, { ...opt, observe: true }), why = runTooShort(r);
+    if (why.length) r.warnings.unshift(`The run may be too short: ${why.join(' and ')}. Let the program choose the length in Run Setup, or lengthen it.`);
+    return r;
+  }
+  const max = Math.max(own, o.maxDuration ?? net.settings.maxDuration ?? 3600);
+  const s = runTransient(net, { ...opt, envelopeOnly: true, until: { min: own, max, ms: maxMs } }), w = s.settle!.watch!;
+  const D = opt.envelopeOnly ? w.at : Math.max(own, Math.ceil((w.at + 1e-9) / 5) * 5);
+  // the run that is shown: the same calculation with its frames kept
+  const r = opt.envelopeOnly ? s : runTransient({ ...net, settings: { ...net.settings, duration: D } }, opt);
+  if (r !== s) { r.settle!.watch = w; r.runtimeMs += s.runtimeMs; }
+  if (w.beyond.length && !w.pending.length) r.warnings.unshift(`Not simulated, because it comes after the longest run allowed (${max} s): ${w.beyond.join('; ')}.`);
+  if (w.pending.length) r.warnings.unshift(`The run may still be too short at ${Math.round(D)} s: ${w.pending.join('; ')}. Allow a longer run in Run Setup.`);
+  else if (D > own + 1) r.warnings.unshift(`Run lengthened from ${own} s to ${Math.round(D)} s: ${w.seen.length ? w.seen.slice(-3).join('; ') : 'the pressures had not settled'}.`);
+  return r;
+}
+
+/** The older rule, for the rigid-column engine: double the length until the extremes stop growing. */
+function runDoubled(net: Network, opt: RunOptions, o: { maxDuration?: number; maxRuntimeMs?: number }): TransientResult {
   const maxD = o.maxDuration ?? 1800, maxMs = o.maxRuntimeMs ?? 60000;
   let D = net.settings.duration, spent = 0;
   let r = runTransient(net, opt);

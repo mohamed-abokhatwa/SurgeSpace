@@ -130,5 +130,5 @@ export function spreadSeries(net: Network, j: Joined, r: TransientResult, caviti
   }
   const order = new Map(net.pipes.map((p, i) => [p.id, i]));
   envelopes.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-  return { ...r, envelopes, frameSamples, frameHeads, frameFlows, nodeHead, nodeMax, nodeMin, pipeAdjust, rigidPipes, joined: net.pipes.length - j.net.pipes.length, steady: { heads, flows } };
+  return { ...r, envelopes, frameSamples, frameHeads, frameFlows, nodeHead, nodeMax, nodeMin, pipeAdjust, rigidPipes, ...(r.grid ? { grid: { ...r.grid, joined: net.pipes.length - j.net.pipes.length } } : {}), joined: net.pipes.length - j.net.pipes.length, steady: { heads, flows } };
 }

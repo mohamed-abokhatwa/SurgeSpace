@@ -1,10 +1,11 @@
 // Autopilot, stage "Protect": the realistic protection options for the system, each tested against EVERY case,
 // costed with editable unit rates and ranked — cheapest option that passes every case first, then by margin.
 // The recommended option gets an uncertainty check (wave speed, stroke, inertia, time step).
+import { extremes } from '../../engine/accuracy';
 import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
-import { runSettled, runTransient } from '../../engine/transient';
+import { runSettled } from '../../engine/transient';
 import type { Network, TransientEvent } from '../../engine/types';
 import { applyAirValvePlan, planAirValves, testAirValvePlan } from '../airValvePlan';
 import { deviceDefaults } from '../elements';
@@ -185,7 +186,7 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     const put = (V: number) => ({ ...net, nodes: net.nodes.map((x) => { const st = stations.find((s) => s.key.split('>')[1] === x.id); return st ? { ...x, vessel: dippingTank(net, x.id, V, st.running.reduce((s, id) => s + Math.abs(flows.get(id) ?? 0), 0)) } : x; }) }) as Network;
     say(`Sizing a dipping-tube tank at ${stations.map((s) => s.key.split('>')[1]).join(' and ')}…`);
     const good = (V: number) => {
-      const r = runSettled(scenarioNet(put(V), gov), { envelopeOnly: true }, { maxRuntimeMs: 12000, maxDuration: 900 });
+      const r = runSettled(scenarioNet(put(V), gov), { envelopeOnly: true }, { maxRuntimeMs: 12000 });
       let min = Infinity, ratio = 0, cav = 0;
       for (const e of r.envelopes) { const cls = net.pipes.find((p) => p.id === e.id)?.pressureClass ?? 100; for (let i = 0; i < e.s.length; i++) { min = Math.min(min, e.hMin[i] - e.z[i]); ratio = Math.max(ratio, (e.hMax[i] - e.z[i]) / cls); cav = Math.max(cav, e.cavMax[i]); } }
       return { ok: min >= lim && ratio <= 1 && cav < 1e-4 && (drains || !Object.values(r.vessels).some((v) => v.emptied)), min };
@@ -411,7 +412,12 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
         const n2 = resize(o, (v) => v * 0.8), g2 = scenarioNet(n2, o.events?.[gov.id] ? { ...gov, events: o.events[gov.id] } : gov), s2 = summarise(g2, gov, runSettled(g2, { steady: solveSteady(g2), envelopeOnly: true }));
         minP = Math.min(minP, s2.minP); maxRatio = Math.max(maxRatio, s2.maxRatio); variants.push('Tank 20 % smaller');
       }
-      return { pass: minP >= net.settings.minPressure - 0.5 && maxRatio <= 1, minPressure: minP, maxRatio, variants };
+            // the calculation itself: a coarse time step rounds off short, sharp drops, so the design must hold with a finer one too
+      if (r0.runtimeMs < 20000) {
+        const a = extremes(r0), fine = runSettled(gNet, { steady: solveSteady(gNet), envelopeOnly: true, dtMax: r0.dt / 2 }, { maxRuntimeMs: 90000 }), b = extremes(fine), s3 = summarise(gNet, gov, fine);
+        accuracy = { lowest: Math.abs(a.low - b.low), highest: Math.abs(a.high - b.high) }; minP = Math.min(minP, s3.minP); maxRatio = Math.max(maxRatio, s3.maxRatio); variants.push('Half the time step');
+      }
+      return { pass: minP >= net.settings.minPressure && maxRatio <= 1, minPressure: minP, maxRatio, variants };
     };
     robustness = check(best);
     // a tank or vessel that only just passes is enlarged until it holds with the inputs that are never known exactly
@@ -427,12 +433,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
       if (c.pass) { Object.assign(best, c); robustness = r2; }
     }
     say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${robustness.minPressure.toFixed(1)} m and the highest ${Math.round(robustness.maxRatio * 100)} % of class: allow a margin.`);
-    // how much the answer depends on the calculation itself: the governing case again with half the time step
-    try {
-      const gn = scenarioNet(best.net, best.events?.[gov.id] ? { ...gov, events: best.events[gov.id] } : gov), ends = (r: ReturnType<typeof runTransient>) => { let lo = Infinity, hi = -Infinity; for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { lo = Math.min(lo, e.hMin[i] - e.z[i]); hi = Math.max(hi, e.hMax[i] - e.z[i]); } return { lo, hi }; };
-      const r1 = runTransient(gn, { envelopeOnly: true });
-      if (r1.runtimeMs < 15000) { const a = ends(r1), b = ends(runTransient(gn, { envelopeOnly: true, dtMax: r1.dt / 2 })); accuracy = { lowest: Math.abs(a.lo - b.lo), highest: Math.abs(a.hi - b.hi) }; say(`Half the time step changes the lowest pressure by ${accuracy.lowest.toFixed(1)} m and the highest by ${accuracy.highest.toFixed(1)} m.`); }
-    } catch { /* the check is extra: the design stands without it */ }
+    if (accuracy) say(`Half the time step changes the lowest pressure by ${(accuracy as { lowest: number }).lowest.toFixed(1)} m and the highest by ${(accuracy as { highest: number }).highest.toFixed(1)} m.`);
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
   return { base, options: ranked, best, robustness, accuracy, log };
 }

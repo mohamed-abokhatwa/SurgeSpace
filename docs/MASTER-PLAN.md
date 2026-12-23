@@ -103,6 +103,12 @@ Goal: look and feel like a large professional application and be simple to follo
 - [x] S10.8 Repeated test on the real folder: built, studied and reported in under two minutes with three questions
 - [ ] S10.9 Lines read from report graphs only (no table or drawing); AutoCAD 2007 format; existing model compared with its own results file
 
+### Phase 11 — Results that prove themselves (24 Dec 2026)
+- [x] S11.1 The run chooses its length: late cavities, air, swings and tanks running dry waited for or named
+- [x] S11.2 Accuracy levels shown on the model before the run; Automatic halves the time step until the answer stands still
+- [x] S11.3 "Not proven yet" instead of a green light; protection proven with length, time step, uncertain inputs and tank size
+- [x] S11.4 Yardstick: half-hour runs of random systems, compared at every point
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation

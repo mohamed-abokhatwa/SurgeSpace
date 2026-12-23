@@ -127,6 +127,24 @@ against the peak followed at every time step. The spectrum is a Hann-windowed FF
   2.1 m; the other program's envelope includes a start-up disturbance of 1 to 2 m, ours starts from rest). 300 s of surge
   take about 3 s. After the tank runs dry the balance here stays within 1 L; the reference creates water.
 
+## Run length and accuracy
+- **Length** (`src/engine/watch.ts`). The run is looked at in windows of at least two wave round trips (or one swing of the
+  slowest tank). It stops after two quiet windows: operations and pump run-down ended; no new extreme that matters
+  (looking back over a fifth of the run, so slow growth counts); every vessel and tank turned twice or at rest; swings not
+  building up; no tank about to run dry, take in air or overflow (from its present rate); no vapour cavity or air
+  pocket whose hardest blow, a·Δv/g at the fastest it moved, could pass the extremes recorded along the line. Events
+  forecast after the longest run (default 3600 s) are named.
+- **Checked against half-hour runs** (`validation/run-length.ts`) of LENGTHN systems: built-in examples and generated pumping and
+  gravity mains, 0.4 to 40 km, with vessels, dipping tubes, air valves and standpipes. Compared at every point of every
+  pipe. Optimistic by more than 0.5 m without saying so: **0**. The earlier rule (double the length while the overall highest
+  or lowest pressure grows) was optimistic on 38 of the first 107, 22 of them by more than 20 m, mostly cavities that closed after it.
+- **Accuracy** (`src/engine/accuracy.ts`). First order in the time step at sharp fronts: check valves that shut beside short pipes
+  and air pockets that close send pulses a coarse step rounds off. Town example, lowest pressure with halved steps: −0.6, −3.1,
+  −6.4, −8.9 m. Automatic halves the step until the extremes move by less than the target. If they still move when the
+  time allowed is used, three times the largest change seen must fit inside the limits, or the result is shown as not proven.
+- **Protection** must hold in every case run to its own end, with half the time step, with uncertain wave speed and inertia and,
+  for tanks, 20 % smaller. The former tolerance of 0.5 m below the limit is gone.
+
 ## Protection study
 The designs are searched with the wave speeds adjusted by up to 2 % (time steps several times longer where air valves cut the
 pipes); the recommended one is run again on every case at the model's accuracy, enlarged by 10 % steps if it just misses, and

@@ -188,11 +188,15 @@ Replace the run's operations (what happens during the surge run). Kinds: pump_tr
 
 ## set_run_settings
 
-Change run settings: duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
+Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `duration_s` | number |  | Simulation time, s |
+| `duration_s` | number |  | Shortest (automatic) or exact (fixed) simulation time, s |
+| `run_length` | string (automatic, fixed) |  | How the length is chosen |
+| `longest_run_s` | number |  | Longest run the program may choose, s |
+| `accuracy` | string (auto, quick, standard, high, exact, custom) |  | Accuracy level |
+| `accuracy_target_m` | number |  | Accepted change of the extremes when the time step is halved, m |
 | `friction` | string (DW, HW) |  | Friction method |
 | `min_pressure_m` | number |  | Lowest allowed pressure, m |
 | `max_pressure_m` | number |  | Highest allowed pressure, m |

@@ -1,9 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { verdictOpen } from './engine/results';
 import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis';
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network } from './engine/types';
-import { call, callParallel, cancelAll, runStudy } from './ui/client';
+import { call, replaceRun, callParallel, cancelAll, runStudy } from './ui/client';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
 import { Timeline } from './ui/Timeline';
 import { surgeTrace } from './app/surgeEnd';
@@ -242,6 +243,7 @@ export default function App() {
   const [bottom, setBottom] = useState<BottomTab>('profile');
   const [dock, setDock] = useState<'normal' | 'max' | 'min'>('normal');
   const [dialog, setDialog] = useState<Dialog>(null);
+  const runSeq = useRef(0); // the latest run asked for
   const [runProg, setRunProg] = useState<RunProg | null>(null);
   const [profView, setProfView] = useState<'section' | 'waterfall'>('section');
   const [probe, setProbe] = useState<{ pipe: string; s: number; from: 'map' | 'profile' } | null>(null);
@@ -325,13 +327,14 @@ export default function App() {
     // with nothing happening there is no surge to see: ask what the run is for
     if (play && !allEvents(n).length && (n.pumps.length || n.valves.length)) { setDialog('whatHappens'); return; }
     const model = loads.current;
-    const gone = () => model !== loads.current; // another model was opened while this one was running
+    const mine = ++runSeq.current, gone = () => model !== loads.current || mine !== runSeq.current; // another model was opened while this one was running
     setBusy('Running…');
     setPlaying(false);
     const t0 = performance.now();
     setRunProg({ stage: 'steady', t0 });
     let lastP = 0;
     try {
+      replaceRun();
       const out = await call<{ result: TransientResult; checks: Check[] }>({ type: 'run', net: n }, (m, d) => {
         if (gone()) return;
         setBusy(m);
@@ -1022,13 +1025,21 @@ export default function App() {
   const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null;
   const assumed = useMemo(() => countAssumed(net), [net]);
   const openSection = (paste: boolean) => { setDialog(null); setStage('build'); setBottom('section'); setDock((d) => (d === 'min' ? 'normal' : d)); setPasteLevels(paste); };
+  // every check passes, but a longer or finer run could still change that: say so instead of a green light
+  const open = useMemo(() => (result && !fails && !stale ? verdictOpen(net, result) : null), [result, fails, stale, net]);
+  const proveIt = () => {
+    const n = netRef.current, a = result?.accuracy, last = a?.rows[a.rows.length - 1], st = { ...n.settings };
+    if (result?.settle?.watch?.pending.length) st.maxDuration = 2 * (st.maxDuration ?? 3600);
+    if (a?.level === 'quick') st.accuracy = 'auto'; else st.accuracyTime = Math.min(1800, Math.max(2 * (st.accuracyTime ?? 30), last ? (last.ms * 6) / 1000 : 0));
+    const m = { ...n, settings: st }; setNet(() => m); void run(m, false, true);
+  };
   const overview = stage === 'build' && net.nodes.length > 0 ? (
     <div className="props overview">
       <div className="ov-head"><b>{net.name || tr('Untitled model')}</b><span>{assumed ? `${assumed} ${tr(assumed === 1 ? 'value still assumed' : 'values still assumed')}` : tr('All data entered')}</span></div>
       <KeyData net={net} setNet={setNet} onSelect={setSelected} onSection={openSection} />
     </div>
   ) : result && kpi && !stale && stage !== 'build' ? (
-    <Suspense fallback={LOADING}><ResultBrief net={net} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : goStage('report'))} nextLabel={fails ? tr('Compare protection') : tr('Go to the report')} /></Suspense>
+    <Suspense fallback={LOADING}><ResultBrief unsure={open} net={net} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : open ? proveIt() : goStage('report'))} nextLabel={fails ? tr('Compare protection') : open ? tr('Take more time to prove it') : tr('Go to the report')} /></Suspense>
   ) : undefined;
   const modelErrors = useMemo(() => (result || home || !net.pipes.length ? [] : healthCheck(net).filter((i) => i.level === 'error')), [net, result, home]);
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
@@ -1038,6 +1049,7 @@ export default function App() {
     : !result ? { label: `${tr('Next')}: ${tr('run the surge')}`, go: () => void run(undefined, false, true), tone: 'go' }
     : stale ? { label: tr('Model changed: run again'), go: () => void run(undefined, false, true), tone: 'go' }
     : fails ? { label: `${fails} ${tr(fails === 1 ? 'check fails' : 'checks fail')} → ${tr('Protect')}`, go: () => goStage('protect'), tone: 'bad' }
+    : open ? { label: `${tr('Not proven yet')} → ${tr('take more time')}`, go: () => void proveIt(), tone: 'bad' }
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
@@ -1400,7 +1412,7 @@ export default function App() {
                           <div className="stat"><b>{result.dt.toPrecision(3)} s</b><span>Time step</span></div>
                           <div className="stat"><b>{result.reaches.toLocaleString()}</b><span>Reaches</span></div>
                           <div className="stat"><b>{result.steps.toLocaleString()}</b><span>Steps</span></div>
-                          <div className="stat"><b>{(result.maxAdjust * 100).toFixed(3)} %</b><span>Largest wave-speed change</span></div>
+                          <div className="stat"><b>{(result.maxAdjust * 100).toFixed(3)} %</b><span>Largest wave-speed change{result.grid ? ` (mean ${(result.grid.adjust.mean * 100).toFixed(2)}, RMS ${(result.grid.adjust.rms * 100).toFixed(2)})` : ''}</span></div>
                           <div className="stat"><b>{result.rigidPipes.length}</b><span>Rigid-column pipes</span></div>
                           <div className="stat"><b>{(result.runtimeMs / 1000).toFixed(2)} s</b><span>Run time</span></div>
                         </div>
@@ -1463,7 +1475,7 @@ export default function App() {
         <button className="sb-btn" onClick={() => setUnits({ system: units.system === 'SI' ? 'US' : 'SI' })} title="Switch units">{units.system} · {units.flow} · {units.pressure}</button>
         <span className="sep" />
         {savedAt && <span className="muted saved-at" title="Every change is kept on this device; File → Recover autosaved model restores it">✓ {tr('Kept on this device')} {new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-        <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={tr('Run log')}>{busy ? 'Running…' : !result ? 'Not run' : stale ? 'Changed since run' : `● Run OK · ${fails ? `${fails} check${fails > 1 ? 's' : ''} to fix` : 'all checks pass'}`}</button>
+        <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : open ? 'warn' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={open ?? tr('Run log')}>{busy ? 'Running…' : !result ? 'Not run' : stale ? 'Changed since run' : `● Run OK · ${fails ? `${fails} check${fails > 1 ? 's' : ''} to fix` : open ? tr('not proven yet') : 'all checks pass'}`}</button>
         <button className="sb-btn" onClick={() => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')} title="Theme">{theme === 'auto' ? '◐' : theme === 'dark' ? '☾' : '☀'}</button>
       </footer>
 
@@ -1483,7 +1495,7 @@ export default function App() {
       {dialog === 'wizard' && <WizardDialog onClose={() => setDialog(null)} onBuilt={(n, notes, go) => openBuilt(n, notes, go, go, 'New model wizard')} />}
       {dialog === 'map' && <MapDialog net={net} setNet={setNet} onClose={() => setDialog(null)} onToast={setToast} />}
       {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n, notes, false, 'imported'); }} />}
-      {dialog === 'setup' && <RunSetupDialog net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
+      {dialog === 'setup' && <RunSetupDialog result={result} net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
       {dialog === 'catalogues' && <CataloguesDialog net={net} onClose={() => setDialog(null)} onApplyWave={selected.some((r) => r.type === 'pipe') ? (a) => { const ids = new Set(selected.filter((r) => r.type === 'pipe').map((r) => r.id)); setNet((n) => ({ ...n, pipes: n.pipes.map((p) => (ids.has(p.id) ? { ...p, wavespeed: a } : p)) }), 'Wave speed'); setDialog(null); } : undefined} />}
       {dialog === 'health' && <HealthDialog net={net} onClose={() => setDialog(null)} onGo={goTo} setNet={setNet} />}
       {dialog === 'project' && <ProjectDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}

@@ -2,6 +2,7 @@
 import { designChecks, sizeVessel, suggestAirValves, uncertainty } from './engine/analysis';
 import { solveSteady } from './engine/steady';
 import { runSettled } from './engine/transient';
+import { runChecked } from './engine/accuracy';
 import type { Network } from './engine/types';
 import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
@@ -33,7 +34,7 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'progress', message: 'Steady state…', data: { stage: 'steady' } });
       const steady = solveSteady(req.net);
       post({ id: req.id, type: 'progress', message: 'Surge run…', data: { stage: 'surge', frac: 0, steadyMs: Date.now() - t0, iterations: steady.iterations, steadyHeads: Object.fromEntries(steady.heads) } });
-      const result = runSettled(req.net, { steady, frames: req.net.pipes.length <= 30 ? 4000 : req.net.pipes.length <= 200 ? 1500 : 600, onProgress: (p) => post({ id: req.id, type: 'progress', message: `Surge run… ${Math.round(p.frac * 100)} %`, data: { stage: 'surge', frac: p.frac, t: p.t, duration: p.duration, nodeMax: p.nodeMax, nodeMin: p.nodeMin } }) });
+      const result = runChecked(req.net, { frames: req.net.pipes.length <= 30 ? 4000 : req.net.pipes.length <= 200 ? 1500 : 600, onProgress: (p) => post({ id: req.id, type: 'progress', message: `Surge run… ${Math.round(p.frac * 100)} %`, data: { stage: 'surge', frac: p.frac, t: p.t, duration: p.duration, waiting: p.waiting, nodeMax: p.nodeMax, nodeMin: p.nodeMin } }) }, (m) => post({ id: req.id, type: 'progress', message: m, data: { stage: 'surge', refining: m } }));
       post({ id: req.id, type: 'progress', message: 'Design checks…', data: { stage: 'checks' } });
       post({ id: req.id, type: 'done', result, checks: designChecks(req.net, result) });
     } else if (req.type === 'uncertainty') {

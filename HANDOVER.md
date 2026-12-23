@@ -219,6 +219,17 @@ After the test on a real project (three surveyed lines, 47 km). Version still **
 - **Tests:** `documents`, `realline` (unit); `real-autopilot.mjs` runs a folder of real documents for a person to judge, `CLAUDE=1` answers the app's
   AI requests through the developer's own Claude command-line sign-in (no key), `REPLAY=` repeats an earlier run. Client files are never committed.
 
+## 1l. Results that prove themselves (24 Dec 2026)
+
+Asked by the owner: runs were too short and could be optimistic; an accuracy option like the reference program, but smarter.
+- `engine/watch.ts` (`SettleWatch`): when a run may stop. `RunOptions.until` (chooses its length, envelopes only) and `observe` (fixed length, watched).
+  `runSettled` = watched run, then the same length with frames. `settle.watch`: `at`, `calm`, `seen`, `pending`, `beyond`.
+- `engine/accuracy.ts`: levels, `previewLevels`, `runChecked` (what the Run button does). `gridOf` / `pickGrid` in `transient.ts` give the grid without a run.
+  Settings: `runLength`, `maxDuration`, `accuracy`, `accuracyTarget`, `accuracyTime`, `timeStep`. No setting = automatic; own `maxAdjust` in older files = custom.
+- `results.ts`: checks for length and time step, `verdictOpen` (a pass that could still turn). `ui/AccuracyTable.tsx`.
+- Any change to `watch.ts` must pass `CACHE=/tmp/truth npx tsx validation/run-length.ts 100` (and another seed) with 0 misses.
+- A run asked for while another is calculating replaces it (`replaceRun` in `ui/client.ts`).
+
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
 first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:

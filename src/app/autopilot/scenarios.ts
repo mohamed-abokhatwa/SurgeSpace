@@ -39,6 +39,8 @@ export interface ScenarioResult {
   env?: CaseEnvelope[];
   /** Water balance of the run, m³: the difference that remains, and the water that moved. */
   water?: { error: number; moved: number };
+  /** Simulated time, when the extremes last changed, and what was still open at the end (nothing = proven long enough). */
+  length?: { at: number; calm: number; open: string[] };
 }
 export interface CaseEnvelope { id: string; s: number[]; z: number[]; hMax: number[]; hMin: number[]; hSteady: number[] }
 export const thinEnvelopes = (r: TransientResult, n = 40): CaseEnvelope[] => r.envelopes.map((e) => {
@@ -95,11 +97,11 @@ export function waveTravel(net: Network): number {
   return worst;
 }
 
-/** Run length: at least ten round trips of the slowest wave path (so pump run-down, column separation and the
- *  return waves are all seen), at least the model's own setting, and at most 300 s. */
+/** Shortest run: ten round trips of the slowest wave path, or the model's own setting. The run then goes on by itself until
+ *  nothing more can change the answer (engine/watch.ts). */
 export function studyDuration(net: Network): number {
   const T = waveTravel(net);
-  return Math.round(Math.min(300, Math.max(net.settings.duration, 20, 10 * 2 * T)));
+  return Math.round(Math.max(net.settings.duration, 20, Math.min(900, 10 * 2 * T)));
 }
 
 const operable = (v: Network['valves'][number]) => !v.turbine && !v.control && !v.check && !v.orifice && v.pbv === undefined && !v.gpv;
@@ -198,7 +200,7 @@ export function summarise(net: Network, sc: Pick<Scenario, 'id' | 'name'>, r: Tr
   }
   const checks = designChecks(net, r);
   const fails = checks.filter((c) => c.level === 'fail').map((c) => c.title);
-  return { id: sc.id, name: sc.name, maxP, maxAt, maxRatio, minP, minAt, cavity, slams: r.slams.filter((s) => s.joukowsky > 5).length, pipeMax, fails, pass: fails.length === 0, checks, ...(r.balance ? { water: { error: r.balance.error, moved: r.balance.moved } } : {}) };
+  return { id: sc.id, name: sc.name, maxP, maxAt, maxRatio, minP, minAt, cavity, slams: r.slams.filter((s) => s.joukowsky > 5).length, pipeMax, fails, pass: fails.length === 0, checks, ...(r.balance ? { water: { error: r.balance.error, moved: r.balance.moved } } : {}), ...(r.settle?.watch ? { length: { at: r.settle.watch.at, calm: r.settle.watch.calm, open: [...r.settle.watch.pending, ...r.settle.watch.beyond] } } : {}) };
 }
 
 /** Run every case on a model (each with the case's own operation and pumps). */
@@ -206,7 +208,7 @@ export function runScenarios(net: Network, scenarios: Scenario[], onProgress?: (
   return scenarios.map((sc, i) => {
     onProgress?.(i, scenarios.length, sc.name);
     const m = scenarioNet(net, sc);
-    const r = runSettled(m, { steady: solveSteady(m), envelopeOnly: true }, { maxRuntimeMs: 20000 });
+    const r = runSettled(m, { steady: solveSteady(m), envelopeOnly: true }, { maxRuntimeMs: 45000 });
     const out = summarise(m, sc, r);
     return keepEnv === sc.id ? { ...out, env: thinEnvelopes(r) } : out;
   });
