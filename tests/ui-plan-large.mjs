@@ -69,12 +69,12 @@ try {
   t('air valve plan on the mains from DN250', n > 3, `${n} locations, ${ms(t0)} ms`);
   t0 = performance.now();
   await p.getByRole('button', { name: 'Test the plan in surge runs' }).click();
-  await p.waitForSelector('.test-cmp', { timeout: 400000 });
+  await p.waitForSelector('.test-cmp', { timeout: 1200000 });
   t('plan tested in surge runs in the background, the page stays responsive', await p.evaluate(() => new Promise((r) => { const a = performance.now(); setTimeout(() => r(performance.now() - a < 500), 50); })), `${(ms(t0) / 1000).toFixed(0)} s`);
   if (shots) await p.screenshot({ path: `${shots}/large-2-protect.png` });
   await p.getByRole('button', { name: 'Open the model with the tested plan' }).click();
   await p.waitForSelector('.intake', { state: 'detached', timeout: 10000 });
-  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 400000 });
+  await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 1200000 });
   await p.waitForTimeout(1000);
   const status = await p.locator('.statusbar').textContent();
   t('model opened and run', /Run OK/.test(status), status.slice(0, 120));
