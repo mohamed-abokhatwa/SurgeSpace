@@ -24,8 +24,8 @@ export function ChecksPanel({ net, result, checks, onShow, onFix }: { net: Netwo
     <article className={`ck ${c.level}`}>
       <span className="ck-m" aria-label={c.level}>{MARK[c.level]}</span>
       <div className="ck-t">
-        <h4>{c.title}</h4><p>{c.detail}</p>
-        {d.why && <p className="ck-why"><b>{tr('Why')}</b> {cause} {d.why}</p>}
+        <h4 dir="auto">{c.title}</h4><p dir="auto">{c.detail}</p>
+        {d.why && <p className="ck-why" dir="auto"><b>{tr('Why')}</b> {cause} {d.why}</p>}
       </div>
       <div className="ck-a">
         {d.show && <button className="btn small" onClick={() => onShow(d.show!)}>{tr('Show me')}</button>}
@@ -50,11 +50,11 @@ export function ResultBrief({ net, result, kpi, fails, onChecks, onShow, onNext,
   const cause = useMemo(() => causeText(net, result, f), [net, result, units]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (pipe: string, s: number, k: 'tMin' | 'tMax') => { const e = result.envelopes.find((x) => x.id === pipe); if (!e) return 0; let i = 0; for (let j = 1; j < e.s.length; j++) if (Math.abs(e.s[j] - s) < Math.abs(e.s[i] - s)) i = j; return e[k][i]; };
   const tLo = at(kpi.minPipe, kpi.minS, 'tMin'), tHi = at(kpi.maxPipe, kpi.maxS, 'tMax');
-  const Fact = ({ t, v, sub, bad, go }: { t: string; v: string; sub: string; bad: boolean; go: () => void }) => <button className={`rb-fact ${bad ? 'bad' : ''}`} onClick={go}><span>{t}</span><b>{v}</b><small>{sub}</small></button>;
+  const Fact = ({ t, v, sub, bad, go }: { t: string; v: string; sub: string; bad: boolean; go: () => void }) => <button className={`rb-fact ${bad ? 'bad' : ''}`} onClick={go}><span>{t}</span><b dir="ltr">{v}</b><small>{sub}</small></button>;
   return (
     <div className="props overview brief">
       <div className="ov-head"><b>{tr('What happened')}</b></div>
-      {cause && <p className="rb-cause">{cause}</p>}
+      {cause && <p className="rb-cause" dir="auto">{cause}</p>}
       <Fact t={tr('Lowest pressure')} v={fmtQ(kpi.minP, 'pressureHead', 1, units)} bad={kpi.minP < kpi.minLimit} go={() => onShow({ pipe: kpi.minPipe, s: kpi.minS, t: tLo, view: 'min' })} sub={`${kpi.minPipe} ${tr('at')} ${fmtQ(kpi.minS, 'length', 0, units)}, ${tLo.toFixed(1)} s · ${kpi.vapour ? tr('the water boils') : `${tr('limit')} ${fmtQ(kpi.minLimit, 'pressureHead', 1, units)}`}`} />
       <Fact t={tr('Highest pressure')} v={fmtQ(kpi.maxP, 'pressureHead', 1, units)} bad={kpi.maxRatio > 1} go={() => onShow({ pipe: kpi.maxPipe, s: kpi.maxS, t: tHi, view: 'max' })} sub={`${kpi.maxPipe} ${tr('at')} ${fmtQ(kpi.maxS, 'length', 0, units)}, ${tHi.toFixed(1)} s · ${Math.round(kpi.maxRatio * 100)} % ${tr('of class')}`} />
       <p className={`rb-verdict ${fails ? 'bad' : 'good'}`}>{fails ? `${fails} ${tr(fails === 1 ? 'check fails.' : 'checks fail.')}` : tr('Every check passes for this event.')} <button className="linkbtn" onClick={onChecks}>{tr('See why')}</button></p>

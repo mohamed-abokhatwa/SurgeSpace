@@ -95,3 +95,22 @@ Reference data and generators: `validation/data/` (WNTR scripts and JSON results
   (quasi-steady friction) and lower or higher with the grid and the gas fraction. The uncertainty analysis runs each of
   these and reports the range (`tests/collapse.test.ts`); quote collapse peaks as a range, not one number.
 
+## Filling and draining
+Rigid water columns that grow or shrink along the long section (`src/engine/filling.ts`). Filling: the column fed at the
+start obeys L/(gA)·dQ/dt = H(Q) − z − p_air/ρg − r·Q|Q| − (1+K)v²/2g with L growing (Liou & Hunt 1996); at a crest the water
+spills into the next sag, whose two surfaces stay level but for the air pressures on them; each air pocket keeps its mass
+less what its air valve passes (isentropic orifice, isothermal air), solved implicitly. When a pocket closes, the two columns
+meet with the relative velocity Δv and the impact is a·Δv/2g (a·v/g at a closed end). Draining: the two arms of a sag run to
+the outlet, Q = Cd·a·√(2gh), under the vacuum the air valves leave, not below vapour pressure. Not included: air carried
+along by the water, part-full flow after a crest, and waves. `tests/filling.test.ts`: front velocity against
+√(2gH/(1+K+fL/D)) (within 2 % at mid-length), filling time = volume/flow, air pressure where the valve passes the filling flow
+(within 3 %), draining time against Torricelli (within 2 %), volumes.
+
+## Force histories
+F = ρgA(h₁ − h₂) over each straight section at the saved frames; checked against ρ·a·V·A for a sudden closure (within 6 %) and
+against the peak followed at every time step. The spectrum is a Hann-windowed FFT scaled to the amplitude of a sine.
+
+## Protection study
+The designs are searched with the wave speeds adjusted by up to 2 % (time steps several times longer where air valves cut the
+pipes); the recommended one is run again on every case at the model's accuracy, enlarged by 10 % steps if it just misses, and
+then checked with uncertain inputs.

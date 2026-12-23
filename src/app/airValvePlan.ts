@@ -243,14 +243,14 @@ const worst = (net: Network, r: TransientResult) => {
 };
 /** Test the plan in surge runs: without and with the valves; where a valve slams, make it anti-slam (three-stage)
  *  and run again. */
-export function testAirValvePlan(net: Network, plan: AirValvePlanItem[], onProgress?: (m: string) => void): AirValvePlanTest {
+export function testAirValvePlan(net: Network, plan: AirValvePlanItem[], onProgress?: (m: string) => void, maxRuntimeMs = 15000): AirValvePlanTest {
   onProgress?.('Surge run without the new air valves…');
   const r0 = runSettled(net, { envelopeOnly: true });
   const before = worst(net, r0);
   let p = plan.map((it) => ({ ...it }));
   let applied = applyAirValvePlan(net, p);
   onProgress?.('Surge run with the planned air valves…');
-  let r = runSettled(withDuration(applied.net, r0.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs: 15000 });
+  let r = runSettled(withDuration(applied.net, r0.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs });
   const antiSlam: string[] = [];
   const slamNodes = new Set(r.slams.filter((s) => s.kind === 'airValve' && s.joukowsky > 5).map((s) => s.node));
   if (slamNodes.size) {
@@ -258,7 +258,7 @@ export function testAirValvePlan(net: Network, plan: AirValvePlanItem[], onProgr
     p = p.map((it) => (slamNodes.has(applied.nodes.get(it.id) ?? '') && it.type !== 'threeStage' ? (antiSlam.push(applied.nodes.get(it.id)!), { ...it, type: 'threeStage' as const, existing: false, reasons: [...it.reasons, it.existing ? 'Replace with anti-slam: the surge run showed a slam at this valve' : 'Anti-slam: the surge run showed a slam at this valve'] }) : it));
     onProgress?.('Surge run with anti-slam valves where they slammed…');
     applied = applyAirValvePlan(net, p);
-    r = runSettled(withDuration(applied.net, r.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs: 15000 });
+    r = runSettled(withDuration(applied.net, r.settle?.duration), { envelopeOnly: true }, { maxRuntimeMs });
   }
   const after = worst(applied.net, r);
   return { plan: p, before, after, antiSlam, net: applied.net };

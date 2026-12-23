@@ -30,7 +30,7 @@ export function StandardCases({ net, run, stale, running, off, setOff, onRun, on
         {list.map((s) => { const r = res[s.id], ok1 = r && typeof r !== 'string' ? r : null; return (
           <tr key={s.id} className={off.has(s.id) ? 'off' : ''}>
             <td><input type="checkbox" checked={!off.has(s.id)} aria-label={s.name} onChange={() => { const n = new Set(off); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); setOff(n); }} /></td>
-            <td><b>{s.name}</b><small>{s.why}</small></td>
+            <td><b dir="auto">{s.name}</b><small dir="auto">{s.why}</small></td>
             <td className={`num ${ok1 && ok1.minP < net.settings.minPressure ? 'bad' : ''}`}>{ok1 ? P(ok1.minP) : '—'}{s.id === low && <small>{tr('lowest of all')}</small>}</td>
             <td className={`num ${ok1 && ok1.maxRatio > 1 ? 'bad' : ''}`}>{ok1 ? P(ok1.maxP) : '—'}{s.id === high && <small>{tr('highest of all')}</small>}</td>
             <td className="num">{ok1 ? `${Math.round(ok1.maxRatio * 100)} %` : '—'}</td>

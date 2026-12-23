@@ -111,7 +111,7 @@ export function GraphsView({ net, result, items, setItems, selected, tNow, tEnd,
       <div className="gv-main">
         {tab === 'devices' ? <HistoryView net={net} result={result} nodes={items.filter((i) => i.ref.type === 'node').map((i) => i.ref.id)} tNow={tNow} />
           : !charts.length ? <div className="empty">{tr('Click elements on the drawing, or add them at the left.')}</div>
-            : <Fill>{(h) => { const last = 40, each = Math.max(110, (h - last) / charts.length); return charts.map((c, i) => {
+            : <Fill>{(h) => { const last = 40, each = Math.max(86, (h - last) / charts.length); return charts.map((c, i) => {
               // while the surge plays, each history is drawn up to the present moment (the full curve holds the axes)
               const nNow = t.findIndex((v) => v > tNow), n = building && nNow > 0 ? Math.max(2, nNow) : t.length;
               const series = n < t.length ? [...c.series.map((q) => (q.x === t ? { ...q, x: Array.prototype.slice.call(q.x, 0, n), y: Array.prototype.slice.call(q.y, 0, n) } : q)), ...c.series.filter((q) => q.x === t).map((q) => ({ ...q, name: q.name + ' ·', scaleOnly: true }))] : c.series;

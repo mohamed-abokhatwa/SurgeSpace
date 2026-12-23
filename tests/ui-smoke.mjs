@@ -62,7 +62,9 @@ try {
   const pts = await p.locator('.props .curve-chart .cv-pt').count();
   t('pump curve editor: three rows, editable, drawn on its chart', rows === 3 && pts === 3, `${rows} rows, ${pts} points`);
   await p.locator('.props .curve-tbl input[data-c="1-1"]').fill('74'); await p.keyboard.press('Tab');
-  await p.locator('.dtab', { hasText: 'Waterfall' }).click(); await p.waitForTimeout(400);
+  await p.locator('.dtab', { hasText: 'Pressure map' }).click(); await p.waitForTimeout(400);
+  t('the distance-time map draws', (await p.locator('.pm-pic canvas').count()) === 1);
+  await p.locator('.pm-bar .seg-btn', { hasText: '3D' }).click(); await p.waitForTimeout(400);
   t('waterfall (3D) view draws', (await p.locator('.waterfall canvas').count()) === 1);
   await p.locator('.dtab', { hasText: 'Long section' }).click();
   for (const m of ['File', 'Edit', 'View', 'Model', 'Analysis', 'Results', 'Tools', 'AI', 'Help']) {

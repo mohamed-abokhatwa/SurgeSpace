@@ -1,7 +1,7 @@
 // Autopilot, stage "Protect": the realistic protection options for the system, each tested against EVERY case,
 // costed with editable unit rates and ranked — cheapest option that passes every case first, then by margin.
 // The recommended option gets an uncertainty check (wave speed, stroke, inertia, time step).
-import { sizeVessel, uncertainty } from '../../engine/analysis';
+import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
 import { runSettled } from '../../engine/transient';
@@ -48,6 +48,9 @@ const vesselCost = (r: Rates, V: number) => r.vesselFixed + r.vesselPerM3 * V **
  *  the time step is then several times longer where air valves cut the pipes at odd places. The design that is
  *  recommended is always run again at the model's own accuracy before it is shown as passing. */
 const SCREEN = 0.02;
+/** Air valves cut the pipes at odd places and force a very short time step: the search for a size runs coarser still (the
+ *  size found is then tested, and enlarged if needed, against every case). */
+const coarse = (n: Network): Network => ({ ...n, settings: { ...n.settings, maxAdjust: Math.max(n.settings.maxAdjust, 0.05), rigidTravel: Math.max(n.settings.rigidTravel ?? 0, 0.06) } });
 const screen = (n: Network): Network => (n.settings.maxAdjust >= SCREEN ? n : { ...n, settings: { ...n.settings, maxAdjust: SCREEN } });
 
 /** The cases with an option's own operations (a slower closure needs a longer run). */
@@ -100,6 +103,20 @@ const flywheels = (net0: Network, m: Network, ids: Set<string>, f: number, rates
   items: net0.pumps.filter((p) => ids.has(p.id)).map((p) => ({ what: `Flywheel on ${p.id}`, qty: `+${+(p.inertia * (f - 1)).toFixed(1)} kg·m²`, cost: rates.flywheelFixed + rates.flywheelPerKgm2 * p.inertia * (f - 1) })),
 });
 
+/** Pump suction nodes on a pipe where the pressure still fails in this case (ignoring a tank at the pumps). */
+function suctionFails(net: Network, nodes: string[]): string[] {
+  const r = runSettled(net, { envelopeOnly: true }, { maxRuntimeMs: 4000 });
+  return [...new Set(nodes)].filter((id) => {
+    const n = net.nodes.find((x) => x.id === id);
+    if (!n || n.kind !== 'junction' || n.vessel) return false;
+    return net.pipes.some((p) => {
+      if (p.from !== id && p.to !== id) return false;
+      const e = r.envelopes.find((x) => x.id === p.id);
+      return !!e && e.s.some((_, i) => e.hMin[i] - e.z[i] < net.settings.minPressure || e.cavMax[i] > 1e-4 || e.hMax[i] - e.z[i] > (p.pressureClass ?? 100));
+    });
+  });
+}
+
 /** One kind of protection: every design of that kind, each tested against every case. */
 export function studyBranch(net0: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
   const net = screen(net0);
@@ -107,9 +124,9 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
   const say = (m: string) => o.onProgress?.(m);
   const options: ProtectionOption[] = [];
   const own = (m: Network): Network => ({ ...m, settings: net0.settings });
-  const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>) => {
-    say(`Testing "${name}" against every case…`);
-    const ev = evaluate(pnet, scenarios, events, gov.id);
+  const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>, done?: ReturnType<typeof evaluate>) => {
+    if (!done) say(`Testing "${name}" against every case…`);
+    const ev = done ?? evaluate(pnet, scenarios, events, gov.id);
     const opt = { id, name, description, net: own(pnet), events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     options.push(opt); o.onOption?.(opt);
     say(`${name}: ${ev.pass ? 'passes every case' : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
@@ -127,7 +144,7 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
       const fresh = plan.filter((p) => !p.existing);
       if (fresh.length) {
         say(`Air valve plan: ${fresh.length} location${fresh.length > 1 ? 's' : ''}; testing for slam on "${gov.name}"…`);
-        const t = testAirValvePlan(govNet, plan);
+        const t = testAirValvePlan(govNet, plan, undefined, 4000);
         avNet = applyAirValvePlan(net, t.plan).net;
         avItems = t.plan.filter((p) => !p.existing).map((p) => ({ what: `Air valve ${p.type === 'threeStage' ? '(anti-slam) ' : ''}at ${'node' in p.at ? p.at.node : `${p.at.pipe} ${round(p.at.s)} m`}`, qty: `DN${round(p.inDiameter * 1000)}`, cost: avCost(rates, p) }));
         push('airValves', 'Air valve plan', 'Air valves at the high points, grade changes and long runs (AWWA M51), sized for draining and filling; anti-slam where they slam.', avNet, avItems);
@@ -139,10 +156,15 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
   const vesselOn = (m: Network, label: string, withAv: boolean) => {
     let pnet = m;
     const items: CostItem[] = [];
-    for (const st of stations) {
-      const node = st.key.split('>')[1];
+    const at = stations.map((st) => st.key.split('>')[1]);
+    for (let q = 0; q < at.length; q++) {
+      const node = at[q];
       say(`Sizing an air vessel at ${node}${withAv ? ' with the air valves in place' : ''}…`);
-      const s = sizeVessel(scenarioNet(pnet, gov), node);
+      const trial = scenarioNet(withAv ? coarse(pnet) : pnet, gov);
+      let s = sizeVessel(trial, node);
+      // when it cannot pass everywhere: for its own side of the pumps, the other side gets its own vessel below
+      const side = pipesOnSide(pnet, node);
+      if (!s.ok && side.size < pnet.pipes.length) s = sizeVessel(trial, node, undefined, side);
       let V = s.volume, gas = s.gasVolume;
       if (!s.ok) {
         // the vessel cannot fix every point on its own: take the smallest size that gets (nearly) all it can, and let
@@ -156,23 +178,29 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
       }
       pnet = { ...pnet, nodes: pnet.nodes.map((x) => (x.id === node ? { ...x, vessel: { n: 1.2, kIn: 2.5, kOut: 0.5, ...(x.vessel ?? {}), diameter: undefined, gasInput: 'volume', volume: V, gasVolume: gas, connDiameter: s.connDiameter || Math.max(0.1, Math.cbrt(V) * 0.12) } } : x)) };
       items.push({ what: `Air vessel at ${node}`, qty: `${+V.toFixed(1)} m³`, cost: vesselCost(rates, V) });
+      // a long suction main surges on its own side of the pumps, out of reach of a vessel on the delivery: when it still
+      // fails, it gets its own vessel
+      if (q === stations.length - 1) for (const suc of suctionFails(scenarioNet(pnet, gov), stations.map((st) => st.key.split('>')[0]))) at.push(suc);
     }
+    let last = -Infinity, done: ReturnType<typeof evaluate> | undefined;
     // grow the vessels together until every case passes (other cases can need more than the governing one)
     for (let k = 0; k < 3; k++) {
       const ev = evaluate(pnet, scenarios, undefined, gov.id);
-      if (ev.pass) break;
+      if (ev.pass) { done = ev; break; }
+      if (ev.margin <= last + 0.01) { done = ev; say(`${label}: a larger vessel does not help further.`); break; }
+      last = ev.margin;
       say(`${label}: ${ev.results.filter((r) => !r.pass).length} case(s) fail; enlarging the vessel by 50 %…`);
-      pnet = { ...pnet, nodes: pnet.nodes.map((x) => (x.vessel && stations.some((st) => st.key.split('>')[1] === x.id) ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.5, 0.1), gasVolume: round(x.vessel.gasVolume * 1.5, 0.01) } } : x)) };
+      pnet = { ...pnet, nodes: pnet.nodes.map((x) => (x.vessel && at.includes(x.id) ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.5, 0.1), gasVolume: round(x.vessel.gasVolume * 1.5, 0.01) } } : x)) };
       items.forEach((it) => { const node = it.what.replace('Air vessel at ', ''); const V = pnet.nodes.find((x) => x.id === node)!.vessel!.volume; it.qty = `${+V.toFixed(1)} m³`; it.cost = vesselCost(rates, V); });
     }
-    return { pnet, items };
+    return { pnet, items, done };
   };
   if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
     const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
-    if (v) push('vessel', 'Air vessel at the pumps', 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items);
+    if (v) push('vessel', 'Air vessel at the pumps', 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
     if (avNet) {
       const va = vesselOn(avNet, 'Air vessel with air valves', true);
-      if (va) push('vessel+av', 'Air vessel and air valves', 'A smaller vessel at the pumps, with the air valve plan along the main.', va.pnet, [...avItems, ...va.items]);
+      if (va) push('vessel+av', 'Air vessel and air valves', 'A smaller vessel at the pumps, with the air valve plan along the main.', va.pnet, [...avItems, ...va.items], undefined, va.done);
     }
   }
 

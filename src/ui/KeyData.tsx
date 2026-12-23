@@ -87,7 +87,7 @@ export function KeyData({ net, setNet, onSelect, onSection }: { net: Network; se
   );
 }
 
-const Dot = ({ on }: { on: boolean }) => <span className={`kd-dot ${on ? 'on' : ''}`}>{on ? tr('entered') : tr('assumed')}</span>;
+const Dot = ({ on }: { on: boolean }) => <span className={`kd-dot ${on ? 'on' : ''}`} title={on ? tr('entered') : undefined}>{on ? '✓' : tr('assumed')}</span>;
 
 function PumpDuty({ q, h, assumed, onSet }: { q: number; h: number; assumed: boolean; onSet: (q: number, h: number) => void }) {
   const [a, setA] = useState<number | null>(assumed ? null : q), [b, setB] = useState<number | null>(assumed ? null : h);

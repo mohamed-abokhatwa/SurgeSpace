@@ -10,14 +10,14 @@ follows the order of a typical study.
 |---|---|
 | Title bar | The logo (back to the start page), the menus (File opens the file screen), Save, Undo and Redo, the project name, Autopilot, the command search (Ctrl+K), the Copilot and the licence |
 | Stage row | The five stages of a study: **Build · Operate · Run & Results · Protect · Report**, each ticked when done, with the next step on the right (for example "2 checks fail → Protect") |
-| Ribbon | The tools of the stage, large buttons for the main ones, short lists for related ones (Sources ▾, Valves ▾, More ▾), and **Run surge** always on the right |
+| Ribbon | The tools of the stage, large buttons for the main ones, short lists for related ones (Tanks ▾, Valves ▾, More ▾), and **Run surge** always on the right |
 | Left pane | **Explorer** (every element by type), **Operations** (what happens in the surge run), **Library** (saved element types). It folds to a strip while the results show on a laptop; ‹ folds it, › opens it |
 | Results summary | After a run: highest and lowest pressure, vapour cavities, slams and design checks, each green, amber or red; click one to see it on the drawing |
 | Drawing | The network on a grid, a background picture or a street/satellite map; results coloured on the pipes; the legend in the tool row |
 | Splitter | Drag the bar between the drawing and the charts to share the height; double-click to reset. The three buttons at the right of the tabs show the drawing only, both, or the charts only |
 | Playback bar | Along the bottom once there are results: play, the time, the rise and drop of the whole system over time (click anywhere to go there), the highest rise and the deepest drop with their times, and the speed (Auto plays the active part of the run in about 20 s) |
-| Right pane | **Properties** of the selected elements (with nothing selected: where the project stands, each step a link), **Copilot** (AI) |
-| Results dock | The tabs of the stage: Build (data sheets, long section), Operate (cases, daily operation, live data), Run & Results (long section, waterfall, time histories, checks, tables, cases), Protect (protection sizing, checks, uncertainty, cases), Report. Each stage opens on the tab last used there; the run log opens from the status bar |
+| Right pane | **Properties** of the selected elements (with nothing selected: in Build the **key data** of the study, each value marked entered or assumed; after a run, **what happened** and what to do next), **Copilot** (AI) |
+| Results dock | The tabs of the stage: Build (long section, data sheets), Operate (cases to run, fill and drain, daily operation, live data), Run & Results (long section, pressure map, time histories, checks, pipe forces, tables), Protect (compare options, what if, uncertainty, checks), Report. Each stage opens on the tab last used there; the run log opens from the status bar |
 
 Colours: orange marks only the main action (Run) and the active stage; blue is selection; green, amber and red mean
 pass, warning and fail. On the drawing, pressure runs from light to dark blue up to 90 % of the pipe class, amber to
@@ -34,6 +34,24 @@ dialogs and report in Arabic). Units: Tools → Units (SI or
 US customary; the model is always stored in SI). Every change can be undone (Ctrl+Z).
 
 ## 2. Building a model
+
+### Enter the data once, in one place
+Draw the line (reservoir, then click from point to point), put the pump on it, and stop. The long section opens under
+the drawing and the right pane lists the **key data**: water levels, pump duty, pipe material and size, levels and
+length. Values you have not entered are **assumed**: they are shown in grey on an amber field. The first run asks for
+them once; results that stand on assumed values are marked *Preliminary*, on screen and in the report. "The rest is
+right as it is" confirms what is left.
+
+- **Long section:** drag a point up or down, double-click the pipe to add one, type levels in the table (Enter moves
+  down), or paste two columns (chainage, level) from a spreadsheet: the line takes that length and every node its level.
+  The dashed green line is the hydraulic grade before the event and follows as you edit.
+- **Pump:** the duty flow and head are enough. The curve (shut-off at 133 % of the head, run-out at 150 % of the flow)
+  and the inertia (Thorley) follow from them; replace them with the manufacturer's data under Properties.
+- **Pipe:** the material sets the roughness and the wave speed; the wave speed follows the diameter and wall unless you
+  enter your own.
+- A tank drawn beside the line and joined to nothing is pointed out, with a button to join it.
+
+### Other ways to start
 
 - **Wizard:** File → New model wizard. Choose a pumped rising main or a gravity main, paste the long section
   (chainage, level), give the water levels, pipe size and material, the flow and the pumps or the valve. The wizard
@@ -170,7 +188,7 @@ A lowest pressure of about **−10.1 m** is the vapour pressure: almost a full v
 sea level. Pressure cannot fall below it, so many different faults end at the same number. The checks say how large
 the vapour cavities became; small bubbles do little harm, but the pipe is at its limit there and needs protection.
 
-The Waterfall tab stacks the pressure along the route over time. File →
+Pressure map → 3D stacks the pressure along the route over time. File →
 Export surge animation (video) records about 20 seconds of the animation as a WebM film. In Daily operation, Play
 the day colours the drawing hour by hour with the tank levels.
 
@@ -209,6 +227,28 @@ the day colours the drawing hour by hour with the tank levels.
    unless the child changed that same property. Detach turns it into an independent copy.
 
 > **Worked examples** on abokhatwa.com, each with a Script console run and the numbers it prints: [which scenario governs](https://abokhatwa.com/surge-scenarios-pump-stations.html), [wave speed](https://abokhatwa.com/wave-speed-surge-analysis.html), [pump trip data](https://abokhatwa.com/pump-trip-data-inertia-specific-speed.html), [time step and convergence](https://abokhatwa.com/surge-model-time-step-convergence.html), [sizing a vessel](https://abokhatwa.com/surge-vessel.html), [air valves](https://abokhatwa.com/air-admission-networks.html), [choosing protection](https://abokhatwa.com/choosing-surge-protection.html), [sensitivity and uncertainty](https://abokhatwa.com/surge-sensitivity-uncertainty.html), [pressure limits](https://abokhatwa.com/surge-envelope-pipe-pressure-limits.html). The whole reading order is the [surge analysis course](https://abokhatwa.com/surge-course.html).
+
+### Cases, checks and protection
+- **Operate → Cases to run:** the cases a surge study normally covers for your system. Run them all to get one table of
+  lowest and highest pressure, cavities and the result; *Open* sets one in the model.
+- **Checks:** what fails comes first, with **why** it happened (from the figures of the run), **Show me** (the place and
+  the moment) and the usual cure.
+- **Protect → Compare options:** air vessel, air valves, both, flywheels, feed tank and slower closures are designed,
+  tested against every case, costed with your unit costs and compared. Pick a card to see it against the unprotected
+  line, then *Use this design*. The designs are searched with wave speeds adjusted by up to 2 %; the recommended one is
+  confirmed at the model's own accuracy.
+- **Protect → What if:** one input changes step by step (vessel volume, inertia, stroke time, diameter, a water level…)
+  and the lowest and highest pressures are drawn against it, if you like for three values of a second input. The panel
+  says from where every check passes; click a point to use its value.
+- **Time histories:** pressures, flows, speeds and forces stacked over one time axis. *Keep this run to compare* draws
+  the next run beside this one; cases of the project can be added too.
+- **Pressure map:** distance across, time up, colour for the change of pressure: every wave is a slanted band.
+- **Pipe forces:** the axial force on each straight section over time and its frequency content; export the histories
+  for a stress program.
+- **Operate → Fill and drain:** how long filling takes, how high the air pressure climbs, how hard the water strikes when
+  each air pocket closes, and the vacuum while draining. A slow, rigid-column calculation, not a surge run.
+- **Report:** the report itself, following the model, with print, Word and web page, and a page for the client that
+  plays the surge in any browser.
 
 ## 5. Daily operation (extended period) and water quality
 

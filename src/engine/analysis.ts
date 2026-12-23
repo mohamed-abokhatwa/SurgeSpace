@@ -94,8 +94,26 @@ export interface VesselSizing {
   message: string;
 }
 
-/** Smallest surge vessel at `nodeId` that keeps every point above the minimum pressure, within pipe class, without emptying. */
-export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: string) => void): VesselSizing {
+/** The pipes on the same side of the pumps as a node (joined to it by pipes and valves, not through a pump). */
+export function pipesOnSide(net: Network, nodeId: string): Set<string> {
+  const seen = new Set([nodeId]), out = new Set<string>(), queue = [nodeId];
+  while (queue.length) {
+    const id = queue.pop()!;
+    // a reservoir holds its level: what lies beyond it is another system
+    if (net.nodes.find((n) => n.id === id)?.kind === 'reservoir') continue;
+    const step = (l: { id: string; from: string; to: string }, pipe: boolean) => {
+      if (l.from !== id && l.to !== id) return;
+      if (pipe) out.add(l.id);
+      const o = l.from === id ? l.to : l.from;
+      if (!seen.has(o)) { seen.add(o); queue.push(o); }
+    };
+    net.pipes.forEach((p) => step(p, true)); net.valves.forEach((v) => step(v, false));
+  }
+  return out;
+}
+
+/** Smallest surge vessel at `nodeId` that keeps every point (or, with `only`, every point of those pipes) above the minimum pressure, within pipe class, without emptying. */
+export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: string) => void, only?: Set<string>): VesselSizing {
   const node = net.nodes.find((n) => n.id === nodeId);
   if (!node || node.kind === 'reservoir') throw new Error('Choose a junction for the surge vessel.');
   const steady = solveSteady(net);
@@ -117,9 +135,10 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     // long enough for the slow parts of the surge (return swing, air leaving the high points)
     const r = settled ? runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 30000 }) : runTransient(trial, { steady, envelopeOnly: true });
     if (settled) runLen = Math.max(runLen, r.settle?.duration ?? 0);
-    const s = summary(r);
+    const s = summary(only ? { ...r, envelopes: r.envelopes.filter((e) => only.has(e.id)) } : r);
     let ratio = 0;
     for (const e of r.envelopes) {
+      if (only && !only.has(e.id)) continue;
       const cls = trial.pipes.find((p) => p.id === e.id)!.pressureClass ?? DEFAULT_CLASS;
       for (let i = 0; i < e.s.length; i++) ratio = Math.max(ratio, (e.hMax[i] - e.z[i]) / cls);
     }
