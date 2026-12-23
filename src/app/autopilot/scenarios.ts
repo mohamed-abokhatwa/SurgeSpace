@@ -1,6 +1,7 @@
 // Autopilot, stage "Cases": the credible surge events for the system, as a surge engineer would list them for a
 // design report, and a run of each with the result that matters (worst high and low pressure, vapour cavities,
 // slams, failed checks). Pure functions: the same code runs in the app's worker and in the tests.
+import { thin } from '../thin';
 import { designChecks, DEFAULT_CLASS, type Check } from '../../engine/results';
 import { runSettled, type TransientResult } from '../../engine/transient';
 import { solveSteady } from '../../engine/steady';
@@ -33,7 +34,14 @@ export interface ScenarioResult {
   fails: string[];
   pass: boolean;
   checks: Check[];
+  /** Envelope of the case along every pipe (thinned), kept for the case that governs. */
+  env?: CaseEnvelope[];
 }
+export interface CaseEnvelope { id: string; s: number[]; z: number[]; hMax: number[]; hMin: number[]; hSteady: number[] }
+export const thinEnvelopes = (r: TransientResult, n = 40): CaseEnvelope[] => r.envelopes.map((e) => {
+  const k = [...new Set([...thin(e.hMax, n), ...thin(e.hMin, n)])].sort((a, b) => a - b), at = (v: ArrayLike<number>) => k.map((i) => +v[i].toFixed(3));
+  return { id: e.id, s: at(e.s), z: at(e.z), hMax: at(e.hMax), hMin: at(e.hMin), hSteady: at(e.hSteady) };
+});
 
 /** Pump stations: pumps that share their suction and discharge nodes. */
 export function pumpStations(net: Network): { key: string; pumps: string[]; running: string[]; label: string }[] {
@@ -187,12 +195,13 @@ export function summarise(net: Network, sc: Pick<Scenario, 'id' | 'name'>, r: Tr
 }
 
 /** Run every case on a model (each with the case's own operation and pumps). */
-export function runScenarios(net: Network, scenarios: Scenario[], onProgress?: (i: number, n: number, name: string) => void): ScenarioResult[] {
+export function runScenarios(net: Network, scenarios: Scenario[], onProgress?: (i: number, n: number, name: string) => void, keepEnv?: string): ScenarioResult[] {
   return scenarios.map((sc, i) => {
     onProgress?.(i, scenarios.length, sc.name);
     const m = scenarioNet(net, sc);
     const r = runSettled(m, { steady: solveSteady(m), envelopeOnly: true }, { maxRuntimeMs: 20000 });
-    return summarise(m, sc, r);
+    const out = summarise(m, sc, r);
+    return keepEnv === sc.id ? { ...out, env: thinEnvelopes(r) } : out;
   });
 }
 

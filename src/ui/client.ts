@@ -1,4 +1,7 @@
 import type { JobRequest } from '../jobs';
+import type { Network } from '../engine/types';
+import type { Branch, ProtectionOption, ProtectionStudy, Rates } from '../app/autopilot/protect';
+import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (m: string, data?: any) => void; req: JobRequest };
 let worker: Worker | null = null;
@@ -66,22 +69,28 @@ export function cancelAll() {
   worker = null;
   pending.forEach((p) => p.reject(new Error('Cancelled')));
   pending.clear();
+  pool.forEach((stop, w) => { w.terminate(); stop(new Error('Cancelled')); });
+  pool.clear();
 }
+/** Extra engines at work, with what tells their job that it was stopped. */
+const pool = new Map<Worker, (e: Error) => void>();
 
 /** Run several jobs at once on a pool of background engines (one per spare processor core, at most 6).
  *  Falls back to one-by-one when the page cannot start extra workers. Results keep the input order. */
-export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number, total: number) => void): Promise<(T | Error)[]> {
+export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number, total: number) => void, onProgress?: (k: number, m: string, data?: any) => void): Promise<(T | Error)[]> {
   const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
   const n = Math.max(1, Math.min(reqs.length, cores - 1, 6));
   const out: (T | Error)[] = new Array(reqs.length);
-  let next = 0, done = 0;
+  let next = 0, done = 0, stopped = false;
   const runOne = (w: Worker | null, k: number) => new Promise<void>((res) => {
     const finish = (v: T | Error) => { out[k] = v; done++; onDone?.(done, reqs.length); res(); };
-    if (!w) { call<T>(reqs[k]).then(finish, (e) => finish(e as Error)); return; }
+    if (!w) { call<T>(reqs[k], (m, d) => onProgress?.(k, m, d)).then(finish, (e) => finish(e as Error)); return; }
     const id = ++seq;
+    pool.set(w, (e) => { stopped = true; finish(e); });
     w.onmessage = (ev) => {
       const m = ev.data;
-      if (m.id !== id || m.type === 'progress') return;
+      if (m.id !== id) return;
+      if (m.type === 'progress') { onProgress?.(k, m.message, m.data); return; }
       finish(m.type === 'error' ? new Error(m.message) : (m as T));
     };
     w.onerror = () => finish(new Error('Engine error'));
@@ -90,9 +99,25 @@ export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number,
   const lane = async () => {
     let w: Worker | null = null;
     if (!useMainThread && n > 1) { try { w = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' }); } catch { w = null; } }
-    while (next < reqs.length) { const k = next++; await runOne(w, k); }
-    w?.terminate();
+    while (next < reqs.length && !stopped) { const k = next++; await runOne(w, k); }
+    if (w) { pool.delete(w); w.terminate(); }
   };
   await Promise.all(Array.from({ length: n }, lane));
+  if (stopped) throw new Error('Cancelled');
   return out;
+}
+
+/** The protection study with its kinds of protection tested side by side; each design is reported as it finishes. */
+export async function runStudy(net: Network, o: { rates?: Partial<Rates>; scenarios?: Scenario[]; onMessage?: (m: string) => void; onBase?: (scenarios: Scenario[], base: ScenarioResult[]) => void; onOption?: (p: ProtectionOption) => void } = {}): Promise<{ scenarios: Scenario[]; study: ProtectionStudy }> {
+  const log: string[] = [];
+  const say = (m: string, d?: { option?: ProtectionOption }) => { if (d?.option) o.onOption?.(d.option); if (m) { log.push(m); o.onMessage?.(m); } };
+  const scenarios = o.scenarios ?? (await import('../app/autopilot/scenarios')).standardScenarios(net);
+  const b = await call<{ base: ScenarioResult[]; branches: Branch[] }>({ type: 'studyBase', net, scenarios }, say);
+  o.onBase?.(scenarios, b.base);
+  const parts = await callParallel<{ options: ProtectionOption[] }>(b.branches.map((branch) => ({ type: 'studyBranch' as const, net, scenarios, base: b.base, branch, rates: o.rates })), undefined, (_k, m, d) => say(m, d));
+  const bad = parts.find((p): p is Error => p instanceof Error);
+  if (bad && parts.every((p) => p instanceof Error)) throw bad;
+  const options = parts.flatMap((p) => (p instanceof Error ? [] : p.options));
+  const f = await call<{ study: ProtectionStudy }>({ type: 'studyFinish', net, scenarios, base: b.base, options, rates: o.rates }, say);
+  return { scenarios, study: { ...f.study, log } };
 }

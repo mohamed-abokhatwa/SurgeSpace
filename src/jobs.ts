@@ -7,8 +7,8 @@ import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
 import { calibrate, type CalParam } from './app/calibrate';
 import type { Series, TagMap } from './app/scada';
-import { standardScenarios } from './app/autopilot/scenarios';
-import { designProtection, type Rates } from './app/autopilot/protect';
+import { runScenarios, standardScenarios, type Scenario, type ScenarioResult } from './app/autopilot/scenarios';
+import { designProtection, studyBase, studyBranch, studyBranches, studyFinish, type Branch, type ProtectionOption, type Rates } from './app/autopilot/protect';
 import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePlanOptions } from './app/airValvePlan';
 
 export type JobRequest =
@@ -20,6 +20,10 @@ export type JobRequest =
   | { id: number; type: 'eps'; net: Network }
   | { id: number; type: 'calibrate'; net: Network; data: Series; maps: TagMap[]; params: CalParam[] }
   | { id: number; type: 'autopilot'; net: Network; rates?: Partial<Rates> }
+  | { id: number; type: 'scenario'; net: Network; scenario: Scenario }
+  | { id: number; type: 'studyBase'; net: Network; scenarios: Scenario[] }
+  | { id: number; type: 'studyBranch'; net: Network; scenarios: Scenario[]; base: ScenarioResult[]; branch: Branch; rates?: Partial<Rates> }
+  | { id: number; type: 'studyFinish'; net: Network; scenarios: Scenario[]; base: ScenarioResult[]; options: ProtectionOption[]; rates?: Partial<Rates> }
   | { id: number; type: 'optimise'; net: Network; vars?: OptVar[]; generations?: number; population?: number; pipes?: 'class' | 'diameter' };
 
 export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) => void) {
@@ -54,6 +58,15 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       const scenarios = standardScenarios(req.net);
       const study = designProtection(req.net, scenarios, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }) });
       post({ id: req.id, type: 'done', scenarios, study });
+    } else if (req.type === 'scenario') {
+      post({ id: req.id, type: 'done', row: runScenarios(req.net, [req.scenario])[0] });
+    } else if (req.type === 'studyBase') {
+      const base = studyBase(req.net, req.scenarios, { onProgress: (m) => post({ id: req.id, type: 'progress', message: m }) });
+      post({ id: req.id, type: 'done', base, branches: studyBranches(req.net, req.scenarios, base) });
+    } else if (req.type === 'studyBranch') {
+      post({ id: req.id, type: 'done', options: studyBranch(req.net, req.scenarios, req.base, req.branch, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }), onOption: (o) => post({ id: req.id, type: 'progress', message: '', data: { option: o } }) }) });
+    } else if (req.type === 'studyFinish') {
+      post({ id: req.id, type: 'done', study: studyFinish(req.net, req.scenarios, req.base, req.options, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }), onOption: (o) => post({ id: req.id, type: 'progress', message: '', data: { option: o } }) }) });
     } else if (req.type === 'airValves') {
       const base = runSettled(req.net, { envelopeOnly: true });
       post({ id: req.id, type: 'done', airValves: suggestAirValves(req.net, base, (m) => post({ id: req.id, type: 'progress', message: m })) });

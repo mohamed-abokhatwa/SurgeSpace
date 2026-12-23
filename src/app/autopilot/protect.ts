@@ -44,42 +44,84 @@ function avCost(r: Rates, it: { inDiameter: number; type?: string }) {
 }
 const vesselCost = (r: Rates, V: number) => r.vesselFixed + r.vesselPerM3 * V ** 0.8;
 
+/** Designs are searched with the wave speeds adjusted by up to 2 % (the wave speed itself is known to about 10 %):
+ *  the time step is then several times longer where air valves cut the pipes at odd places. The design that is
+ *  recommended is always run again at the model's own accuracy before it is shown as passing. */
+const SCREEN = 0.02;
+const screen = (n: Network): Network => (n.settings.maxAdjust >= SCREEN ? n : { ...n, settings: { ...n.settings, maxAdjust: SCREEN } });
+
+/** The cases with an option's own operations (a slower closure needs a longer run). */
+const withEvents = (scenarios: Scenario[], events?: Record<string, TransientEvent[]>) => (events ? scenarios.map((s) => (events[s.id] ? { ...s, events: events[s.id], duration: Math.max(s.duration, (events[s.id][0]?.duration ?? 0) + 20) } : s)) : scenarios);
+const governing = (scenarios: Scenario[], base: ScenarioResult[]) => scenarios.find((s) => s.governing) ?? scenarios[base.findIndex((r) => !r.pass)] ?? scenarios[0];
+
 /** Run every case on a protected model, with the option's own operations where it changes them. */
-function evaluate(net: Network, scenarios: Scenario[], events?: Record<string, TransientEvent[]>) {
-  const sc = events ? scenarios.map((s) => (events[s.id] ? { ...s, events: events[s.id] } : s)) : scenarios;
-  const results = runScenarios(net, sc);
+function evaluate(net: Network, scenarios: Scenario[], events: Record<string, TransientEvent[]> | undefined, keep: string) {
+  const results = runScenarios(net, withEvents(scenarios, events), undefined, keep);
   return { results, pass: results.every((r) => r.pass), margin: margin(net, results) };
 }
 
-/** Design and compare the protection. `scenarios` come from standardScenarios(net). */
-export function designProtection(net: Network, scenarios: Scenario[], o: { rates?: Partial<Rates>; onProgress?: (msg: string) => void } = {}): ProtectionStudy {
-  const rates = { ...DEFAULT_RATES, ...o.rates };
+export type Branch = 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'slower';
+export interface StudyOptions { rates?: Partial<Rates>; onProgress?: (msg: string) => void; onOption?: (o: ProtectionOption) => void }
+
+/** Design and compare the protection. `scenarios` come from standardScenarios(net). The parts can also run side by
+ *  side: studyBase, then every branch of studyBranches at once, then studyFinish (ui/client.ts runStudy). */
+export function designProtection(net: Network, scenarios: Scenario[], o: StudyOptions = {}): ProtectionStudy {
   const log: string[] = [];
   const say = (m: string) => { log.push(m); o.onProgress?.(m); };
-  say(`Running ${scenarios.length} cases without new protection…`);
-  const base = runScenarios(net, scenarios);
+  const base = studyBase(net, scenarios, { ...o, onProgress: say });
+  const options = studyBranches(net, scenarios, base).flatMap((b) => studyBranch(net, scenarios, base, b, { ...o, onProgress: say }));
+  const st = studyFinish(net, scenarios, base, options, { ...o, onProgress: say });
+  return { ...st, log };
+}
+
+export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions = {}): ScenarioResult[] {
+  o.onProgress?.(`Running ${scenarios.length} cases without new protection…`);
+  const gov = scenarios.find((s) => s.governing) ?? scenarios[0];
+  const base = runScenarios(screen(net), scenarios, undefined, gov?.id);
+  // another case governs: keep its envelope instead
+  const g2 = governing(scenarios, base);
+  if (g2 && g2.id !== gov?.id) { const k = scenarios.indexOf(g2); base[k] = runScenarios(screen(net), [g2], undefined, g2.id)[0]; }
+  return base;
+}
+
+/** The kinds of protection worth trying for these results. */
+export function studyBranches(net: Network, scenarios: Scenario[], base: ScenarioResult[]): Branch[] {
+  if (base.every((r) => r.pass)) return [];
+  const low = base.some((r) => r.minP < net.settings.minPressure || r.cavity > 1e-4), pumped = pumpStations(net).some((s) => s.running.length);
+  const network = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
+  return [
+    ...(low && pumped ? ['vessel' as const] : []), ...(low ? ['airValves' as const] : []), ...(low && pumped ? ['inertia' as const] : []), ...(low && pumped && !network ? ['feedTank' as const] : []),
+    ...(scenarios.some((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen')) ? ['slower' as const] : []),
+  ];
+}
+
+const flywheels = (net0: Network, m: Network, ids: Set<string>, f: number, rates: Rates) => ({
+  net: { ...m, pumps: m.pumps.map((p) => (ids.has(p.id) ? { ...p, inertia: round(p.inertia * f, 0.01) } : p)) } as Network,
+  items: net0.pumps.filter((p) => ids.has(p.id)).map((p) => ({ what: `Flywheel on ${p.id}`, qty: `+${+(p.inertia * (f - 1)).toFixed(1)} kg·m²`, cost: rates.flywheelFixed + rates.flywheelPerKgm2 * p.inertia * (f - 1) })),
+});
+
+/** One kind of protection: every design of that kind, each tested against every case. */
+export function studyBranch(net0: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
+  const net = screen(net0);
+  const rates = { ...DEFAULT_RATES, ...o.rates };
+  const say = (m: string) => o.onProgress?.(m);
   const options: ProtectionOption[] = [];
+  const own = (m: Network): Network => ({ ...m, settings: net0.settings });
   const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>) => {
     say(`Testing "${name}" against every case…`);
-    const ev = evaluate(pnet, scenarios, events);
-    options.push({ id, name, description, net: pnet, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev });
+    const ev = evaluate(pnet, scenarios, events, gov.id);
+    const opt = { id, name, description, net: own(pnet), events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
+    options.push(opt); o.onOption?.(opt);
     say(`${name}: ${ev.pass ? 'passes every case' : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
-  if (base.every((r) => r.pass)) {
-    say('Every case passes as the model stands: no further protection is needed.');
-    options.push({ id: 'none', name: 'No further protection', description: 'Every case passes with the model as it is.', net, items: [], cost: 0, results: base, pass: true, margin: margin(net, base) });
-    return { base, options, best: options[0], log };
-  }
-  const gov = scenarios.find((s) => s.governing) ?? scenarios[base.findIndex((r) => !r.pass)] ?? scenarios[0];
+  const gov = governing(scenarios, base);
   const govNet = scenarioNet(net, gov);
-  const lowFails = base.some((r) => r.minP < net.settings.minPressure || r.cavity > 1e-4);
-  const highFails = base.some((r) => r.maxRatio > 1);
   const stations = pumpStations(net).filter((s) => s.running.length);
   const isNetwork = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
 
   // 1 · air valve plan (AWWA M51 locations, sized for draining and filling; anti-slam where they slam)
   let avNet: Network | null = null, avItems: CostItem[] = [];
-  if (lowFails) {
+  if (branch === 'airValves') {
     try {
       const plan = planAirValves(net, isNetwork ? { minDiameter: 0.25 } : {});
       const fresh = plan.filter((p) => !p.existing);
@@ -117,7 +159,7 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
     }
     // grow the vessels together until every case passes (other cases can need more than the governing one)
     for (let k = 0; k < 3; k++) {
-      const ev = evaluate(pnet, scenarios);
+      const ev = evaluate(pnet, scenarios, undefined, gov.id);
       if (ev.pass) break;
       say(`${label}: ${ev.results.filter((r) => !r.pass).length} case(s) fail; enlarging the vessel by 50 %…`);
       pnet = { ...pnet, nodes: pnet.nodes.map((x) => (x.vessel && stations.some((st) => st.key.split('>')[1] === x.id) ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.5, 0.1), gasVolume: round(x.vessel.gasVolume * 1.5, 0.01) } } : x)) };
@@ -125,8 +167,8 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
     }
     return { pnet, items };
   };
-  if (stations.length && lowFails) {
-    const v = vesselOn(net, 'Air vessel', false);
+  if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
+    const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
     if (v) push('vessel', 'Air vessel at the pumps', 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items);
     if (avNet) {
       const va = vesselOn(avNet, 'Air vessel with air valves', true);
@@ -135,19 +177,17 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
   }
 
   // 3 · more inertia (flywheel) on the pumps: slows the run-down
-  if (stations.length && lowFails) {
+  if (branch === 'inertia') {
     // flywheels are practical up to a few times the pump inertia (motor starting time and bearings limit them)
     for (const f of [2, 3, 5]) {
-      const ids = new Set(stations.flatMap((s) => s.pumps));
-      const pnet: Network = { ...net, pumps: net.pumps.map((p) => (ids.has(p.id) ? { ...p, inertia: round(p.inertia * f, 0.01) } : p)) };
-      const items = net.pumps.filter((p) => ids.has(p.id)).map((p) => ({ what: `Flywheel on ${p.id}`, qty: `+${+(p.inertia * (f - 1)).toFixed(1)} kg·m²`, cost: rates.flywheelFixed + rates.flywheelPerKgm2 * p.inertia * (f - 1) }));
-      push(`inertia-${f}`, `Flywheels (${f}× inertia)`, `Flywheels raise the rotating inertia ${f} times, so the pumps run down more slowly. Check the motor starting time with the motor supplier.`, pnet, items);
+      const w = flywheels(net, net, new Set(stations.flatMap((s) => s.pumps)), f, rates);
+      push(`inertia-${f}`, `Flywheels (${f}× inertia)`, `Flywheels raise the rotating inertia ${f} times, so the pumps run down more slowly. Check the motor starting time with the motor supplier.`, w.net, w.items);
       if (options[options.length - 1].pass) break;
     }
   }
 
   // 4 · one-way feed tank at the worst low point (pumped mains)
-  if (lowFails && !isNetwork && stations.length) {
+  if (branch === 'feedTank') {
     const worst = base.reduce((a, b) => (b.minP < a.minP ? b : a));
     const pipeId = worst.minAt.split(' at ')[0];
     const p = net.pipes.find((x) => x.id === pipeId);
@@ -163,7 +203,7 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
   }
 
   // 5 · slower closures where a valve or turbine gate case fails
-  const closeFails = scenarios.filter((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen'));
+  const closeFails = branch !== 'slower' ? [] : scenarios.filter((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen'));
   if (closeFails.length) {
     const events: Record<string, TransientEvent[]> = {};
     const items: CostItem[] = [];
@@ -184,12 +224,32 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
     const per = new Map<string, number>();
     for (const ev of Object.values(events)) for (const e of ev) if (e.kind === 'valveClose' || e.kind === 'valveOpen') for (const t of e.targets) per.set(t, Math.max(per.get(t) ?? 0, e.duration ?? 0));
     for (const [v, d] of per) items.push({ what: `Stroke of ${v} at least ${d} s`, qty: 'actuator / procedure', cost: rates.slowerClosure });
-    // longer runs for the slower operations
-    const sc2 = scenarios.map((s) => (events[s.id] ? { ...s, duration: Math.max(s.duration, (events[s.id][0].duration ?? 0) + 20) } : s));
-    say('Testing slower closures against every case…');
-    const ev = evaluate(net, sc2, events);
-    options.push({ id: 'slower', name: 'Slower valve closure', description: 'The valves (or turbine gates) close more slowly, so the flow is cut gradually.', net, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev });
+    push('slower', 'Slower valve closure', 'The valves (or turbine gates) close more slowly, so the flow is cut gradually.', net, items, events);
   }
+  return options;
+}
+
+/** Combine what does not pass alone, rank, confirm the recommended design at full accuracy, and check it against
+ *  uncertain inputs. */
+export function studyFinish(net0: Network, scenarios: Scenario[], base: ScenarioResult[], tried: ProtectionOption[], o: StudyOptions = {}): ProtectionStudy {
+  const net = screen(net0), rates = { ...DEFAULT_RATES, ...o.rates }, log: string[] = [];
+  const say = (m: string) => { log.push(m); o.onProgress?.(m); };
+  const options = [...tried];
+  if (base.every((r) => r.pass)) {
+    say('Every case passes as the model stands: no further protection is needed.');
+    const none: ProtectionOption = { id: 'none', name: 'No further protection', description: 'Every case passes with the model as it is.', net: net0, items: [], cost: 0, results: base, pass: true, margin: margin(net0, base) };
+    return { base, options: [none], best: none, log };
+  }
+  const gov = governing(scenarios, base);
+  const highFails = base.some((r) => r.maxRatio > 1);
+  const stations = pumpStations(net).filter((s) => s.running.length);
+  const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>) => {
+    say(`Testing "${name}" against every case…`);
+    const ev = evaluate(screen(pnet), scenarios, events, gov.id);
+    const opt = { id, name, description, net: { ...pnet, settings: net0.settings }, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
+    options.push(opt); o.onOption?.(opt);
+    say(`${name}: ${ev.pass ? 'passes every case' : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
+  };
 
   // 5b · nothing passes on its own: the best vessel option with flywheels (the vessel protects the main, the extra
   // inertia the parts it cannot reach, such as the suction side)
@@ -198,9 +258,8 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
     if (vo) {
       const ids = new Set(stations.flatMap((st) => st.pumps));
       for (const f of [2, 3, 5]) {
-        const pnet: Network = { ...vo.net, pumps: vo.net.pumps.map((p) => (ids.has(p.id) ? { ...p, inertia: round(p.inertia * f, 0.01) } : p)) };
-        const items = [...vo.items, ...net.pumps.filter((p) => ids.has(p.id)).map((p) => ({ what: `Flywheel on ${p.id}`, qty: `+${+(p.inertia * (f - 1)).toFixed(1)} kg·m²`, cost: rates.flywheelFixed + rates.flywheelPerKgm2 * p.inertia * (f - 1) }))];
-        push(`${vo.id}+inertia-${f}`, `${vo.name} and flywheels (${f}× inertia)`, `${vo.description} Flywheels (${f}× inertia) slow the pump run-down for the parts the vessel cannot reach.`, pnet, items);
+        const w = flywheels(net, vo.net, ids, f, rates);
+        push(`${vo.id}+inertia-${f}`, `${vo.name} and flywheels (${f}× inertia)`, `${vo.description} Flywheels (${f}× inertia) slow the pump run-down for the parts the vessel cannot reach.`, w.net, [...vo.items, ...w.items]);
         if (options[options.length - 1].pass) break;
       }
     }
@@ -230,7 +289,24 @@ export function designProtection(net: Network, scenarios: Scenario[], o: { rates
 
   // rank: passing options by cost (within 10 % the larger margin wins), then the rest by margin
   const ranked = [...options].sort((a, b) => (a.pass !== b.pass ? (a.pass ? -1 : 1) : a.pass ? (Math.abs(a.cost - b.cost) <= 0.1 * Math.max(a.cost, b.cost, 1) ? b.margin - a.margin : a.cost - b.cost) : b.margin - a.margin));
-  const best = ranked[0]?.pass ? ranked[0] : null;
+  // the cheapest design is run again at the model's own accuracy; a vessel that just misses is enlarged a little
+  let best: ProtectionOption | null = null;
+  for (const c of ranked) {
+    if (!c.pass) break;
+    say(`Confirming ${c.name.toLowerCase()} at full accuracy…`);
+    let ev = evaluate(c.net, scenarios, c.events, gov.id);
+    for (let k = 0; !ev.pass && k < 4 && c.items.some((it) => it.what.startsWith('Air vessel at ')); k++) {
+      const at = new Set(c.items.filter((it) => it.what.startsWith('Air vessel at ')).map((it) => it.what.replace('Air vessel at ', '')));
+      c.net = { ...c.net, nodes: c.net.nodes.map((x) => (at.has(x.id) && x.vessel ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.1, 0.1), gasVolume: round(x.vessel.gasVolume * 1.1, 0.01) } } : x)) };
+      c.items = c.items.map((it) => { const v = c.net.nodes.find((x) => it.what === `Air vessel at ${x.id}`)?.vessel?.volume; return v ? { ...it, qty: `${+v.toFixed(1)} m³`, cost: vesselCost(rates, v) } : it; });
+      c.cost = c.items.reduce((q, it) => q + it.cost, 0);
+      ev = evaluate(c.net, scenarios, c.events, gov.id);
+    }
+    Object.assign(c, ev);
+    if (c.pass) { best = c; break; }
+    say(`${c.name} does not hold at full accuracy; trying the next one.`);
+  }
+  ranked.sort((a, b) => (a === best ? -1 : b === best ? 1 : a.pass !== b.pass ? (a.pass ? -1 : 1) : 0));
   let robustness: ProtectionStudy['robustness'];
   if (best) {
     say(`Recommended: ${best.name}. Checking it against uncertain inputs (wave speed, closure time, inertia)…`);

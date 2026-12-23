@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AirValveSuggestion, Check, VesselSizing } from '../engine/analysis';
+import type { AirValveSuggestion, VesselSizing } from '../engine/analysis';
 import { DeviceDatalists, DeviceEditors } from './DeviceEditors';
 import { CheckValveEditor, PairsField, ValveLinkEditor } from './ValveEditors';
 import type { AirValveType } from '../engine/types';
@@ -394,23 +394,5 @@ function CheckValveResult({ r, id }: { r: TransientResult | null; id: string }) 
   const slam = r!.slams.filter((s) => s.kind === 'checkValve' && s.id === id).sort((a, b) => b.joukowsky - a.joukowsky)[0];
   return (
     <p className="muted dev-note">Last run: {c.closures ? `closed ${c.closures}×, ` : ''}largest reverse velocity {fmt(c.maxReverseVelocity, 2)} m/s{slam ? `; slam surge ${fmt(slam.joukowsky, 1)} m (a·v/g) at ${fmt(slam.t, 2)} s` : ''}.</p>
-  );
-}
-
-export function ChecksView({ checks, onFocus }: { checks: Check[]; onFocus: (c: Check) => void }) {
-  const color = { fail: 'var(--bad)', warn: 'var(--warn)', pass: 'var(--good)', info: 'var(--cyan)' } as const;
-  const order = { fail: 0, warn: 1, info: 2, pass: 3 } as const;
-  return (
-    <div>
-      {[...checks].sort((a, b) => order[a.level] - order[b.level]).map((c, i) => (
-        <div key={i} className="check" onClick={() => onFocus(c)}>
-          <span className="dot" style={{ background: color[c.level] }} />
-          <div>
-            <div style={{ fontWeight: 600 }}>{c.title}</div>
-            <div className="small muted">{c.detail}</div>
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }

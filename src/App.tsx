@@ -3,14 +3,19 @@ import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis'
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network } from './engine/types';
-import { call, cancelAll } from './ui/client';
+import { call, callParallel, cancelAll, runStudy } from './ui/client';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
 import { Timeline, surgeTrace } from './ui/Timeline';
 import { Fill } from './ui/Chart';
-import { SectionEditor } from './ui/SectionEditor';
 import { KeyData } from './ui/KeyData';
+import type { StudyState } from './ui/ProtectView';
+import type { CaseRun } from './ui/StandardCases';
+import { DEFAULT_RATES, type Rates } from './app/autopilot/rates';
+import type { ProtectionOption } from './app/autopilot/protect';
+import type { Scenario, ScenarioResult } from './app/autopilot/scenarios';
+import type { Diagnosis } from './app/diagnose';
 import { countAssumed, settle } from './app/guess';
-import { ChecksView, ProtectionPanel } from './ui/panels';
+import { ProtectionPanel } from './ui/panels';
 import { PointHistory, ProfileView, type PipePoint } from './ui/ProfileView';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
 import { initLicence, planLabel } from './license/licence';
@@ -43,7 +48,6 @@ import { useAI } from './ai/accounts';
 import { StartPage } from './ui/StartPage';
 import type { IntakeSession } from './ui/IntakeWorkspace';
 import type { AutopilotSetup } from './ui/AutopilotWorkspace';
-import { DEFAULT_RATES } from './app/autopilot/rates';
 import { RunScreen, type RunProg } from './ui/RunScreen';
 import { Tour } from './ui/Tour';
 import { Palette } from './ui/Palette';
@@ -72,6 +76,11 @@ interface UncertaintyOut { runs: { label: string; maxHead: number; minPressure: 
 function lazyNamed<M extends Record<string, any>, K extends keyof M>(load: () => Promise<M>, name: K): M[K] {
   return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<unknown> }))) as unknown as M[K];
 }
+const ChecksPanel = lazyNamed(() => import('./ui/Checks'), 'ChecksPanel');
+const ResultBrief = lazyNamed(() => import('./ui/Checks'), 'ResultBrief');
+const SectionEditor = lazyNamed(() => import('./ui/SectionEditor'), 'SectionEditor');
+const ProtectView = lazyNamed(() => import('./ui/ProtectView'), 'ProtectView');
+const StandardCases = lazyNamed(() => import('./ui/StandardCases'), 'StandardCases');
 const ImportDialog = lazyNamed(() => import('./ui/ImportDialog'), 'ImportDialog');
 const ReportDialog = lazyNamed(() => import('./ui/ReportDialog'), 'ReportDialog');
 const DataSheets = lazyNamed(() => import('./ui/DataSheets'), 'DataSheets');
@@ -208,6 +217,13 @@ export default function App() {
   const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
   const [wholeRun, setWholeRun] = useState(false);
   const [pasteLevels, setPasteLevels] = useState(false);
+  const [study, setStudy] = useState<StudyState | null>(null);
+  const [studyBusy, setStudyBusy] = useState(false);
+  const [rates, setRatesRaw] = useState<Rates>(() => { try { return { ...DEFAULT_RATES, ...JSON.parse(readLS('surgespace.rates') ?? '{}') as Partial<Rates> }; } catch { return DEFAULT_RATES; } });
+  const setRates = (x: Rates) => { setRatesRaw(x); writeLS('surgespace.rates', JSON.stringify(x)); };
+  const [caseRun, setCaseRun] = useState<CaseRun | null>(null);
+  const [casesOff, setCasesOff] = useState<Set<string>>(new Set());
+  const [casesMsg, setCasesMsg] = useState<string | null>(null);
   const askedData = useRef(-1); // the opened model whose assumed values were already asked about
   const routeByHand = useRef(false);
   const [split, setSplit] = useState(() => { const v = Number(readLS('surgespace.split')); return v > 0.15 && v < 0.85 ? v : 0.58; });
@@ -438,6 +454,46 @@ export default function App() {
       setUnc(out.uncertainty); setChecks(out.checks); openTab('uncertainty');
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
+  /** Design, test and compare the protection; each design shows as soon as it is tested. */
+  const doStudy = async () => {
+    if (!allowed(lic.features.protectionSizing, 'Comparing protection options is part of SurgeSpace Pro.')) return;
+    const n = netRef.current, errs = healthCheck(n).filter((i) => i.level === 'error');
+    if (errs.length) { setToast(['The model has errors to fix first:', ...errs.slice(0, 5).map((e) => e.title)]); return; }
+    const live = (f: (x: StudyState) => StudyState) => setStudy((x) => (x && x.net === n ? f(x) : x));
+    setStudy({ net: n, scenarios: [], base: [], options: [], message: 'Choosing the cases…' }); setStudyBusy(true);
+    try {
+      const out = await runStudy(n, { rates, onMessage: (m) => live((x) => ({ ...x, message: m })), onBase: (scenarios, base) => live((x) => ({ ...x, scenarios, base })), onOption: (o) => live((x) => ({ ...x, options: [...x.options.filter((q) => q.id !== o.id), o] })) });
+      live((x) => ({ ...x, scenarios: out.scenarios, base: out.study.base, options: out.study.options, done: out.study, message: '' }));
+    } catch (e) { const m = (e as Error).message; if (m === 'Cancelled') setStudy((x) => (x && x.options.length ? { ...x, message: '', error: tr('Stopped: only the designs tested so far are listed.') } : null)); else live((x) => ({ ...x, message: '', error: m })); }
+    finally { setStudyBusy(false); }
+  };
+  const applyDesign = (o: ProtectionOption) => {
+    setNet((n) => { const gov = study?.scenarios.find((x) => x.governing) ?? study?.scenarios[0], ev = gov && o.events?.[gov.id]; return { ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves, ...(ev ? { event: ev[0], extraEvents: ev.length > 1 ? ev.slice(1) : undefined } : {}) }; }, `Use ${o.name}`);
+    setSelected([]); void run(undefined, false, true);
+  };
+  const doCases = async (list: Scenario[]) => {
+    const n = netRef.current;
+    setCaseRun({ net: n, rows: {} }); setCasesMsg(`${tr('Running')} ${list.length} ${tr('cases')}…`);
+    try {
+      const out = await callParallel<{ row: ScenarioResult }>(list.map((scenario) => ({ type: 'scenario' as const, net: n, scenario })), (d, t) => setCasesMsg(`${d} ${tr('of')} ${t} ${tr('done')}`));
+      setCaseRun({ net: n, rows: Object.fromEntries(list.map((x, k) => [x.id, out[k] instanceof Error ? (out[k] as Error).message : (out[k] as { row: ScenarioResult }).row])) });
+    } catch (e) { if ((e as Error).message !== 'Cancelled') setToast([(e as Error).message]); } finally { setCasesMsg(null); }
+  };
+  const openCase = (sc: Scenario) => {
+    setNet((n) => ({ ...n, event: sc.events[0] ?? { kind: 'none', targets: [], start: 1 }, extraEvents: sc.events.length > 1 ? sc.events.slice(1) : undefined, pumps: sc.pumpsOn ? n.pumps.map((p) => ({ ...p, on: sc.pumpsOn!.includes(p.id) })) : n.pumps, settings: { ...n.settings, duration: Math.max(n.settings.duration, sc.duration) } }), `Case: ${sc.name}`);
+    void run(undefined, false, true);
+  };
+  const showCheck = (d: NonNullable<Diagnosis['show']>) => {
+    if (d.pipe) { setSelected([{ type: 'pipe', id: d.pipe }]); if (d.s !== undefined) setPin({ pipe: d.pipe, s: d.s }); } else if (d.node) setSelected([{ type: 'node', id: d.node }]);
+    if (d.t !== undefined && result) { let k = 0; while (k < result.times.length - 1 && result.times[k] < d.t!) k++; setPlaying(false); setFramePos(k); setMode('surge'); } else setMode(d.view === 'min' ? 'min' : 'max');
+    setProfView('section'); setBottom('profile'); if (dock !== 'normal') setDock('normal'); if (!DOCK_TABS[stage].includes('profile')) setStage('results');
+  };
+  const fixCheck = (d: NonNullable<Diagnosis['fix']>) => {
+    if (d.kind === 'compare') { goStage('protect'); setBottom('protection'); if (lic.features.protectionSizing && !studyBusy && (!study || study.net !== netRef.current)) void doStudy(); return; }
+    if (d.kind === 'closure') { goStage('operate'); setShowLeft(true); setLeft('operations'); return; }
+    if (d.ref) setSelected([{ type: d.kind === 'pump' ? 'pump' : d.kind === 'pipe' ? 'pipe' : 'node', id: d.ref }]);
+    setShowRight(true); setRight('props');
+  };
   const doSize = async (node: string) => {
     if (!allowed(lic.features.protectionSizing, 'Automatic air vessel sizing is part of SurgeSpace Pro.')) return;
     setBusy('Sizing air vessel…');
@@ -578,7 +634,7 @@ export default function App() {
   // Autopilot: the description, documents and rates stay while the app is open
   const [autopilot, setAutopilot] = useState<AutopilotSetup | null>(null);
   const [autopilotOpen, setAutopilotOpen] = useState(false);
-  const startAutopilot = () => { if (!allowed(lic.features.protectionSizing, 'The Autopilot designs and tests the protection, which is part of SurgeSpace Pro and the 14-day evaluation.')) return; setAutopilot((s) => s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...DEFAULT_RATES } }); setAutopilotOpen(true); };
+  const startAutopilot = () => { if (!allowed(lic.features.protectionSizing, 'The Autopilot designs and tests the protection, which is part of SurgeSpace Pro and the 14-day evaluation.')) return; setAutopilot((s) => s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...rates } }); setAutopilotOpen(true); };
   const setAutopilotF = useCallback((f: (s: AutopilotSetup) => AutopilotSetup) => setAutopilot((s) => f(s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...DEFAULT_RATES } })), []);
   const setIntakeF = useCallback((f: (s: IntakeSession) => IntakeSession) => setIntake((s) => f(s ?? { docs: [], evidence: [], gaps: [], summaries: {}, read: {}, name: 'Model from documents' })), []);
   const [tourOn, setTourOn] = useState(false);
@@ -698,7 +754,7 @@ export default function App() {
     setStage(st);
     setBottom(tabOf.current[st] ?? DOCK_TABS[st][0]);
     const l = LEFT_OF[st]; if (l) { setLeft(l); }
-    if (dock === 'min' && st !== 'build') setDock('normal');
+    setDock((d) => (st === 'protect' ? 'max' : (d === 'min' && st !== 'build') || (d === 'max' && stage === 'protect') ? 'normal' : d));
     if (st === 'build' && mode !== 'plain') { setMode('plain'); setPlaying(false); }
     if (st !== 'build' && result && mode === 'plain') setMode('max');
   };
@@ -944,9 +1000,12 @@ export default function App() {
   const kpi = useMemo(() => (result ? resultKpis(net, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What to do next, in the title bar: run, fix what fails, or report. */
   const centerRef = useRef<HTMLElement>(null);
-  const transport = !!result && stage !== 'build' && net.pipes.length > 0;
+  const transport = !!result && stage !== 'build' && net.pipes.length > 0 && !(dock === 'max' && bottom !== 'profile' && bottom !== 'graphs');
+  // comparing designs and reading the report need the width: the side panes step back unless something is selected
+  const wide = (stage === 'protect' && bottom === 'protection') || stage === 'report';
+  const leftOn = showLeft && !wide, rightOn = showRight && !(wide && !selected.length && right === 'props');
   // charts get most of the height once there are results; while drawing, the drawing does
-  const splitNow = stage === 'build' || stage === 'operate' ? Math.min(split, 0.42) : split;
+  const splitNow = stage === 'build' ? Math.min(split, 0.46) : split;
   const keepSplit = (v: number) => { const c = Math.max(0.2, Math.min(0.8, v)); setSplit(c); writeLS('surgespace.split', c.toFixed(3)); };
   const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null;
   const assumed = useMemo(() => countAssumed(net), [net]);
@@ -956,6 +1015,8 @@ export default function App() {
       <div className="ov-head"><b>{net.name || tr('Untitled model')}</b><span>{assumed ? `${assumed} ${tr(assumed === 1 ? 'value still assumed' : 'values still assumed')}` : tr('All data entered')}</span></div>
       <KeyData net={net} setNet={setNet} onSelect={setSelected} onSection={openSection} />
     </div>
+  ) : result && kpi && !stale && stage !== 'build' ? (
+    <Suspense fallback={LOADING}><ResultBrief net={net} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : goStage('report'))} nextLabel={fails ? tr('Compare protection') : tr('Go to the report')} /></Suspense>
   ) : undefined;
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
     : !net.pipes.length ? { label: tr('Start: draw the network'), go: () => { goStage('build'); pickTool(net.nodes.some((x) => x.kind === 'reservoir') ? 'pipe' : 'reservoir'); }, tone: 'go' }
@@ -966,7 +1027,7 @@ export default function App() {
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
-  const bodyCols = `${showLeft ? '264px' : '30px'} minmax(0, 1fr) ${showRight ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
+  const bodyCols = `${leftOn ? '264px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
   return (
     <div className="app2">
@@ -1133,9 +1194,9 @@ export default function App() {
       </div>
 
       <div className="body" style={{ gridTemplateColumns: bodyCols }}>
-        <aside className={`pane left ${showLeft ? '' : 'folded'}`}>
-          {!showLeft && <button className="unfold" onClick={() => { folded.current = false; setShowLeft(true); }} title={tr('Show the Explorer')}><i aria-hidden="true">›</i><span>{tr('Explorer')}</span></button>}
-          {showLeft && <>
+        <aside className={`pane left ${leftOn ? '' : 'folded'}`}>
+          {!leftOn && <button className="unfold" onClick={() => { folded.current = false; setShowLeft(true); if (wide) goStage('build'); }} title={tr('Show the Explorer')}><i aria-hidden="true">›</i><span>{tr('Explorer')}</span></button>}
+          {leftOn && <>
             <div className="pane-tabs">
               <button className={`ptab ${left === 'explorer' ? 'on' : ''}`} onClick={() => setLeft('explorer')}>{tr('Explorer')}</button>
               <button className={`ptab ${left === 'operations' ? 'on' : ''}`} onClick={() => setLeft('operations')}>{tr('Operations')}{net.event.kind !== 'none' ? <span className="badge">{1 + (net.extraEvents?.length ?? 0)}</span> : null}</button>
@@ -1235,7 +1296,7 @@ export default function App() {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `Cases${net.cases?.length ? ` · ${net.cases.length}` : ''}`, protection: 'Protection sizing', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
                 return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
               })}
@@ -1273,11 +1334,13 @@ export default function App() {
               </div>
             </div>
             {dock !== 'min' && (
-              <div className={`dock-body ${bottom === 'section' || (bottom === 'profile' && result) ? 'fills' : ''}`}>
-                {bottom === 'section' && <SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} />}
+              <div className={`dock-body ${bottom === 'section' || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
+                {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
-                {bottom === 'cases' && <CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} />}
-                {bottom === 'protection' && <div style={{ maxWidth: 620 }}><ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} /></div>}
+                {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
+                  <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Alternatives you keep in the project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
+                  manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
                 {!result && !['section', 'tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty">Results appear here after a run. Press <b>Run</b> (F5).</div> : result && (
@@ -1294,7 +1357,7 @@ export default function App() {
                       </div>
                     )}
                     {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} building={playing} />}
-                    {bottom === 'checks' && <ChecksView checks={checks} onFocus={(c) => { if (c.where?.pipe) setSelected([{ type: 'pipe', id: c.where.pipe }]); else if (c.where?.node) setSelected([{ type: 'node', id: c.where.node }]); setMode(c.title.toLowerCase().includes('minimum') || c.title.toLowerCase().includes('column') ? 'min' : 'max'); }} />}
+                    {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={net} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
                     {bottom === 'uncertainty' && (
                       <div>
                         <p className="small muted" style={{ marginTop: 0 }}>Inputs are never exact. SurgeSpace re-runs the case with wave speed ±10 %, valve stroke ±20 % or pump inertia ±15 %, and, when the water column separates, at half the time step, with quasi-steady friction and with less free gas (the collapse peaks depend on these modelling choices), then reports the worst case and the range. The profile and drawing show the worst-case envelope once this has run.</p>
@@ -1355,7 +1418,7 @@ export default function App() {
         </section>
 
         <aside className="pane right" aria-hidden={!showRight}>
-          {showRight && <>
+          {rightOn && <>
             <div className="pane-tabs">
               <button className={`ptab ${right === 'props' ? 'on' : ''}`} onClick={() => setRight('props')}>{tr('Properties')}</button>
               <button className={`ptab ${right === 'ai' ? 'on' : ''}`} onClick={() => setRight('ai')}><span className="ai-badge sm">AI</span> {tr('Copilot')}</button>

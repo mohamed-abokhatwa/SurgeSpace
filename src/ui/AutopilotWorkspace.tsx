@@ -5,27 +5,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
 import { readDocument, type IntakeDoc } from '../app/intake';
 import { runAutopilot, STAGES, detectLanguage, type AutopilotDeps, type AutopilotState, type Question, type Stage } from '../app/autopilot/pipeline';
-import { DEFAULT_RATES, governingRun, type ProtectionStudy, type Rates } from '../app/autopilot/protect';
-import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
+import { governingRun, type Rates } from '../app/autopilot/protect';
+import type { ScenarioResult } from '../app/autopilot/scenarios';
 import { autopilotProject } from '../app/autopilot/project';
 import { autopilotReport, toWordDoc } from '../report/autopilotReport';
 import { buildReport } from '../report/report';
 import type { Check } from '../engine/analysis';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
-import { call } from './client';
+import { call, runStudy } from './client';
 import { download } from './util';
 import { Ic } from './Icons';
+import { RatesEditor } from './RatesEditor';
 import { tr } from '../app/i18n';
 
 const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.xlsm,.xls,.csv,.tsv,.dxf,.txt,.md';
-const RATE_FIELDS: [keyof Rates, string, string][] = [
-  ['vesselFixed', 'Air vessel, fixed', 'per vessel'], ['vesselPerM3', 'Air vessel, size', '× V^0.8 (m³)'],
-  ['airValveFixed', 'Air valve, fixed', 'each'], ['airValvePerMm', 'Air valve, size', 'per mm of orifice'], ['antiSlamFactor', 'Anti-slam (three-stage)', '× air valve'],
-  ['feedTankFixed', 'Feed tank, fixed', 'each'], ['feedTankPerM3', 'Feed tank, size', 'per m³'],
-  ['flywheelFixed', 'Flywheel, fixed', 'per pump'], ['flywheelPerKgm2', 'Flywheel, inertia', 'per kg·m² added'],
-  ['pipeClassPerMmPerM', 'Stronger pipe', 'per mm per m per class step'], ['slowerClosure', 'Slower closure', 'per valve'],
-];
 const f0 = (x: number) => (Number.isFinite(x) ? Math.round(x).toLocaleString('en') : '–');
 const f1 = (x: number) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 
@@ -62,7 +56,7 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
   };
 
   const studyDeps = (rates: Partial<Rates>): Pick<AutopilotDeps, 'study' | 'report'> => ({
-    study: async (net, r, onProgress) => call<{ scenarios: Scenario[]; study: ProtectionStudy }>({ type: 'autopilot', net, rates: r ?? rates }, (m) => onProgress(m)),
+    study: async (net, r, onProgress) => runStudy(net, { rates: r ?? rates, onMessage: onProgress }),
     report: async (st) => {
       let detailed: string | undefined;
       const g = st.study && st.scenarios ? governingRun(st.study, st.scenarios) : null;
@@ -210,19 +204,6 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
         <button className="btn primary big" disabled={!ready || busy} onClick={start}><Ic name="run" /> {tr('Start the Autopilot')}</button>
         <span className="small muted">{tr('It stops only to ask what blocks the model. Every assumption is listed in the report.')}</span>
       </div>
-    </div>
-  );
-}
-
-function RatesEditor({ rates, setRates }: { rates: Rates; setRates: (r: Rates) => void }) {
-  return (
-    <div className="ap-rate-grid">
-      <label className="field"><span>{tr('Currency')}</span><input value={rates.currency} onChange={(e) => setRates({ ...rates, currency: e.target.value.toUpperCase().slice(0, 4) })} /></label>
-      {RATE_FIELDS.map(([k, l, u]) => (
-        <label key={k} className="field"><span>{tr(l)} <i className="muted small">{tr(u)}</i></span>
-          <input type="number" min={0} step="any" value={rates[k] as number} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setRates({ ...rates, [k]: v }); }} /></label>
-      ))}
-      <button className="btn ghost small" onClick={() => setRates({ ...DEFAULT_RATES, currency: rates.currency })}>{tr('Default rates')}</button>
     </div>
   );
 }
