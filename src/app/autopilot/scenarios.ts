@@ -37,6 +37,8 @@ export interface ScenarioResult {
   checks: Check[];
   /** Envelope of the case along every pipe (thinned), kept for the case that governs. */
   env?: CaseEnvelope[];
+  /** Water balance of the run, m³: the difference that remains, and the water that moved. */
+  water?: { error: number; moved: number };
 }
 export interface CaseEnvelope { id: string; s: number[]; z: number[]; hMax: number[]; hMin: number[]; hSteady: number[] }
 export const thinEnvelopes = (r: TransientResult, n = 40): CaseEnvelope[] => r.envelopes.map((e) => {
@@ -196,7 +198,7 @@ export function summarise(net: Network, sc: Pick<Scenario, 'id' | 'name'>, r: Tr
   }
   const checks = designChecks(net, r);
   const fails = checks.filter((c) => c.level === 'fail').map((c) => c.title);
-  return { id: sc.id, name: sc.name, maxP, maxAt, maxRatio, minP, minAt, cavity, slams: r.slams.filter((s) => s.joukowsky > 5).length, pipeMax, fails, pass: fails.length === 0, checks };
+  return { id: sc.id, name: sc.name, maxP, maxAt, maxRatio, minP, minAt, cavity, slams: r.slams.filter((s) => s.joukowsky > 5).length, pipeMax, fails, pass: fails.length === 0, checks, ...(r.balance ? { water: { error: r.balance.error, moved: r.balance.moved } } : {}) };
 }
 
 /** Run every case on a model (each with the case's own operation and pumps). */

@@ -1,6 +1,7 @@
 // The Autopilot study report: what was given, what was assumed, every case, every protection option compared, the
 // recommendation and its robustness — then the detailed engineering report of the recommended design as an appendix.
 // English or Arabic (the language of the user's description; other languages get the English edition).
+import { studyQuality } from '../app/autopilot/quality';
 import type { AutopilotState } from '../app/autopilot/pipeline';
 import type { ProtectionOption } from '../app/autopilot/protect';
 
@@ -21,7 +22,7 @@ const AR: Record<string, string> = {
   'Lowest pressure (m)': 'أدنى ضغط (م)', 'Vapour cavity (L)': 'تجويف البخار (لتر)', 'Slams': 'الصدمات', 'Option': 'البديل', 'What it adds': 'ما يضيفه',
   'Cost': 'التكلفة', 'Passes every case': 'ينجح في كل الحالات', 'Margin': 'الهامش', 'Qty': 'الكمية', 'yes': 'نعم', 'no': 'لا', 'pass': 'ناجح', 'fail': 'راسب',
   'Cases run': 'عدد الحالات', 'Failing without new protection': 'الحالات الراسبة بدون حماية', 'Recommended option': 'البديل الموصى به', 'Worst lowest pressure with it': 'أدنى ضغط معه',
-  'Highest pressure with it (% of class)': 'أعلى ضغط معه (٪ من الفئة)', 'Uncertainty check': 'فحص عدم اليقين', 'holds': 'صامد', 'allow a margin': 'يلزم هامش إضافي',
+  'Highest pressure with it (% of class)': 'أعلى ضغط معه (٪ من الفئة)', 'Documents compared with each other': 'مقارنة الوثائق ببعضها', 'Checks of the calculation': 'فحوص الحساب', 'Water balance closes in every case': 'ميزان المياه متطابق في كل حالة', 'Half the time step gives the same answer': 'نصف الخطوة الزمنية يعطي النتيجة نفسها', 'The design holds with uncertain inputs': 'التصميم صامد مع عدم يقين المدخلات', 'Uncertainty check': 'فحص عدم اليقين', 'holds': 'صامد', 'allow a margin': 'يلزم هامش إضافي',
   'No option passes every case on its own; the engineer must decide. The best compromise is listed first.': 'لا يوجد بديل ينجح في كل الحالات وحده؛ القرار للمهندس. أفضل حل وسط مذكور أولاً.',
   'Every case passes with the model as it is.': 'كل الحالات ناجحة بالنموذج كما هو.', 'No questions were needed.': 'لم تكن هناك حاجة لأسئلة.', 'No assumptions.': 'لا افتراضات.',
   'Description': 'الوصف', 'Operations': 'التشغيل', 'Language': 'اللغة', 'Type of system': 'نوع المنظومة', 'Results with the recommended protection': 'النتائج مع الحماية الموصى بها',
@@ -122,7 +123,7 @@ ${trace.length ? table(['Item', 'Value', 'Source'], trace) : ''}
 ${qa.length ? table(['Question', 'Answer'], qa) : `<p>${T('No questions were needed.')}</p>`}
 ${asm.length ? table(['Assumption', 'Value', 'Why', 'Confidence'], asm) : `<p>${T('No assumptions.')}</p>`}
 <h2>${T('5. The model and its checks against the documents')}</h2>
-${S.built ? `<p>${T('Model')}: ${S.built.net.nodes.length} ${T('nodes')}, ${S.built.net.pipes.length} ${T('pipes')}, ${S.built.net.pumps.length} ${T('pumps')}.</p>${verify.length ? table(['Check', 'Result', 'Value'], verify) : ''}` : ''}
+${S.built ? `<p>${T('Model')}: ${S.built.net.nodes.length} ${T('nodes')}, ${S.built.net.pipes.length} ${T('pipes')}, ${S.built.net.pumps.length} ${T('pumps')}.</p>${verify.length ? table(['Check', 'Result', 'Value'], verify) : ''}${S.built.basis.checks?.length ? `<h3>${T('Documents compared with each other')}</h3><ul>${S.built.basis.checks.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}` : ''}
 <h2>${T('6. Surge cases (without new protection)')}</h2>
 ${cases.length ? table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], cases) : ''}
 <h2>${T('7. Protection options compared')}</h2>
@@ -135,6 +136,7 @@ ${table(['Item', 'Qty', 'Cost'], best.items.map((i) => [esc(N(i.what)), esc(N(i.
 ${table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], after)}
 ${st?.robustness ? `<p>${T('The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.')} <b>${T(st.robustness.pass ? 'holds' : 'allow a margin')}</b>.</p>` : ''}`
     : `<p>${T(st?.base.every((r) => r.pass) ? 'Every case passes with the model as it is.' : 'No option passes every case on its own; the engineer must decide. The best compromise is listed first.')}</p>`}
+${st && studyQuality(st).length ? `<h3>${T('Checks of the calculation')}</h3>${table(['Check', 'Result', 'Value'], studyQuality(st).map((q) => [esc(T(q.what)), `<span class="${q.ok ? 'pass' : 'fail'}">${T(q.ok ? 'pass' : 'fail')}</span>`, esc(q.detail)]))}` : ''}
 ${detailed ? `<section class="appendix"><h2>${T('Appendix: detailed report of the recommended design (governing case)')}</h2>${detailed}</section>` : ''}
 <p class="foot">SurgeSpace ${esc(o.version)} · Autopilot · ${date}</p>
 </body></html>`;

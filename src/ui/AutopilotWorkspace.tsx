@@ -1,6 +1,7 @@
 // Autopilot: the engineer drops the documents and describes the system in any language; the app reads them, asks
 // only what blocks the model, builds and verifies it, runs every credible case, designs and ranks the protection,
 // and writes the report in the language of the description. The engineer watches, answers, and judges the result.
+import { studyQuality } from '../app/autopilot/quality';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
 import { readDocument, type IntakeDoc } from '../app/intake';
@@ -317,6 +318,10 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
         <div>
           <h3>{tr('Model checked against the documents')}</h3>
           <ul className="ap-assume">{(S.built?.verify ?? []).map((v, i) => <li key={i}><span className={v.ok ? 'pass' : 'fail'}>{v.ok ? '✓' : '✗'}</span> {v.what} <span className="small muted">{v.detail}</span></li>)}</ul>
+          {(S.built?.basis.checks?.length ?? 0) > 0 && <><h3>{tr('Documents compared with each other')}</h3>
+            <ul className="ap-assume">{S.built!.basis.checks!.map((c, i) => <li key={i}><span className={/differ/.test(c) ? 'warn' : 'pass'}>{/differ/.test(c) ? '!' : '✓'}</span> {c}</li>)}</ul></>}
+          <h3>{tr('Checks of the calculation')}</h3>
+          <ul className="ap-assume">{studyQuality(st).map((q) => <li key={q.what}><span className={q.ok ? 'pass' : 'fail'}>{q.ok ? '✓' : '✗'}</span> {tr(q.what)} <span className="small muted">{q.detail}</span></li>)}</ul>
         </div>
       </section>
       <p className="small muted ap-disclaimer">{tr('The Autopilot proposes; the engineer decides. Check the assumptions, open the model and review the cases before the design is issued.')}</p>
