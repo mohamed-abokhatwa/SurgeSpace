@@ -5,6 +5,7 @@
 //  • reservoir head schedule: steady state unchanged, the boundary follows the sine exactly;
 //  • editing operations (add, connect, split, insert, delete, rename) keep the model consistent;
 //  • unit conversions round-trip; wave speed calculator matches Korteweg; model health check finds faults.
+import { thin } from '../src/app/thin';
 import { gravityValve, hydroPlant, risingMain } from '../src/engine/cases';
 import { turbineK, turbineSpeeds } from '../src/engine/analysis';
 import { buildReport } from '../src/report/report';
@@ -189,6 +190,13 @@ const maxOf = (r: ReturnType<typeof runTransient>) => Math.max(...Object.values(
   }
   const c = src.nodes.find((x) => x.id === 'CH3800')!;
   t('a source dropped on a junction makes it a source with water above its bottom', c.kind === 'reservoir' && c.head! > c.elev && src.pipes.length === net.pipes.length);
+}
+
+{
+  // a one-sample spike in a long history must survive the thinning for the screen
+  const ys = Float32Array.from({ length: 20011 }, (_, i) => Math.sin(i / 900)); ys[13337] = 40; ys[4001] = -40;
+  const k = thin(ys, 300);
+  t('thinning a long series for the screen keeps its peaks', k.includes(13337) && k.includes(4001) && k[0] === 0 && k[k.length - 1] === 20010 && k.length <= 901 && k.every((v, i) => !i || v > k[i - 1]), `${k.length} points`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

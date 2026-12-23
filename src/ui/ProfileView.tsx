@@ -1,3 +1,4 @@
+import { thin } from '../app/thin';
 import { unitOf, useUnits } from '../app/units';
 import { useMemo, useState } from 'react';
 import { fmtQ } from '../app/units';
@@ -35,11 +36,8 @@ export function buildProfile(net: Network, r: TransientResult, a: string, b: str
       const ue = uEnv?.find((x) => x.id === h.id);
       const pipe = net.pipes.find((p) => p.id === h.id)!;
       if (!e) continue;
-      const n = e.s.length, th = cavityThreshold(pipe, e);
-      const stride = Math.max(1, Math.floor(n / 400));
-      const idxs: number[] = [];
-      for (let i = 0; i < n; i += stride) idxs.push(i);
-      if (idxs[idxs.length - 1] !== n - 1) idxs.push(n - 1);
+      const th = cavityThreshold(pipe, e);
+      const idxs = [...new Set([...thin(e.hMax, 250), ...thin(e.hMin, 250)])].sort((p, q) => p - q);
       if (h.reversed) idxs.reverse();
       for (const i of idxs) {
         const s = h.reversed ? pipe.length - e.s[i] : e.s[i];

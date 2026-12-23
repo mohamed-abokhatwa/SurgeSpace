@@ -1,5 +1,6 @@
 // Scrubber that doubles as an overview: the largest rise (red) and drop (blue) anywhere in the network at
 // each moment, with the event and the peaks marked. Click or drag to jump; arrow keys step.
+import { thin } from '../app/thin';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
@@ -51,11 +52,8 @@ export function Timeline({ net, result, trace: tr, framePos: fpIn, onSeek, fEnd 
   const tX = (t: number) => ((t - T[0]) / Math.max(1e-9, T[nF - 1] - T[0])) * w;
   const paths = useMemo(() => {
     let up = `M0,${mid}`, dn = `M0,${mid}`;
-    const step = Math.max(1, Math.floor(nF / (w * 1.5)));
-    for (let f = 0; f < nF; f += step) {
-      up += `L${X(f).toFixed(1)},${(mid - (tr.rise[f] / amp) * (mid - 3)).toFixed(1)}`;
-      dn += `L${X(f).toFixed(1)},${(mid - (tr.drop[f] / amp) * (mid - 3)).toFixed(1)}`;
-    }
+    for (const f of thin(tr.rise, Math.ceil(w))) up += `L${X(f).toFixed(1)},${(mid - (tr.rise[f] / amp) * (mid - 3)).toFixed(1)}`;
+    for (const f of thin(tr.drop, Math.ceil(w))) dn += `L${X(f).toFixed(1)},${(mid - (tr.drop[f] / amp) * (mid - 3)).toFixed(1)}`;
     up += `L${w},${mid}Z`; dn += `L${w},${mid}Z`;
     return { up, dn };
   }, [tr, w, nF, amp]); // eslint-disable-line react-hooks/exhaustive-deps

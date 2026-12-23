@@ -173,6 +173,8 @@ From the owner's own session on the Mac (five comments with photos), replayed st
   `ProfileView` head/pressure with call-outs and limit overlays, `PointHistory` beside it, `Chart` legend toggles and
   drag zoom, playback stops at `trace.fEnd`. The route is automatic until the user picks one (`routeByHand`).
 - Checks: vapour pressure is named as such (`atVapour`), and a pump running beyond the end of its curve is a warning.
+- Charts thin long series with `src/app/thin.ts` (lowest and highest of each pixel); taking every n-th point used to cut
+  sharp peaks off the drawn lines (long section, histories, playback bar). Results and checks were never affected.
 - Frames kept: 4000 up to 30 pipes (1500 before), so short pulses show in the histories.
 
 ## 1g. Interface redesign (4 Dec 2026)

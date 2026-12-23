@@ -1,3 +1,4 @@
+import { thin } from '../app/thin';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmt } from './util';
 
@@ -132,9 +133,7 @@ export function Chart({
   const path = (xs: ArrayLike<number>, ys: ArrayLike<number>) => {
     let d = '';
     let pen = false;
-    // decimate to ~2 points per pixel
-    const stride = Math.max(1, Math.floor(xs.length / (iw * 2)));
-    for (let i = 0; i < xs.length; i += stride) {
+    for (const i of thin(ys, Math.ceil(iw))) {
       const y = ys[i];
       if (!Number.isFinite(y)) { pen = false; continue; }
       d += `${pen ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(y).toFixed(1)}`;
@@ -243,7 +242,7 @@ export function Chart({
           })()}
           {vLine !== undefined && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
           {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" /></g>}
-          {series.filter((q) => q.tag).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
+          {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
           {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
           {hx !== null && <line x1={X(hx)} x2={X(hx)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
