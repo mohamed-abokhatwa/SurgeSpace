@@ -110,6 +110,23 @@ along by the water, part-full flow after a crest, and waves. `tests/filling.test
 F = ρgA(h₁ − h₂) over each straight section at the saved frames; checked against ρ·a·V·A for a sudden closure (within 6 %) and
 against the peak followed at every time step. The spectrum is a Hann-windowed FFT scaled to the amplitude of a sine.
 
+## Surveyed lines, open tanks and the water balance
+- **Pipes in series** with the same bore, wave speed and roughness and nothing at the joint are calculated as one pipe that
+  carries the survey levels, and the results are spread back (`src/engine/series.ts`). A pipe much shorter than the time
+  step is a rigid column that keeps its own wave speed for its elastic storage (gA·L/a², half at each end). Against the
+  same line run pipe by pipe: lowest −10.09 / −10.09 m, highest 55.77 / 55.77 m (`tests/realline.test.ts`).
+- **Dipping-tube tank.** Above the tube end the trapped air follows p·Vⁿ = C. With the tube uncovered, air passes the inlet as
+  through an orifice until the gas is atmospheric. An empty tank passes air to the line as an air valve does.
+- **Tank filled from the top.** The line ends at the inlet level, never below it; the tank cannot feed it. When the flow turns,
+  air follows the water down the pipe.
+- **Draining.** A line whose highest point stands more than 2 m above its lowest outlet empties by gravity (`src/engine/drain.ts`).
+- **Water balance.** Entered − left = change of elastic storage, tanks and vessels − change of vapour and air pockets. Typical
+  difference: under 1 L for some 10 m³ moved.
+- **A real project** (47 km, 1,027 pipes, dipping-tube tank; model of another program opened directly): steady flow 140.17
+  against 140.2 m³/h; over 4,554 points the lowest heads differ by 0.8 m and the highest by 1.1 m on average (95 % within
+  2.1 m; the other program's envelope includes a start-up disturbance of 1 to 2 m, ours starts from rest). 300 s of surge
+  take about 3 s. After the tank runs dry the balance here stays within 1 L; the reference creates water.
+
 ## Protection study
 The designs are searched with the wave speeds adjusted by up to 2 % (time steps several times longer where air valves cut the
 pipes); the recommended one is run again on every case at the model's accuracy, enlarged by 10 % steps if it just misses, and

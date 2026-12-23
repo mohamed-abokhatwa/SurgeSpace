@@ -1,9 +1,9 @@
 // The Autopilot on a folder of real project documents, through the interface, for a person to judge (not run in CI).
 //   RD=/path/to/folder ANSWERS='suction=682.8;North=642.5' node tests/real-autopilot.mjs [files regex] [output folder]
 // CLAUDE=1 lets the AI read through the developer's own Claude command-line sign-in: the app's requests to the AI
-// service are answered by `claude -p`, so no key is needed or handled. Needs dist-demo (npm run build:demo).
+// service are answered by `claude -p`, so no key is needed or handled. REPLAY=folder answers from an earlier run. Needs dist-demo (npm run build:demo).
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
@@ -39,7 +39,7 @@ p.on('pageerror', (e) => errs.push(String(e)));
 if (process.env.CLAUDE) await p.route('https://api.anthropic.com/**', async (r) => {
   if (r.request().method() !== 'POST') return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, contentType: 'application/json', body: '{"data":[]}' });
   const t = Date.now(), n = ++calls; let j, status = 200;
-  try { j = await claude(r.request().postDataJSON()); } catch (e) { status = 500; j = { error: { message: e.message } }; }
+  try { j = process.env.REPLAY ? JSON.parse(readFileSync(join(process.env.REPLAY, `ai-${n}.json`), 'utf8')) : await claude(r.request().postDataJSON()); } catch (e) { status = 500; j = { error: { message: e.message } }; }
   log(`  AI call ${n}: ${((Date.now() - t) / 1000).toFixed(0)} s, ${status === 200 ? `${j.content[0].input?.items?.length ?? 0} items` : j.error.message}`); writeFileSync(join(dir, `ai-${n}.json`), JSON.stringify(j, null, 1));
   await r.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(j) });
 });

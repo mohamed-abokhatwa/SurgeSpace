@@ -92,6 +92,17 @@ Goal: look and feel like a large professional application and be simple to follo
 - [x] S9.12 Pipe force histories, spectrum, export for stress programs
 - [x] S9.13 Filling and draining (rigid column)
 
+### Phase 10 — Real projects by themselves (agreed 23 Dec 2026, after the Almuznib test)
+- [x] S10.1 Excel as engineers keep it: every sheet, stations, remarks, crown and invert; unread rows told
+- [x] S10.2 Long sections from AutoCAD drawings, DWG read directly; the same line in two documents compared
+- [x] S10.3 Branched projects built from several lines; pump data and pipe class from PDF text without AI
+- [x] S10.4 Model databases of other programs opened directly
+- [x] S10.5 Dipping-tube tanks, tanks filled from the top, lines that empty by gravity
+- [x] S10.6 Surveyed lines run in seconds; water balance and half-time-step checks shown
+- [x] S10.7 Protection sizes that hold with uncertain inputs and a tank 20 % smaller
+- [x] S10.8 Repeated test on the real folder: built, studied and reported in under two minutes with three questions
+- [ ] S10.9 Lines read from report graphs only (no table or drawing); AutoCAD 2007 format; existing model compared with its own results file
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation

@@ -52,9 +52,10 @@ export function RunScreen({ net, route, prog, onCancel }: { net: Network; route:
     const all = [...prof.pts.map((p) => p.z), ...hs, ...mx, ...mn].filter(Number.isFinite);
     const lo = Math.min(...all), hi = Math.max(...all), span = Math.max(hi - lo, 1);
     const X = (s: number) => pad + (s / prof.L) * (W - 2 * pad), Y = (h: number) => H - pad - ((h - lo) / span) * (H - 2 * pad);
-    const line = (v: number[]) => prof.pts.map((p, k) => `${k ? 'L' : 'M'}${X(p.s).toFixed(1)} ${Y(v[k]).toFixed(1)}`).join('');
+    const known = (v: number[]) => prof.pts.map((p, k) => ({ s: p.s, v: v[k] })).filter((q) => Number.isFinite(q.v)); // points inside a joined pipe have no value yet
+    const line = (v: number[]) => known(v).map((q, k) => `${k ? 'L' : 'M'}${X(q.s).toFixed(1)} ${Y(q.v).toFixed(1)}`).join('');
     const ground = `${line(prof.pts.map((p) => p.z))}L${X(prof.L)} ${H - pad}L${X(0)} ${H - pad}Z`;
-    const band = `${line(mx)}${prof.pts.slice().reverse().map((p, k) => `L${X(p.s).toFixed(1)} ${Y(mn[prof.pts.length - 1 - k]).toFixed(1)}`).join('')}Z`;
+    const band = `${line(mx)}${known(mn).reverse().map((q) => `L${X(q.s).toFixed(1)} ${Y(q.v).toFixed(1)}`).join('')}Z`;
     chart = (
       <svg className="run-chart" viewBox={`0 0 ${W} ${H}`} width="100%" height={H} aria-label="Pressure envelope so far">
         <path d={ground} className="rc-ground" />

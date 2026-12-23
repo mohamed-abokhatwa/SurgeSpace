@@ -64,20 +64,28 @@ right as it is" confirms what is left.
   plain-language log of everything it does and decides:
   1. *Brief*: your description is read (by your AI account, or by rules without one) for the language, the kind of
      system, the operations and the facts it states.
-  2. *Read*: spreadsheets are read by their headers; drawings and data sheets by your AI, with your description
-     given as context so it knows which line or station a page shows.
+  2. *Read*: read without AI: every sheet of an Excel workbook (stations written 4+650, crown and invert levels that
+     give the diameter, air valves and washouts noted in the remarks), long sections in AutoCAD drawings (DWG or DXF:
+     the table under the profile), and values stated in the text of a PDF (pump duty, shut-off head, speed, pipe
+     class, material). With an AI account, PDF pages are also read as images: pump curves, graphs and sketches.
+     Several lines are joined by their names ("Station to connection", "connection to north tank") or, failing that,
+     by their levels. A line that two documents show is built once and the two are compared; the stations where they
+     differ by more than 0.5 m are listed in the result and in the report.
   3. *Ask*: values that disagree between documents (beyond 5 %) and data the model cannot be built without are
-     asked in one short form, each with the reason and a suggested answer. Everything else takes a typical value and
+     asked in one short form, each with the reason and a suggested answer. A value nearly every source agrees on is taken and
+     noted without asking; a level read off a graph is offered as the suggestion. Everything else takes a typical value and
      is listed as an assumption. This is the only time it stops.
   4. *Build and verify*: the model is built (a single main, a network from a DXF plan, or from schedules), the
      health check fixes what it can, and the model is checked against the documents.
   5. *Cases*: the credible cases for the system: power failure of all running pumps and of one pump, a controlled
      stop, a pump start, closure and opening of the main valves, turbine load rejection; each runs for at least ten
      wave round trips.
-  6. *Protect*: air valves, an air vessel (sized and grown until it passes), flywheels, a feed tank, slower
+  6. *Protect*: air valves, an air vessel (sized and grown until it passes), a dipping-tube tank open to the air, the
+     tank the documents propose, flywheels, a feed tank, slower
      closures, a stronger pipe class, and combinations when nothing passes alone, each tested against every case,
      costed from the unit rates (editable before the start, or afterwards to rank again) and ranked by cost, then
-     margin. The choice is checked with uncertain inputs (wave speed, friction, inertia).
+     margin. The choice is checked with uncertain inputs (wave speed, inertia, a tank 20 % smaller) and
+     enlarged until it holds; the water balance and a run at half the time step are reported.
   7. *Report*: written in the language of your description (Arabic right to left): summary, the system as
      described, sources, questions and assumptions, the model checks, the cases, the options compared, the
      recommendation with its results and robustness, and the detailed report of the governing case as an appendix.
@@ -142,8 +150,9 @@ right as it is" confirms what is left.
   ×. A pump curve can also be made from its duty point (shut-off at 133 % of the duty head, run-out at 150 % of the
   flow), and after a run the duty point is marked on the chart. A source's water level must be above its bottom:
   raising the bottom past the water carries the water up with it, and the Health Check stops a run otherwise.
-- **Import:** File → Import (EPANET .inp with tanks, patterns, controls and rules; spreadsheets of nodes and pipes; a
-  long section; DXF), File → Import GIS layer (GeoJSON from QGIS, ArcGIS or any GIS — field names are matched).
+- **Import:** File → Import (EPANET .inp with tanks, patterns, controls and rules; a Bentley model database,
+  `name.wtg.sqlite`, with pipes, wave speeds, pumps, air valves, tanks and surge vessels; spreadsheets of nodes and
+  pipes; a long section; DWG or DXF), File → Import GIS layer (GeoJSON from QGIS, ArcGIS or any GIS — field names are matched).
 - **From a description:** ask the Copilot, for example "Build a 5 km DN600 rising main from the sump at 95 m to a tank
   at 147 m with a high point of 146 m at 2.6 km, two pumps 250 L/s at 74 m". Attach a PDF data sheet or drawing to
   have its values read.
@@ -237,6 +246,17 @@ the day colours the drawing hour by hour with the tank levels.
   tested against every case, costed with your unit costs and compared. Pick a card to see it against the unprotected
   line, then *Use this design*. The designs are searched with wave speeds adjusted by up to 2 %; the recommended one is
   confirmed at the model's own accuracy.
+- **Lines that empty by gravity.** When the highest point of a line is above its outlet, the water runs out after a stop
+  whatever air vessel is fitted. SurgeSpace says so, leaves out the closed air vessel and compares what lets air in where
+  it does no harm.
+- **Dipping-tube tank:** Properties of an air vessel → *Dipping tube, open to the air*. When the water falls below the
+  tube, outside air enters and the tank feeds the line at atmospheric pressure; when it rises, the air above the tube
+  end is trapped and cushions the return. No compressor.
+- **Tank filled from the top:** Properties of a tank → *The pipe fills this tank from the top*, with the inlet level.
+- **Accuracy:** Run Setup → Solver accuracy. *Standard* calculates surveyed lines of many short pipes as the long pipes
+  they are and gives the results back pipe by pipe; *Fine* runs every pipe exactly as drawn (slower).
+- **Water balance:** every run compares the water that entered and left with what the pipes, tanks and air pockets hold;
+  the difference is one of the checks.
 - **Protect → What if:** one input changes step by step (vessel volume, inertia, stroke time, diameter, a water level…)
   and the lowest and highest pressures are drawn against it, if you like for three values of a second input. The panel
   says from where every check passes; click a point to use its value.

@@ -247,7 +247,7 @@ export function Chart({
               );
             });
           })()}
-          {vLine !== undefined && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
+          {vLine !== undefined && Number.isFinite(vLine) && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
           {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" /></g>}
           {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}

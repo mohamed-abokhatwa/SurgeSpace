@@ -3,6 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { conflicts } from '../src/app/autopilot/pipeline';
 import { typicalWall, PIPE_MATERIALS } from '../src/app/catalogues';
 import { readDwg } from '../src/app/dwg';
 import { buildBasis, buildFromBasis, dxfSummary, findGaps, ruleEvidence, surveyLines, type Evidence, type IntakeDoc } from '../src/app/intake';
@@ -91,6 +92,18 @@ const drawn = (y0: number, from: number, n: number, z: (ch: number) => number, d
   const f = textFacts({ id: 't', name: 'pump.txt', kind: 'text', pages: [], text: ['Pump data sheet', 'Requested flow rate | 100.00 m³/h | Actual flow rate | 100.00 m³/h', 'Requested developed head | 160.00 m | Actual developed head | 158.89 m', 'Shutoff head | 188.82 m', 'Max. allow. flow rate | 140.75 m³/h', 'Pump speed of rotation | 1770 rpm', 'NPSH required | 2.47 m'].join('\n') }, (() => { let k = 0; return () => `f${k++}`; })());
   const v = Object.assign({}, ...f.map((e) => e.values)) as Record<string, number>;
   t('pump duty, shut-off head, largest flow and speed are read without AI', near(v.duty_flow_lps, 27.778, 0.001) && v.duty_head_m === 158.89 && v.shutoff_head_m === 188.82 && near(v.max_flow_lps, 39.097, 0.001) && v.speed_rpm === 1770, v);
+}
+
+// ── what the AI reads beside the tables ──
+{
+  const ai = (id: string, type: Evidence['type'], values: Evidence['values'], confidence = 0.9, page = 1): Evidence => ({ id, type, values, source: { doc: 'r', page, how: 'ai' }, confidence, status: 'accepted' });
+  const graph = Array.from({ length: 12 }, (_, i) => ai(`g${i}`, 'profilePoint', { line: 'Al Shamal', chainage_m: i * 500, level_m: 100 + i }, 0.7));
+  const seen = [...ev, ...graph, ai('n', 'tank', { name: 'Al North tank', level_m: 134.5 }, 0.5, 15), ai('s', 'reservoir', { name: 'Plant' }), ai('p', 'pump', { count: 1, duty_flow_lps: 30, duty_head_m: 60 })];
+  t('points read off a graph do not stand beside the tables as another line', surveyLines(seen).linked?.length === 3 && !surveyLines(seen).error);
+  const g = findGaps(seen);
+  t('a source without its level is still asked for; a tank level read from a graph is offered with the question', g.some((x) => x.id === 'startLevel' && x.critical) && g.find((x) => x.id === 'end:North Tank')?.hint === 134.5, g.filter((x) => x.critical).map((x) => [x.id, x.hint ?? null]));
+  const q = conflicts([ai('a', 'pipe', { material: 'DI' }), ai('b', 'pipe', { material: 'Ductile iron (K9)' }), ...[1, 2, 3, 4].map((i) => ai(`q${i}`, 'pump', { duty_flow_lps: 27.8 }, 0.95)), ai('z', 'pump', { duty_flow_lps: 38.9 }, 0.8)], (x) => x);
+  t('one material under two names is no disagreement; nearly every source against one is settled without asking', q.length === 1 && q[0].settled === true && q[0].suggested === 27.8, q.map((x) => [x.id, x.settled ?? null]));
 }
 
 // ── a model database ── (written with Node's own SQLite, where this Node has it)

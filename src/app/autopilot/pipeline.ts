@@ -2,7 +2,7 @@
 // what blocks it, builds and verifies the model, runs every credible case, designs and compares the protection and
 // writes the report. The heavy steps (AI reading, surge runs) come in as dependencies, so the same conductor runs
 // in the app (AI provider + engine worker + question cards) and in the tests (stand-ins).
-import { buildBasis, buildFromBasis, findGaps, materialId, planDocs, ruleEvidence, surveyLines, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
+import { buildBasis, buildFromBasis, findGaps, materialId, notSaid, planDocs, ruleEvidence, surveyLines, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
 import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../planNetwork';
 import { healthCheck } from '../health';
 import type { Network } from '../../engine/types';
@@ -32,6 +32,8 @@ export interface Question {
   /** Choices (e.g. conflicting values with their sources); empty = a value to type. */
   options: { label: string; value: string | number }[];
   suggested?: string | number;
+  /** Nearly every source agrees: the value is taken and noted, nobody is asked. */
+  settled?: boolean;
   unit?: string;
   /** The gap or the conflicting quantity this answers. */
   ref: { gap?: string; conflict?: { type: EvType; field: string } };
@@ -117,14 +119,16 @@ export function conflicts(ev: Evidence[], docName: (id: string) => string): Ques
     const groups: { value: string | number; items: Evidence[] }[] = [];
     for (const e of vals) {
       const v = e.values[field];
-      const g = groups.find((x) => (typeof v === 'number' && typeof x.value === 'number' ? Math.abs(v - x.value) <= 0.05 * Math.max(Math.abs(v), Math.abs(x.value), 1e-9) : String(v).toLowerCase() === String(x.value).toLowerCase()));
+      const g = groups.find((x) => (typeof v === 'number' && typeof x.value === 'number' ? Math.abs(v - x.value) <= 0.05 * Math.max(Math.abs(v), Math.abs(x.value), 1e-9) : field === 'material' ? materialId(String(v)) === materialId(String(x.value)) : String(v).toLowerCase() === String(x.value).toLowerCase()));
       if (g) g.items.push(e); else groups.push({ value: v, items: [e] });
     }
     if (groups.length < 2) continue;
     // the suggestion: the value with the most support (confidence-weighted), the description counting as strong
     const score = (g: (typeof groups)[number]) => g.items.reduce((s, e) => s + e.confidence * (e.source.doc === 'description' ? 1.5 : 1), 0);
     groups.sort((a, b) => score(b) - score(a));
+    const lead = score(groups[0]) / Math.max(score(groups[1]), 1e-9);
     out.push({
+      settled: lead >= 3,
       id: `conflict:${type}:${field}`, text: `The documents disagree on: ${label}`, why: 'Two sources give different values; the model can only use one.',
       options: groups.map((g) => ({ label: `${g.value} — ${[...new Set(g.items.map((e) => `${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''}`))].join(', ')}`, value: g.value })),
       suggested: groups[0].value, ref: { conflict: { type, field } },
@@ -133,12 +137,19 @@ export function conflicts(ev: Evidence[], docName: (id: string) => string): Ques
   return out;
 }
 
+/** Keep the chosen value of a disagreement: the evidence that says otherwise is set aside. */
+function settle(ev: Evidence[], q: Question, a: string | number): Evidence[] {
+  const { type, field } = q.ref.conflict!;
+  const same = (v: string | number) => (typeof a === 'number' && typeof v === 'number' ? Math.abs(v - a) <= 0.05 * Math.abs(a) : field === 'material' ? materialId(String(v)) === materialId(String(a)) : String(v).toLowerCase() === String(a).toLowerCase());
+  return ev.map((e) => (e.type === type && e.values[field] !== undefined && e.values[field] !== '' && !same(e.values[field]) ? { ...e, status: 'rejected' as const } : e));
+}
+
 /** Blocking questions from the gaps (critical, no typical value); everything else becomes an assumption. */
 export function triageGaps(gaps: Gap[]): { questions: Question[]; assume: Gap[] } {
   const questions: Question[] = [], assume: Gap[] = [];
   for (const g of gaps) {
     if (g.status !== 'open') continue;
-    if (g.critical && g.typical === undefined) questions.push({ id: `gap:${g.id}`, text: g.question, why: g.why, options: (g.options ?? []).map((o) => ({ label: o, value: o })), unit: g.unit, ref: { gap: g.id } });
+    if (g.critical && g.typical === undefined) questions.push({ id: `gap:${g.id}`, text: g.question, why: g.why, options: (g.options ?? []).map((o) => ({ label: o, value: o })), unit: g.unit, ...(g.hint !== undefined ? { suggested: g.hint } : {}), ref: { gap: g.id } });
     else assume.push(g);
   }
   return { questions, assume };
@@ -176,10 +187,8 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       log(`Reading ${d.name}…`);
       const r = await deps.ai.extract(d, input.narrative, (m) => log(m));
       // full auto: what the AI read is accepted; low confidence is kept but listed as an assumption to check
-      const ai = r.items.map((e) => ({ ...e, status: 'accepted' as const })), said = new Set(ai.flatMap((e) => Object.keys(e.values).map((k) => `${e.type}.${k}`)));
-      const items = [...ai, ...rules.filter((e) => !Object.keys(e.values).some((k) => said.has(`${e.type}.${k}`)))];
+      const ai = r.items.map((e) => ({ ...e, status: 'accepted' as const })), items = [...ai, ...notSaid(rules, ai)];
       set({ evidence: [...S.evidence, ...items], summaries: { ...S.summaries, [d.id]: r.summary } });
-      for (const e of items.filter((x) => x.confidence < 0.6)) S.assumptions.push({ what: `${e.label ?? e.type} (${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''})`, value: Object.entries(e.values).map(([k, v]) => `${k} ${v}`).join(', '), why: 'Read with low confidence; check it on the page.', confidence: 'low' });
       log(`${d.name}: ${items.length} item${items.length === 1 ? '' : 's'}. ${r.summary}`, 'ok');
     }
 
@@ -187,10 +196,15 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
     set({ stage: 'ask' });
     const fewProfile0 = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
     const hasPlan = fewProfile0 && planDocs(S.docs, S.evidence).length > 0;
-    const hasItems = S.evidence.some((e) => e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
+    const hasItems = fewProfile0 && S.evidence.some((e) => e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
     let gaps = findGaps(S.evidence, [], hasPlan || hasItems);
     const tri = triageGaps(gaps);
-    const qs = [...conflicts(S.evidence, docName), ...tri.questions];
+    const all = [...conflicts(S.evidence, docName), ...tri.questions], qs = all.filter((q) => !q.settled);
+    for (const q of all.filter((x) => x.settled)) {
+      set({ evidence: settle(S.evidence, q, q.suggested!) });
+      log(`${q.text.replace('The documents disagree on: ', '')}: ${q.suggested}, as nearly every source says. Elsewhere: ${q.options.slice(1).map((o) => o.label).join('; ')}.`, 'decide');
+      S.assumptions.push({ what: q.text.replace('The documents disagree on: ', ''), value: String(q.suggested), why: `Nearly every source gives it. Elsewhere: ${q.options.slice(1).map((o) => o.label).join('; ')}.`, confidence: 'high' });
+    }
     if (qs.length) {
       log(`${qs.length} question${qs.length > 1 ? 's' : ''} only you can answer; the rest is assumed and listed.`, 'decide');
       set({ questions: qs });
@@ -203,8 +217,7 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
         const a = ans[q.id] ?? q.suggested;
         if (a === undefined || a === '') continue;
         if (q.ref.conflict) {
-          const { type, field } = q.ref.conflict;
-          ev = ev.map((e) => (e.type === type && e.values[field] !== undefined && String(e.values[field]).toLowerCase() !== String(a).toLowerCase() && !(typeof a === 'number' && typeof e.values[field] === 'number' && Math.abs((e.values[field] as number) - a) <= 0.05 * Math.abs(a)) ? { ...e, status: 'rejected' as const } : e));
+          ev = settle(ev, q, a);
           log(`${q.text.replace('The documents disagree on: ', '')}: ${a}.`, 'decide');
         }
         if (q.ref.gap === 'profile' && typeof a === 'string') {
@@ -215,6 +228,11 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       gaps = findGaps(ev, gaps.map((g) => { const a = ans[`gap:${g.id}`]; return a !== undefined && a !== '' && g.id !== 'profile' ? { ...g, status: 'answered' as const, answer: a } : g; }), hasPlan || hasItems);
       set({ evidence: ev });
     } else log('Nothing blocks the model: no questions needed.', 'ok');
+    // what was read with little certainty and is used: listed to be checked (levels were asked; notes and unused graphs are not in the model)
+    const doubt = S.evidence.filter((e) => e.status === 'accepted' && e.source.how === 'ai' && e.confidence < 0.6 && !['note', 'tank', 'reservoir'].includes(e.type));
+    const firm = S.evidence.some((e) => e.type === 'profilePoint' && e.source.how !== 'ai'), pts = firm ? [] : doubt.filter((e) => e.type === 'profilePoint');
+    if (pts.length) S.assumptions.push({ what: 'Long section', value: `${pts.length} points`, why: 'Read from a graph with low confidence; check them on the page.', confidence: 'low' });
+    for (const e of doubt.filter((x) => x.type !== 'profilePoint')) S.assumptions.push({ what: `${e.label ?? e.type} (${docName(e.source.doc)}${e.source.page ? ` p${e.source.page}` : ''})`, value: Object.entries(e.values).map(([k, v]) => `${k} ${v}`).join(', '), why: 'Read with low confidence; check it on the page.', confidence: 'low' });
     // everything still open with a typical value is assumed
     gaps = gaps.map((g) => (g.status === 'open' && g.typical !== undefined ? { ...g, status: 'assumed' as const } : g));
     for (const g of gaps.filter((x) => x.status === 'assumed')) S.assumptions.push({ what: g.question, value: `${g.typical}${g.unit && typeof g.typical === 'number' ? ` ${g.unit}` : ''}`, why: `Not in the documents: a typical value. ${g.why}`, confidence: 'medium' });

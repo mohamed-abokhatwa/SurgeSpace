@@ -201,6 +201,24 @@ Agreed with the owner ("do all the new 13 points and the previous 4"). Version s
   report, compare protection, use the design).
 - Known limits: unit costs are indicative defaults; cause texts are in English in the Arabic interface.
 
+## 1k. Real projects by themselves (23–24 Dec 2026, branch `v3-program`)
+
+After the test on a real project (three surveyed lines, 47 km). Version still **3.1.0**, nothing released.
+
+- **Reading (no AI):** `app/intake.ts` `ruleEvidence(doc)` → `sheetEvidence` (all sheets), `sectionEvidence` (`app/longSection.ts`: rows of the
+  table under a CAD profile), `textFacts` (`app/textFacts.ts`). `app/dwg.ts`: own DWG reader written from the published format (2000,
+  2004, 2010–2018; 2007 is refused with advice); returns a small DXF. `app/stations.ts`. Do not bundle GPL DWG libraries.
+- **Lines:** `surveyLines` (one line in two documents → `LineCheck`; a stretch in the middle of a line replaces it), `app/lines.ts`
+  `linkLines`, `buildLines`. Points the AI reads off graphs are ignored when a table or drawing gives the lines.
+- **Questions:** `Gap.hint` (level read from a graph), `Question.settled` (nearly all sources agree), `samePlace` compares names by consonants.
+- **Model databases:** `app/sqliteRead.ts` (read-only SQLite), `app/modelDb.ts` (`.wtg.sqlite`, feet → SI); Import dialog.
+- **Engine:** `series.ts`, `drain.ts`, dipping tube and `topInlet` in `transient.ts`, `result.balance`. `gate/isOpen` of an air pocket is decided once
+  a step: solving and book-keeping must agree. Short pipes add `softS` storage to their end nodes.
+- **Protection:** branches `dipTube`, `proposed`; `studyFinish` enlarges tanks until `check` holds; `autopilot/quality.ts` lists the checks of
+  the calculation; `ui/BeforeAfter.tsx` is the figure of Protect and the Autopilot.
+- **Tests:** `documents`, `realline` (unit); `real-autopilot.mjs` runs a folder of real documents for a person to judge, `CLAUDE=1` answers the app's
+  AI requests through the developer's own Claude command-line sign-in (no key), `REPLAY=` repeats an earlier run. Client files are never committed.
+
 ## 1g. Interface redesign (4 Dec 2026)
 Agreed after a review of the look ("not professional enough, not simple"): workflow stages, calm chrome, the drawing
 first. Mockup first (Design canvas "SurgeSpace 4 interface"), then built:

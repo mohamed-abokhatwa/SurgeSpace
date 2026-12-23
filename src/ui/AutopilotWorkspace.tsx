@@ -1,6 +1,7 @@
 // Autopilot: the engineer drops the documents and describes the system in any language; the app reads them, asks
 // only what blocks the model, builds and verifies it, runs every credible case, designs and ranks the protection,
 // and writes the report in the language of the description. The engineer watches, answers, and judges the result.
+import { BeforeAfter, lineEnds } from './BeforeAfter';
 import { studyQuality } from '../app/autopilot/quality';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
@@ -267,6 +268,7 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
   const st = S.study!, best = st.best;
   const cur = rates.currency;
   const baseOf = useMemo(() => new Map(st.base.map((r) => [r.id, r])), [st]);
+  const figRoute = useMemo((): [string, string] | null => { const n = S.built?.net, from = n?.pumps[0]?.to ?? n?.nodes.find((x) => x.kind === 'reservoir')?.id, to = n && from ? lineEnds(n, from)[0] : undefined; return from && to ? [from, to] : null; }, [S.built]);
   const [showRates, setShowRates] = useState(false);
   const cell = (r?: ScenarioResult) => (r ? <><span className={r.pass ? 'pass' : 'fail'}>{tr(r.pass ? 'pass' : 'fail')}</span> <span className="small muted">{f1(r.maxP)} / {f1(r.minP)} m</span></> : '–');
   return (
@@ -292,9 +294,11 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
 
       <section>
         <h3>{tr('Cases')} <span className="small muted">{tr('highest / lowest pressure head')}</span></h3>
-        <table className="tbl ap-tbl"><thead><tr><th>{tr('Case')}</th><th>{tr('Without new protection')}</th><th>{tr(best?.id === 'none' ? 'As built' : 'With the recommendation')}</th></tr></thead>
+        <table className="tbl ap-tbl"><thead><tr><th>{tr('Case')}</th><th style={{ minWidth: 165 }}>{tr('Without new protection')}</th><th style={{ minWidth: 165 }}>{tr(best?.id === 'none' ? 'As built' : 'With the recommendation')}</th></tr></thead>
           <tbody>{(S.scenarios ?? []).map((sc) => <tr key={sc.id}><td>{sc.governing && <span className="pill small">{tr('governing')}</span>} {sc.name}<div className="small muted">{sc.why}</div></td><td>{cell(baseOf.get(sc.id))}</td><td>{cell(best?.results.find((r) => r.id === sc.id))}</td></tr>)}</tbody></table>
       </section>
+
+      {best && best.id !== 'none' && S.built && figRoute && <section className="ap-fig"><BeforeAfter net={S.built.net} after={best.net} before={st.base} results={best.results} route={figRoute} /></section>}
 
       <section>
         <h3>{tr('Options compared')}</h3>

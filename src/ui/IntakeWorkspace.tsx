@@ -3,7 +3,7 @@
 // built, checked against the documents, and protected (air valve plan tested in surge runs, air vessel sizing).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
-import { buildBasis, buildFromBasis, chainageAt, findGaps, lineChainage, newId, planDocs, readDocument, ruleEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc, type VerifyItem } from '../app/intake';
+import { buildBasis, buildFromBasis, chainageAt, findGaps, lineChainage, newId, notSaid, planDocs, readDocument, ruleEvidence, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc, type VerifyItem } from '../app/intake';
 import type { AirValvePlanItem } from '../app/airValvePlan';
 import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../app/planNetwork';
 import type { VesselSizing } from '../engine/analysis';
@@ -96,7 +96,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
         } else { setBusy(`${tr('AI is reading')} ${d.name}`); results.push(d.kind === 'sheet' ? await extractSheet(cfg, d, ac.signal) : d.kind === 'dxf' ? await extractDxf(cfg, d, ac.signal) : await extractText(cfg, d, ac.signal)); }
         const items = results.flatMap((r) => r.items);
         found += items.length;
-        setSession((s) => ({ ...s, evidence: [...s.evidence.filter((e) => !(e.source.doc === d.id && e.source.how === 'ai')), ...items], read: { ...s.read, [d.id]: true }, summaries: { ...s.summaries, [d.id]: results.map((r, k) => (results.length > 1 ? `p${k + 1}: ${r.summary}` : r.summary)).filter(Boolean).join(' · ') } }));
+        setSession((s) => ({ ...s, evidence: [...s.evidence.filter((e) => e.source.doc !== d.id), ...notSaid(s.evidence.filter((e) => e.source.doc === d.id && e.source.how !== 'ai'), items), ...items], read: { ...s.read, [d.id]: true }, summaries: { ...s.summaries, [d.id]: results.map((r, k) => (results.length > 1 ? `p${k + 1}: ${r.summary}` : r.summary)).filter(Boolean).join(' · ') } }));
       }
       if (found) setStage('review');
     } catch (e) { if (!ac.signal.aborted) setErr((e as Error).message); }
@@ -106,7 +106,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
   // ── gaps follow the evidence ──
   const fewProfile = S.evidence.filter((e) => e.type === 'profilePoint' && e.status !== 'rejected').length < 2;
   const hasPlan = fewProfile && planDocs(S.docs, S.evidence).length > 0;
-  const hasItems = S.evidence.some((e) => e.status !== 'rejected' && e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
+  const hasItems = fewProfile && S.evidence.some((e) => e.status !== 'rejected' && e.type === 'pipe' && e.values.from !== undefined && e.values.to !== undefined);
   useEffect(() => { setSession((s) => ({ ...s, gaps: findGaps(s.evidence, s.gaps, hasPlan || hasItems) })); }, [S.evidence, hasPlan, hasItems, setSession]);
   const mode: 'line' | 'network' | 'items' = S.mode ?? (hasPlan && fewProfile ? 'network' : hasItems && fewProfile ? 'items' : 'line');
   const openCritical = S.gaps.filter((g) => g.critical && g.status === 'open');

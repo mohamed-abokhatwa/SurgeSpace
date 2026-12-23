@@ -388,7 +388,7 @@ export default function App() {
     const tick = (now: number) => {
       const adv = (((now - last) / 1000) * speed) / frameDt;
       last = now;
-      setFramePos((f) => { const nf = f + adv; if (nf >= fEnd) { setPlaying(false); return T.length - 1; } return nf; });
+      setFramePos((f) => { const nf = f + adv; if (nf >= fEnd) { setPlaying(false); return fEnd; } return nf; });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -564,7 +564,7 @@ export default function App() {
   const live = mode === 'surge' || mode === 'pressure';
   const togglePlay = useCallback(() => {
     if (!result) return;
-    if (framePos >= result.times.length - 1) setFramePos(0);
+    if (framePos >= fEnd) setFramePos(0);
     if (mode !== 'surge' && mode !== 'pressure') setMode('surge');
     setPlaying((p) => !p);
   }, [result, framePos, mode]);

@@ -44,6 +44,8 @@ export interface Gap {
   status: 'open' | 'answered' | 'assumed';
   answer?: number | string;
   critical?: boolean;
+  /** A value read with little certainty (a graph, a sketch): offered with the question. */
+  hint?: number;
 }
 
 let seq = 0;
@@ -273,6 +275,11 @@ export function ruleEvidence(doc: IntakeDoc): { items: Evidence[]; summary: stri
   const items = textFacts(doc, () => newId());
   return { items, summary: items.length ? `${items.length} stated value${items.length > 1 ? 's' : ''} read from the text (${items.map((e) => e.label).slice(0, 6).join('; ')}${items.length > 6 ? '…' : ''})` : '' };
 }
+/** Values read by rule that the AI did not state as well: one document is not counted twice. */
+export function notSaid(rules: Evidence[], ai: Evidence[]): Evidence[] {
+  const said = new Set(ai.flatMap((e) => Object.keys(e.values).map((k) => `${e.type}.${k}`)));
+  return rules.filter((e) => !Object.keys(e.values).some((k) => said.has(`${e.type}.${k}`)));
+}
 /** A drawing is a plan to build a network from only when no long section was read from it. */
 export const planDocs = (docs: IntakeDoc[], ev: Evidence[]) => docs.filter((d) => d.kind === 'dxf' && (d.dxf?.layers.length ?? 0) > 0 && !ev.some((e) => e.source.doc === d.id && e.type === 'profilePoint'));
 
@@ -345,6 +352,7 @@ export function parseRecorded(args: unknown, src: { doc: string; page?: number }
       const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, ''));
       values[String(f.name).trim()] = Number.isFinite(n) && String(raw).trim() !== '' && !/^[a-z]/i.test(String(raw)) ? n : String(raw ?? '');
     }
+    if (it.type === 'pump' && Number(values.duty_count) > 0) values.count = values.duty_count; // pumps running, not pumps installed
     const box = Array.isArray(it.box) && it.box.length === 4 && it.box.every((v) => Number.isFinite(v)) ? (it.box.map((v) => Math.max(0, Math.min(1, v))) as [number, number, number, number]) : undefined;
     items.push({ id: newId(), type: it.type as EvType, label: it.label, values, source: { ...src, box, how: 'ai' }, confidence: Math.max(0, Math.min(1, Number(it.confidence ?? 0.6))), status: 'proposed' });
   }
@@ -363,6 +371,15 @@ const acc = (ev: Evidence[]) => ev.filter((e) => e.status !== 'rejected');
 const first = (ev: Evidence[], t: EvType, k: string) => { for (const e of acc(ev)) if (e.type === t && e.values[k] !== undefined && e.values[k] !== '') return e.values[k]; return undefined; };
 /** `plan`: a plan drawing (DXF) is there, so the network can come from it: the long section, levels and flow are
  *  then not needed (the ends are set as sources and demands on the plan). */
+const levelOf = (e: Evidence) => Number(e.values.level_m ?? e.values.max_level_m ?? e.values.min_level_m ?? NaN);
+/** One place is written in many ways (Al Hasw, Alhasu; Thameria, Al Thamrya): compared by its consonants. */
+const bones = (s: string) => s.toLowerCase().normalize('NFKD').replace(/\b(al|el|the|tank|reservoir|line|pipeline|end|delivery|wtp)\b/g, ' ').replace(/^\s*al(?=[a-z]{3})/, '').replace(/[^a-z\u0600-\u06ff]/g, '').replace(/[aeiouyw]/g, '').replace(/(.)\1+/g, '$1');
+const samePlace = (a: string, b: string) => { const x = bones(a), y = bones(b); return (x.length > 1 && x === y) || (a.trim().length > 2 && b.toLowerCase().includes(a.toLowerCase())); };
+/** The level of the tank at the end of a line, from the most certain document that gives one. */
+function endLevelOf(ev: Evidence[], place: string): Evidence | undefined {
+  return acc(ev).filter((e) => (e.type === 'tank' || e.type === 'reservoir') && Number.isFinite(levelOf(e)) && [e.values.name, e.values.line, e.label].some((n) => n !== undefined && samePlace(place, String(n)))).sort((a, b) => b.confidence - a.confidence)[0];
+}
+const SURE = 0.6;
 export function findGaps(ev: Evidence[], prev: Gap[] = [], plan = false): Gap[] {
   const keep = new Map(prev.map((g) => [g.id, g]));
   const { linked, error: lineError } = surveyLines(ev), many = (linked?.length ?? 0) > 0 && !plan;
@@ -376,12 +393,14 @@ export function findGaps(ev: Evidence[], prev: Gap[] = [], plan = false): Gap[] 
   if (first(ev, 'pipe', 'class_m') === undefined && first(ev, 'pipe', 'class_bar') === undefined && first(ev, 'pipe', 'class') === undefined) add({ id: 'class', question: 'Pipe pressure class', why: 'The highest pressure allowed in the checks.', unit: 'bar (PN)', typical: 16 });
   const flow = first(ev, 'design', 'design_flow_lps') ?? first(ev, 'pump', 'duty_flow_lps');
   if (flow === undefined) add({ id: 'flow', question: 'Design flow', why: 'The steady flow the surge starts from.', unit: 'L/s', critical: true });
-  const levels = acc(ev).filter((e) => e.type === 'reservoir' || e.type === 'tank');
+  // a tank without its level, or with one only guessed from a graph, does not answer the question
+  const levels = acc(ev).filter((e) => (e.type === 'reservoir' || e.type === 'tank') && Number.isFinite(levelOf(e)) && e.confidence >= SURE);
   if (levels.length < 1) add({ id: 'startLevel', question: pumped ? 'Sump (suction) water level' : 'Upstream reservoir water level', why: 'The fixed head at the start of the line.', unit: 'm', critical: true });
   if (lineError) add({ id: 'lines', question: 'How the lines join', why: lineError, critical: true });
   if (many) {
     const kids = new Set(linked!.map((l) => l.from));
-    for (const l of linked!.filter((x) => !kids.has(x.to))) if (!levels.some((e) => String(e.values.line ?? e.values.name ?? '').toLowerCase().includes(l.to.toLowerCase()))) add({ id: `end:${l.to}`, question: `${l.to}: level where the pipe discharges into the tank`, why: `The line ends at a pipe level of ${l.points[l.points.length - 1].z.toFixed(2)} m. Give the inlet level (or the water level, if the inlet is under water).`, unit: 'm', critical: true });
+    if (!levels.some((e) => !linked!.some((l) => samePlace(l.to, String(e.values.name ?? e.values.line ?? e.label ?? '')))) && !out.some((g) => g.id === 'startLevel')) add({ id: 'startLevel', question: pumped ? 'Sump (suction) water level' : 'Upstream reservoir water level', why: 'The fixed head at the start of the line.', unit: 'm', critical: true });
+    for (const l of linked!.filter((x) => !kids.has(x.to))) { const e = endLevelOf(ev, l.to); if (e && e.confidence >= SURE) continue; add({ id: `end:${l.to}`, question: `${l.to}: level where the pipe discharges into the tank`, why: `The line ends at a pipe level of ${l.points[l.points.length - 1].z.toFixed(2)} m. Give the inlet level (or the water level, if the inlet is under water).${e ? ` About ${levelOf(e)} m was read from a graph${e.source.page ? ` on page ${e.source.page}` : ''}: correct it if you know better.` : ''}`, unit: 'm', critical: true, ...(e ? { hint: levelOf(e) } : {}) }); }
   } else if (levels.length < 2) add({ id: 'endLevel', question: pumped ? 'Delivery tank water level' : 'Downstream reservoir water level', why: 'The fixed head at the end of the line.', unit: 'm', critical: true });
   if (pumped) {
     if (first(ev, 'pump', 'count') === undefined) add({ id: 'pumps', question: 'Number of duty pumps', why: 'All duty pumps trip together on power failure.', typical: 1 });
@@ -400,18 +419,20 @@ export interface BuildBasis { /** What the documents say about each other. */ ch
 
 /** The surveyed lines in the evidence, joined end to start. One plain short section stays with the simple builder. */
 export function surveyLines(ev: Evidence[]): { linked?: LinkedLine[]; error?: string; checks: LineCheck[] } {
-  const checks: LineCheck[] = [], tables = new Set<string>();
+  const checks: LineCheck[] = [], tables = new Set<string>(), firm = new Set<string>();
   const by = new Map<string, SurveyLine>();
   const at = (e: Evidence) => { const k = String(e.values.line ?? ''); return by.get(k) ?? by.set(k, { name: k || 'Start to end', points: [], airValves: [], washouts: [] }).get(k)!; };
   for (const e of acc(ev)) {
     const ch = Number(e.values.chainage_m);
     if (!Number.isFinite(ch)) continue;
-    if (e.type === 'profilePoint') { const z = Number(e.values.level_m ?? e.values.ground_m); if (Number.isFinite(z)) { if (e.source.how !== 'cad') tables.add(String(e.values.line ?? '') || 'Start to end'); at(e).points.push({ ch, z, ...(Number(e.values.diameter_mm) > 0 ? { dn: Number(e.values.diameter_mm) } : {}) }); } }
+    if (e.type === 'profilePoint') { const z = Number(e.values.level_m ?? e.values.ground_m); if (Number.isFinite(z)) { const nm = String(e.values.line ?? '') || 'Start to end'; if (e.source.how !== 'ai') firm.add(nm); if (e.source.how !== 'cad' && e.source.how !== 'ai') tables.add(nm); at(e).points.push({ ch, z, ...(Number(e.values.diameter_mm) > 0 ? { dn: Number(e.values.diameter_mm) } : {}) }); } }
     else if (e.type === 'airValve' && e.values.line !== undefined) at(e).airValves.push({ ch, ...(Number(e.values.diameter_mm) > 0 ? { dn: Number(e.values.diameter_mm) } : {}), ...(Number(e.values.level_m) > 0 ? { z: Number(e.values.level_m) } : {}) });
     else if (e.type === 'washout' && e.values.line !== undefined) at(e).washouts.push(ch);
   }
   let lines = [...by.values()].filter((l) => l.points.length >= 2);
   for (const l of lines) { l.points.sort((a, b) => a.ch - b.ch); l.points = l.points.filter((p, i) => !i || p.ch - l.points[i - 1].ch > 0.5); }
+  // points read off a graph do not stand beside a table or a drawing of the same project
+  const read = lines.filter((l) => !firm.has(l.name)); if (firm.size && read.length < lines.length) lines = lines.filter((l) => firm.has(l.name));
   // a line shown in more than one document is built once, from the table when there is one; the others check it
   const kept: SurveyLine[] = [];
   for (const l of [...lines].sort((a, b) => Number(tables.has(b.name)) - Number(tables.has(a.name)) || b.points.length - a.points.length)) {
@@ -455,7 +476,8 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
   for (const p of prof) if (!profile.length || p[0] - profile[profile.length - 1][0] > 0.5) profile.push(p);
   if (profile.length) { const src = acc(ev).find((e) => e.type === 'profilePoint')!; trace.push({ what: 'Long section', value: `${profile.length} points, CH ${profile[0][0]}–${profile[profile.length - 1][0]} m`, from: name(src) }); }
   const pumped = acc(ev).some((e) => e.type === 'pump' || e.type === 'pumpCurvePoint');
-  const levels = acc(ev).filter((e) => (e.type === 'reservoir' || e.type === 'tank') && Number.isFinite(N(e.values.level_m ?? e.values.max_level_m ?? e.values.min_level_m)));
+  const { linked, checks } = surveyLines(ev);
+  const levels = acc(ev).filter((e) => (e.type === 'reservoir' || e.type === 'tank') && Number.isFinite(levelOf(e)) && e.confidence >= SURE && !(linked && linked.length > 1 && linked.some((l) => samePlace(l.to, String(e.values.name ?? e.values.line ?? e.label ?? '')))));
   const lv = (e: Evidence) => N(e.values.level_m ?? e.values.max_level_m ?? e.values.min_level_m);
   // the source is the one nearest the start of the line (by chainage, else the lowest when pumped / highest by gravity)
   const byCh = levels.filter((e) => Number.isFinite(N(e.values.chainage_m))).sort((a, b) => N(a.values.chainage_m) - N(b.values.chainage_m));
@@ -464,7 +486,6 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
   let startLevel: number, endLevel: number;
   if (start) { startLevel = lv(start); trace.push({ what: 'Start water level', value: `${startLevel} m`, from: name(start) }); } else { const g = gaps.find((x) => x.id === 'startLevel'); const v = gapValue(g); startLevel = Number(v ?? (profile[0]?.[1] ?? 0) + (pumped ? 2 : 10)); trace.push({ what: 'Start water level', value: `${startLevel} m`, from: v !== undefined ? 'entered by the engineer' : 'assumed (default)' }); }
   if (end) { endLevel = lv(end); trace.push({ what: 'End water level', value: `${endLevel} m`, from: name(end) }); } else { const g = gaps.find((x) => x.id === 'endLevel'); const v = gapValue(g); endLevel = Number(v ?? (profile[profile.length - 1]?.[1] ?? 0) + 2); trace.push({ what: 'End water level', value: `${endLevel} m`, from: v !== undefined ? 'entered by the engineer' : 'assumed (default)' }); }
-  const { linked, checks } = surveyLines(ev);
   const diameterMm = pick('Internal diameter', 'pipe', ['diameter_mm'], 'diameter', N, linked?.flatMap((l) => l.points).reduce((m, p) => Math.max(m, p.dn ?? 0), 0) || 300, ' mm');
   const material = pick('Material', 'pipe', ['material'], 'material', String, 'Ductile iron');
   let classNote = '';
@@ -527,7 +548,7 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
     endLevels = {};
     const kids = new Set(linked.map((l) => l.from));
     for (const l of linked.filter((x) => !kids.has(x.to))) {
-      const g = gapValue(gaps.find((x) => x.id === `end:${l.to}`)), e = levels.find((x) => String(x.values.line ?? x.values.name ?? '').toLowerCase().includes(l.to.toLowerCase())) ?? (linked.length === 1 ? end : undefined);
+      const g = gapValue(gaps.find((x) => x.id === `end:${l.to}`)), e = g !== undefined ? undefined : endLevelOf(ev, l.to) ?? (linked.length === 1 ? end : undefined);
       const v = e ? lv(e) : Number(g ?? (linked.length === 1 ? endLevel : NaN));
       if (Number.isFinite(v)) { endLevels[l.to] = v; trace.push({ what: `${l.to}: discharge level`, value: `${v} m`, from: e ? name(e) : 'entered by the engineer' }); }
     }

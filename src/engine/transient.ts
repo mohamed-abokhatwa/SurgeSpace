@@ -252,6 +252,11 @@ export function runTransient(net: Network, opt: RunOptions = {}): TransientResul
   if (net.settings.accuracy === 'fine' && !opt.exact) opt = { ...opt, exact: true };
   // surveyed lines often come as hundreds of short pipes in series: calculated as the long pipes they are
   const joined = opt.exact || opt.fixedDt ? null : joinSeries(net);
+  if (joined && opt.onProgress) { // progress by the points of the model as drawn; those inside a joined pipe have no value until the end
+    const at = new Map(net.nodes.map((n, i) => [n.id, i])), to = joined.net.nodes.map((n) => at.get(n.id)!), tell = opt.onProgress;
+    const wide = (v?: Float32Array) => { if (!v) return v; const o = new Float32Array(net.nodes.length).fill(NaN); to.forEach((i, k) => { o[i] = v[k]; }); return o; };
+    opt = { ...opt, onProgress: (p) => tell({ ...p, nodeMax: wide(p.nodeMax), nodeMin: wide(p.nodeMin) } as RunProgress) };
+  }
   if (joined) return spreadSeries(net, joined, runWave(joined.net, opt.steady ? { ...opt, steady: undefined } : opt), !opt.noCavitation);
   return runWave(net, opt);
 }

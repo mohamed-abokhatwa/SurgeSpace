@@ -1,34 +1,20 @@
 // Protect: every sensible kind of protection designed, tested against every standard case, costed and compared.
 // Pick a card to see it against the unprotected line; one click puts it in the model.
 import { useMemo, useState, type ReactNode } from 'react';
-import type { CaseEnvelope, Scenario, ScenarioResult } from '../app/autopilot/scenarios';
+import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 import type { ProtectionOption, ProtectionStudy } from '../app/autopilot/protect';
 import type { Rates } from '../app/autopilot/rates';
-import { HB, HV, type Network } from '../engine/types';
+import type { Network } from '../engine/types';
 import { drainsAfterStop, drainText } from '../engine/drain';
-import { fmtQ, unitOf, useUnits } from '../app/units';
+import { fmtQ, useUnits } from '../app/units';
 import { tr } from '../app/i18n';
-import { Chart, Fill, type Series } from './Chart';
-import { findPath } from './util';
+import { BeforeAfter } from './BeforeAfter';
 import { RatesEditor } from './RatesEditor';
 
 export interface StudyState { net: Network; scenarios: Scenario[]; base: ScenarioResult[]; options: ProtectionOption[]; message: string; done?: ProtectionStudy; error?: string }
 
 const money = (x: number, cur: string) => (x >= 1e6 ? `${cur} ${(x / 1e6).toFixed(2)} M` : x >= 1000 ? `${cur} ${Math.round(x / 1000)}k` : x > 0 ? `${cur} ${Math.round(x)}` : tr('No cost'));
 
-/** The envelope of a case along the route of the drawing. */
-function along(net: Network, env: CaseEnvelope[] | undefined, a: string, b: string) {
-  const path = env && findPath(net, a, b); if (!path) return null;
-  const o = { ch: [] as number[], z: [] as number[], max: [] as number[], min: [] as number[], steady: [] as number[] };
-  let c = 0;
-  for (const h of path) {
-    if (h.kind !== 'pipe') continue;
-    const e = env.find((x) => x.id === h.id), L = net.pipes.find((p) => p.id === h.id)!.length;
-    if (e) { const k = e.s.map((_, i) => i); if (h.reversed) k.reverse(); for (const i of k) { o.ch.push(c + (h.reversed ? L - e.s[i] : e.s[i])); o.z.push(e.z[i]); o.max.push(e.hMax[i]); o.min.push(e.hMin[i]); o.steady.push(e.hSteady[i]); } }
-    c += L;
-  }
-  return o.ch.length > 1 ? o : null;
-}
 const worst = (rs: ScenarioResult[]) => ({ min: Math.min(...rs.map((r) => r.minP)), max: Math.max(...rs.map((r) => r.maxP)), ratio: Math.max(...rs.map((r) => r.maxRatio)), fails: rs.filter((r) => !r.pass).length });
 
 export function ProtectView({ net, study, stale, running, route, rates, setRates, locked, onStart, onStop, onApply, onCase, manual }: {
@@ -44,26 +30,6 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
   const cur = list.find((o) => o.id === pick) ?? study?.done?.best ?? list[0] ?? null;
   const b0 = study?.base.length ? worst(study.base) : null;
   const drains = useMemo(() => { try { return drainsAfterStop(net); } catch { return []; } }, [net]);
-  const chart = useMemo(() => {
-    if (!study || !cur) return null;
-    const g = cur.results.find((r) => r.env), before = study.base.find((r) => r.env);
-    const A = along(cur.net, g?.env, route[0], route[1]), B = along(study.net, before?.env, route[0], route[1]);
-    if (!A || !B) return null;
-    return { A, B, name: g?.name ?? before?.name ?? '' };
-  }, [study, cur, route]);
-  const { f: fL, u: uL } = unitOf('length', units), { f: fH, u: uH } = unitOf('pressureHead', units);
-  const series: Series[] = chart ? (() => {
-    const p = (d: typeof chart.A, k: 'max' | 'min') => d[k].map((v, i) => (v - d.z[i]) * fH), x = (d: typeof chart.A) => d.ch.map((c) => c * fL), L = [0, Math.max(...chart.A.ch) * fL], flat = (v: number) => [v * fH, v * fH];
-    return [
-      { name: tr('Highest, unprotected'), color: '#94a3b8', x: x(chart.B), y: p(chart.B, 'max'), width: 1.6, dash: '5 4' },
-      { name: tr('Lowest, unprotected'), color: '#94a3b8', x: x(chart.B), y: p(chart.B, 'min'), width: 1.6, dash: '5 4' },
-      { name: tr('Highest, protected'), color: '#e11d48', x: x(chart.A), y: p(chart.A, 'max'), width: 2.4 },
-      { name: tr('Lowest, protected'), color: '#2563eb', x: x(chart.A), y: p(chart.A, 'min'), width: 2.4 },
-      { name: tr('Limit'), tag: tr('lowest allowed'), color: '#dc2626', x: L, y: flat(net.settings.minPressure), width: 1.3, dash: '8 4', hideInLegend: true },
-      { name: tr('Vapour'), tag: tr('vapour pressure'), color: '#dc2626', x: L, y: flat(HV - HB), width: 1.2, dash: '3 4', hideInLegend: true },
-    ];
-  })() : [];
-
   if (!study) return (
     <div className="pv-start">
       <div>
@@ -105,8 +71,7 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
           {drains.map((d) => <p className="pv-note" key={d.high.where}>{drainText(d)}</p>)}
           <div className="pv-title"><div><h3>{cur.name}</h3><p>{cur.description}</p></div>
             <div className="pv-act"><button className="btn primary" disabled={running || stale} onClick={() => onApply(cur)}>{tr('Use this design')}</button><button className="btn" disabled={running || stale} onClick={() => onCase(cur)} title={tr('Keeps the present model and adds this design as a new case')}>{tr('Add as a case')}</button></div></div>
-          <div className="pv-chart"><div className="pv-cap">{tr('Pressure along the line')}{chart ? ` · ${chart.name}` : ''}</div>
-            {chart ? <Fill>{(h) => <Chart series={series} height={h} xLabel={`${tr('Distance')} (${uL})`} yLabel={`${tr('Pressure')} (${uH})`} yUnit={uH} xUnit={uL} />}</Fill> : <div className="empty">{tr('No route between the two ends to draw.')}</div>}</div>
+          <BeforeAfter net={study.net} after={cur.net} before={study.base} results={cur.results} route={route} />
           <div className="pv-tables">
             <table className="grid"><thead><tr><th>{tr('What it needs')}</th><th>{tr('Size')}</th><th className="num">{tr('Cost')}</th></tr></thead><tbody>
               {cur.items.slice(0, 12).map((i, k) => <tr key={k}><td>{i.what}</td><td>{i.qty}</td><td className="num">{money(i.cost, rates.currency)}</td></tr>)}
