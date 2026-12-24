@@ -164,7 +164,9 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     return { V: hi, gf, minP: hiRes.minP, ratio: hiRes.ratio, lo };
   };
   // the length this system needs with a vessel in place, whatever run length the model has
-  settled = true; evaluate(15, 0.5); settled = false; tried.length = 0; runLen = Math.min(runLen, Math.max(net.settings.duration, 900));
+  // (no longer than about two seconds of computing a trial: the size found is checked, and grown, on full runs)
+  const t0 = performance.now(); settled = true; evaluate(15, 0.5); settled = false; tried.length = 0;
+  runLen = Math.max(net.settings.duration, Math.min(runLen, 900, (runLen * 2000) / Math.max(performance.now() - t0, 1)));
   onProgress?.('Initial gas 50 %…');
   let b50 = search(0.5, 0.2, 5);
   // none at 50 %: a gas-rich vessel may pass where the water empties (or the reverse), so search the others in full —
