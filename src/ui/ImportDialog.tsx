@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { buildFromProfile, importDxf, importTables, parseTable } from '../engine/importers';
 import { parseInp } from '../engine/inp';
 import { defaultSettings, type Network } from '../engine/types';
+import type { DbMoment } from '../app/modelDb';
 import { download } from './util';
 
 type Tab = 'epanet' | 'db' | 'sheet' | 'profile' | 'dxf';
@@ -19,8 +20,18 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
   const [prof, setProf] = useState({ diameter: 600, wavespeed: 1100, roughness: 0.1, pressureClass: 160, upstream: 'pump' as 'pump' | 'reservoir', upstreamLevel: 100, downstreamLevel: 150, flow: 500, pumps: 2 });
   const [dxfOpt, setDxfOpt] = useState({ tol: 0.5, scale: 1, diameter: 300, wavespeed: 1000, layerFilter: '' });
 
-  const [db, setDb] = useState<{ data: Uint8Array; name: string; list: { id: number; label: string }[]; id: number } | null>(null); // a model file with several scenarios: which one
+  const [db, setDb] = useState<{ data: Uint8Array; name: string; list: { id: number; label: string }[]; id: number; moments: DbMoment[]; time: number } | null>(null); // a model file with several scenarios: which one
 
+  const openDb = async (id: number) => { if (!db) return; try { const { importModelDb } = await import('../app/modelDb'), m = importModelDb(db.data, db.name, { scenario: id }); setDb({ ...db, id, moments: m.moments, time: m.time }); } catch (e) { fail(e); } };
+  const take = async (all: boolean) => {
+    if (!db) return;
+    try {
+      const { importModelDb } = await import('../app/modelDb'), at = (time: number) => importModelDb(db.data, db.name, { scenario: db.id, time }), m = at(db.time);
+      if (!all) { onImport(m.network, m.notes); return; }
+      const cases = db.moments.map((q, k) => ({ id: `moment-${k}`, name: `${q.label} (${(q.time / 3600).toFixed(q.time % 3600 ? 1 : 0)} h)`, model: q.time === db.time ? m.network : at(q.time).network }));
+      const on = Math.max(0, db.moments.findIndex((q) => q.time === db.time)); onImport({ ...cases[on].model, cases, activeCase: cases[on].id } as Network, m.notes);
+    } catch (e) { fail(e); }
+  };
   const fail = (e: unknown) => setErr((e as Error).message);
   const readFile = (accept: string, cb: (f: File) => void) => {
     const i = document.createElement('input');
@@ -74,11 +85,16 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
         {tab === 'db' && (
           <div>
             <p className="small muted">Open the database a WaterGEMS, WaterCAD or other Bentley water model keeps next to its project file: <span className="mono">name.wtg.sqlite</span>. Pipes with their wave speeds, pumps with curve and inertia, valves, air valves, tanks and surge vessels (dipping-tube tanks too), levels and coordinates are read. Nothing is changed in the file.</p>
-            <button className={`btn ${db ? '' : 'primary'}`} onClick={() => readFile('.sqlite,.db', (f) => void (async () => { try { setDb(null); const data = new Uint8Array(await f.arrayBuffer()), name = f.name.replace(/\.wtg\.sqlite$|\.\w+$/i, ''), { importModelDb } = await import('../app/modelDb'), m = importModelDb(data, name); if (m.scenarios.length < 2) onImport(m.network, m.notes); else setDb({ data, name, list: m.scenarios, id: m.scenario }); } catch (e) { fail(e); } })())}>{db ? 'Choose another file' : 'Choose .sqlite file'}</button>
+            <button className={`btn ${db ? '' : 'primary'}`} onClick={() => readFile('.sqlite,.db', (f) => void (async () => { try { setDb(null); const data = new Uint8Array(await f.arrayBuffer()), name = f.name.replace(/\.wtg\.sqlite$|\.\w+$/i, ''), { importModelDb } = await import('../app/modelDb'), m = importModelDb(data, name); if (m.scenarios.length < 2 && m.moments.length < 2) onImport(m.network, m.notes); else setDb({ data, name, list: m.scenarios, id: m.scenario, moments: m.moments, time: m.time }); } catch (e) { fail(e); } })())}>{db ? 'Choose another file' : 'Choose .sqlite file'}</button>
             {db && <div style={{ marginTop: 12 }}>
-              <label className="field"><span>{db.name} holds {db.list.length} scenarios. Open</span>
-                <select autoFocus value={db.id} onChange={(e) => setDb({ ...db, id: +e.target.value })}>{db.list.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
-              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => void (async () => { try { const { importModelDb } = await import('../app/modelDb'), m = importModelDb(db.data, db.name, { scenario: db.id }); onImport(m.network, m.notes); } catch (e) { fail(e); } })()}>Open this scenario</button>
+              {db.list.length > 1 && <label className="field"><span>{db.name} holds {db.list.length} scenarios. Open</span>
+                <select autoFocus value={db.id} onChange={(e) => void openDb(+e.target.value)}>{db.list.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>}
+              {db.moments.length > 1 && <label className="field" style={{ marginTop: 8 }}><span>The demands change with time (irrigation blocks, day and night). Start the surge at</span>
+                <select value={db.time} onChange={(e) => setDb({ ...db, time: +e.target.value })}>{db.moments.map((m) => <option key={m.time} value={m.time}>{(m.time / 3600).toFixed(m.time % 3600 ? 1 : 0)} h · {m.label} · {(m.flow * 1000).toFixed(0)} L/s</option>)}</select></label>}
+              <div className="row" style={{ gap: 6, marginTop: 10 }}>
+                <button className="btn primary" onClick={() => void take(false)}>Open</button>
+                {db.moments.length > 1 && db.moments.length <= 48 && <button className="btn" title="One case for each moment, to run together: which one governs is not known beforehand" onClick={() => void take(true)}>Open all {db.moments.length} moments as cases</button>}
+              </div>
             </div>}
           </div>
         )}

@@ -10,8 +10,10 @@ const N = (x: unknown) => (typeof x === 'number' ? x : Number(x ?? 0) || 0);
 const r = (x: number, d = 4) => +x.toFixed(d);
 
 export interface DbScenario { id: number; label: string }
+/** A moment at which the demands change: which patterns are open and what they take together. */
+export interface DbMoment { time: number; label: string; flow: number }
 /** `scenario`: the one to open (default: the last one made that others do not build on). */
-export function importModelDb(data: Uint8Array, name: string, o: { scenario?: number } = {}): { network: Network; notes: string[]; scenarios: DbScenario[]; scenario: number } {
+export function importModelDb(data: Uint8Array, name: string, o: { scenario?: number; /** Moment of the demand patterns, s from their start. */ time?: number } = {}): { network: Network; notes: string[]; scenarios: DbScenario[]; scenario: number; moments: DbMoment[]; time: number } {
   const db = new SqliteFile(data), notes: string[] = [];
   if (!db.has('IdahoPipe_Physical_Data') || !db.has('HMIModelingElement')) throw new Error('This database does not hold a water model.');
   // the scenario: its alternatives, each falling back to its parent
@@ -42,7 +44,14 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
 
   // ── nodes ──
   const nodes: NetNode[] = [], pipes: Pipe[] = [], pumps: Pump[] = [], valves: Valve[] = [], idOf = new Map<number, string>(), split = new Map<number, { s: string; d: string; down: number }>(), skipped = new Map<string, number>();
-  const demand = new Map<number, number>(); for (const [id, a] of list('IdahoDemandNode_Demand_DemandCollection')) demand.set(id, a.reduce((q, x) => q + N(x.DemandCollection_BaseFlow) * CFS, 0));
+  // demands follow time patterns: the surge starts from one moment, not from the sum of everything that is ever opened
+  const curve = new Map<number, [number, number][]>(), begin = new Map<number, number>();
+  if (db.has('IdahoPattern')) for (const x of db.rows('IdahoPattern')) begin.set(N(x.SupportElementID), x.IdahoPattern_PatternStartingMultiplier === null || x.IdahoPattern_PatternStartingMultiplier === undefined ? 1 : N(x.IdahoPattern_PatternStartingMultiplier));
+  if (db.has('IdahoPattern_PatternCurve')) for (const x of db.rows('IdahoPattern_PatternCurve')) { const k = N(x.SupportElementID); curve.set(k, [...(curve.get(k) ?? []), [N(x.PatternCurve_TimeFromStart), N(x.PatternCurve_Multiplier)]]); }
+  for (const c of curve.values()) c.sort((p, q) => p[0] - q[0]);
+  const factor = (k: number, t: number) => { let v = begin.get(k) ?? 1; for (const [at, m] of curve.get(k) ?? []) if (at <= t + 1e-6) v = m; return v; };
+  const draws = [...list('IdahoDemandNode_Demand_DemandCollection')].flatMap(([id, a]) => a.map((x) => ({ id, q: N(x.DemandCollection_BaseFlow) * CFS, k: N(x.DemandCollection_DemandPattern) }))), when = o.time ?? 0;
+  const demand = new Map<number, number>(); for (const d of draws) demand.set(d.id, (demand.get(d.id) ?? 0) + d.q * (d.k ? factor(d.k, when) : 1));
   const T = Object.fromEntries(['IdahoTank_Physical_Data', 'ConventionalTank_Physical_Data', 'ConventionalTank_InitialSettings_Data', 'AirValve_Hammer_Data', 'HydropneumaticTank_Hammer_Data', 'HydropneumaticTank_Physical_Data', 'SurgeTank_Hammer_Data', 'BaseDirectedNode_HMIDataSetTopology_Data', 'BaseLink_HMIDataSetTopology_Data', 'BaseLink_Physical_Data', 'IdahoPipe_Physical_Data', 'IdahoPipe_Hammer_Data', 'IdahoPipe_InitialSettings_Data', 'StandardPump_Physical_Data', 'BasePump_InitialSettings_Data', 'BasePump_Hammer_Data', 'BaseValve_Physical_Data', 'BaseValve_InitialSettings_Data', 'BaseValve_Hammer_Data', 'TCV_Hammer_Data', 'TCV_Physical_Data', 'TCV_InitialSettings_Data', 'PressureValve_InitialSettings_PressureValveSetting_ValvePressureType', 'PressureValve_InitialSettings_PressureValveSetting_ValveHGLType', 'BaseLink_HmiDataSetGeometry_Data'].map((t) => [t, table(t)])) as Record<string, Map<number, Row>>;
   const levels = list('HydropneumaticTank_Hammer_VariableLevelCurve');
   // air flow curves of the makers, stored in standard cubic feet a minute (70 °F) and psi: Nm³/h and kPa here
@@ -137,7 +146,9 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   }
   // an inactive option leaves nodes nobody uses
   if (!nodes.some((n) => n.kind === 'reservoir')) notes.push('No reservoir was found in the active part of the model.');
-  const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: 'HW', duration: 300 } };
+  const how = db.has('HammerNumericalEngine') ? db.rows('HammerNumericalEngine').map((x) => x.TransientFrictionMethod).filter((v) => v !== null && v !== undefined).map(N) : [], steadyF = how.length > 0 && how.every((v) => v === 0);
+  const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: 'HW', duration: 300, unsteadyFriction: !steadyF } };
+  if (steadyF) notes.push('The file runs with steady friction, and that was kept. It damps nothing beyond the pipe friction, so spikes come out higher: the careful choice. Unsteady friction can be switched on in Run Setup.');
   for (const { id, rule } of strokes) { // time and relative closure: the stroke still open from the moment it starts to move
     const k = Math.max(0, rule.findIndex((q, i) => i > 0 && Math.abs(q[1] - rule[0][1]) > 1e-6) - 1), t0 = rule[k][0], ev = { kind: rule[rule.length - 1][1] > rule[0][1] ? ('valveClose' as const) : ('valveOpen' as const), targets: [id], start: Math.max(0.5, r(t0, 3)), curve: rule.slice(k).map((q): [number, number] => [r(q[0] - t0, 3), r(1 - q[1], 4)]) }, end2 = rule.find((q) => q[1] === rule[rule.length - 1][1])![0];
     if (net.event.kind === 'none') net.event = ev; else net.extraEvents = [...(net.extraEvents ?? []), ev];
@@ -151,5 +162,14 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   notes.push('Pressure classes are not in the file: PN16 was put in for every pipe. Enter the real classes before the checks are used.');
   if (noWave) notes.push(`${noWave} pipes have no wave speed in the file: 1000 m/s was put in.`);
   for (const [k, c] of skipped) notes.push(`${c} element${c > 1 ? 's' : ''} of a kind not carried over (${k}): taken as plain junctions.`);
-  return { network: net, notes, scenarios, scenario: N(s0?.ScenarioID) };
+  // the moments that differ: an irrigation network opens one block after the other
+  const here = draws.filter((d) => idOf.has(d.id)), used2 = [...new Set(here.map((d) => d.k).filter((k) => k && ((curve.get(k)?.length ?? 0) > 0 || begin.get(k) !== 1)))], times = [...new Set([0, ...used2.flatMap((k) => (curve.get(k) ?? []).map((q) => q[0]))])].sort((p, q) => p - q);
+  const moments: DbMoment[] = [], seen = new Set<string>();
+  if (used2.length) for (const t of times) {
+    const key = used2.map((k) => factor(k, t)).join(); if (seen.has(key)) continue; seen.add(key);
+    const flow = here.reduce((q, d) => q + d.q * (d.k ? factor(d.k, t) : 1), 0), open = used2.filter((k) => factor(k, t) > 0).map((k) => label.get(k) || `pattern ${k}`);
+    if (flow > 0) moments.push({ time: t, label: open.length > 3 ? `${open.slice(0, 3).join(', ')} and ${open.length - 3} more` : open.join(', ') || 'constant demands', flow: r(flow, 5) });
+  }
+  if (moments.length > 1) { const m = [...moments].reverse().find((x) => x.time <= when + 1e-6) ?? moments[0]; notes.push(`The demands follow ${used2.length} time patterns with ${moments.length} different moments (${(Math.min(...moments.map((x) => x.flow)) * 1000).toFixed(0)} to ${(Math.max(...moments.map((x) => x.flow)) * 1000).toFixed(0)} L/s). The model stands at ${(when / 3600).toFixed(0)} h: ${m.label}, ${(m.flow * 1000).toFixed(0)} L/s. Study the other moments too: the worst one is not known beforehand.`); }
+  return { network: net, notes, scenarios, scenario: N(s0?.ScenarioID), moments, time: when };
 }

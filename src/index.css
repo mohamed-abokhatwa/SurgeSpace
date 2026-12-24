@@ -1376,3 +1376,5 @@ details.pgroup > summary:hover { color: var(--select); }
 .dip-more summary { cursor: pointer; font-size: 12.5px; color: var(--muted); padding: 3px 0; }
 .dip-size { border: 1px solid var(--line-2); border-radius: 9px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; } .dip-size .hint { margin: 0; } .dip-size > .btn { align-self: flex-start; }
 .dip-out { border-inline-start: 3px solid var(--good); padding-inline-start: 10px; } .dip-out.bad { border-color: var(--bad); } .dip-out p { margin: 0 0 7px; font-size: 12.5px; line-height: 1.5; }
+/* a small laptop: the height goes to the map and the charts, not to captions and margins (Linux and Windows fonts are taller) */
+@media (max-height: 820px) { .rgroup > .rcap { display: none; } .ribbon { padding-bottom: 4px; } .kpis { padding: 4px 10px; } .dock-body.fills { padding: 4px 12px 2px; } }

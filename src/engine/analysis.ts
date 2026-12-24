@@ -53,6 +53,9 @@ export function uncertainty(net: Network, base: TransientResult, onProgress?: (d
     variants.push({ label: 'Half time step (cavity collapse sensitivity)', opt: { dtMax: base.dt / 2 } });
     if (net.settings.unsteadyFriction) variants.push({ label: 'Quasi-steady friction (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } }) });
     variants.push({ label: 'Free gas ÷10 (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, gasFraction: n.settings.gasFraction / 10 } }) });
+  } else if (net.settings.unsteadyFriction && base.slams.some((s) => s.kind === 'airValve' && s.joukowsky > 5)) {
+    // an air valve that slams shut: its spike too is damped by the unsteady friction term
+    variants.push({ label: 'Quasi-steady friction (air valve slam sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } }) });
   }
   const steady = solveSteady(net);
   const runs: UncertaintyRun[] = [{ label: 'Base case', ...(() => { const s = summary(base); return { maxHead: s.maxH, minPressure: s.minP }; })(), result: base }];

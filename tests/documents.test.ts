@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { briefByRules, conflicts } from '../src/app/autopilot/pipeline';
-import { scenarioNet, standardScenarios } from '../src/app/autopilot/scenarios';
+import { pumpStations, scenarioNet, standardScenarios } from '../src/app/autopilot/scenarios';
 import { typicalWall, PIPE_MATERIALS } from '../src/app/catalogues';
 import { closingEnds, withInletValve } from '../src/app/closing';
 import { readDwg } from '../src/app/dwg';
@@ -126,6 +126,10 @@ const drawn = (y0: number, from: number, n: number, z: (ch: number) => number, d
     pumps: [{ id: 'P', from: 'a', to: 'b', curve: [[0, 30], [0.13, 22], [0.19, 14]] as [number, number][], efficiency: 0.8, speed: 1480, inertia: 5, checkValve: true, on: true }], valves: [], event: { kind: 'pumpTrip' as const, targets: ['P'], start: 1 }, settings: { ...defaultSettings(), friction: 'HW' as const } };
   const told: string[] = [], sc = standardScenarios(net, told), wide = standardScenarios({ ...net, pumps: [{ ...net.pumps[0], curve: [[0, 30], [0.3, 22], [0.5, 14]] as [number, number][] }] });
   t('pumps that would run off their curve with every tank open are studied one tank at a time, and it is said', told.length > 0 && /one tank at a time/.test(told[0]) && sc.every((s) => s.shut?.length) && sc.filter((s) => s.governing).length === 1, { told, sc: sc.map((s) => s.name) });
+  // each pump with its own nodes and short pipes to the headers, as detailed models are drawn
+  const own = { ...net, nodes: [...net.nodes, node('s1', 95), node('d1', 95), node('s2', 95), node('d2', 95)], pipes: [...net.pipes, line('x1', 'a', 's1', 3, 0.4), line('x2', 'a', 's2', 3, 0.4), line('x3', 'd1', 'b', 4, 0.4), line('x4', 'd2', 'b', 4, 0.4)], pumps: [{ ...net.pumps[0], id: 'P1', from: 's1', to: 'd1' }, { ...net.pumps[0], id: 'P2', from: 's2', to: 'd2' }] };
+  const st = pumpStations(own), far = pumpStations({ ...own, pipes: own.pipes.map((x) => (x.id === 'x4' ? { ...x, length: 900 } : x)) });
+  t('pumps on common headers are one station and fail together', st.length === 1 && st[0].key === 'a>b' && st[0].pumps.length === 2 && far.length === 2, [st.map((x) => x.key), far.map((x) => x.key)]);
   t('pumps that can do it keep the case with every tank', wide.some((s) => s.id.startsWith('pf-all')) && wide.filter((s) => s.id.startsWith('pf-to-')).length === 2, wide.map((s) => s.id));
 }
 
@@ -192,10 +196,17 @@ else {
   mk('StandardPump_Physical_Data', [{ DomainElementID: 11, ...D, Physical_PumpDefinitionID: 900 }]); mk('BasePump_Hammer_Data', [{ DomainElementID: 11, ...D, HammerPumpType: 0, ShutDownType_TimeDelayUntilShutdown: 5 }]);
   mk('IdahoPumpDefinition', [{ SupportElementID: 900, IdahoPumpDefinition_PumpAndMotorInertia: 2 / 0.0421401, IdahoPumpDefinition_FullSpeed: 1480 }]);
   mk('IdahoPumpDefinition_PumpCurve', [[0, 60], [0.03, 50], [0.045, 35]].map(([q, h], i) => ({ ItemID: i, SupportElementID: 900, PumpCurve_Discharge: q / ft ** 3, PumpCurve_Head: h / ft })));
+  mk('IdahoPattern', [{ SupportElementID: 950, IdahoPattern_PatternStartingMultiplier: 1 }, { SupportElementID: 951, IdahoPattern_PatternStartingMultiplier: 0 }]);
+  mk('IdahoPattern_PatternCurve', [[950, 3600, 0], [950, 7200, 1], [951, 3600, 1], [951, 7200, 0]].map(([k, t0, m], i) => ({ ItemID: i, SupportElementID: k, PatternCurve_TimeFromStart: t0, PatternCurve_Multiplier: m })));
+  mk('IdahoDemandNode_Demand_DemandCollection', [[60, 950], [61, 951]].map(([id, k], i) => ({ ItemID: i, DomainElementID: id, ...D, DemandCollection_BaseFlow: 0.01 / ft ** 3, DemandCollection_DemandPattern: k })));
+  mk('HammerNumericalEngine', [{ CalculationOptionsID: 1, TransientFrictionMethod: 0 }]);
   db.close();
   const bytes = new Uint8Array(readFileSync(file)), last = importModelDb(bytes, 'm'), { network: n, notes } = importModelDb(bytes, 'm', { scenario: 1 }); rmSync(dir, { recursive: true });
   const sump = (x: typeof n) => x.nodes.find((q) => q.id === 'R-1')!.head!;
   t('a file with several scenarios opens the last one made, or the one asked for', last.scenario === 2 && near(sump(last.network), 22, 1e-3) && near(sump(n), 20, 1e-3) && last.scenarios.map((x) => x.label).join() === 'Base,Higher sump', last.notes.slice(-1));
+  const later = importModelDb(bytes, 'm', { scenario: 1, time: 3600 }), open = (x: typeof n) => x.nodes.filter((q) => q.demand).map((q) => q.id).join();
+  t('demands follow their time patterns: one block open at a time, never all of them', open(n) === 'J-50' && open(later.network) === 'J-51' && last.moments.length === 2 && near(last.moments[0].flow, 0.01, 1e-6), { a: open(n), b: open(later.network), m: last.moments });
+  t('the friction method of the file is kept', n.settings.unsteadyFriction === false && notes.some((x) => /steady friction/.test(x)));
   const pu = n.pumps[0], Q = solveSteady(n).flows.get(pu.id)!;
   t('a model database is opened directly: long rows, many pages, feet turned into metres', n.pipes.length === N - 1 && n.nodes.length === N + 1 && near(n.pipes[7].length, 10, 1e-3) && near(n.pipes[7].wavespeed, 1222, 0.1) && near(n.nodes.find((x) => x.id === 'J-7')!.x, 70, 0.02), notes[0]);
   t('the pump keeps its curve, inertia and stop; the free outfall is filled from above', near(pu.inertia, 2, 1e-3) && near(pu.curve[1][0], 0.03, 1e-6) && n.event.kind === 'pumpTrip' && n.nodes.find((x) => x.id === 'Tank')?.topInlet !== undefined && Q > 0.02 && n.nodes.find((x) => x.airValve)?.airValve?.inDiameter === 0.05, `${(Q * 1000).toFixed(1)} L/s`);
