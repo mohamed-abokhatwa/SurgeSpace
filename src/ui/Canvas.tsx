@@ -212,12 +212,12 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, legend = !!result && mode !== 'plain', padT = legend && size.w < 980 ? 96 : size.h > 460 && legend ? 108 : 80, padB = (size.h < 330 ? 52 : 70) + bottomInset;
+    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, legend = !!result && mode !== 'plain', room = vo.fresh && size.h > 330 ? 26 : 0, padT = room + (legend && size.w < 980 ? 96 : size.h > 460 && legend ? 108 : 80), padB = room + (size.h < 330 ? 52 : 70) + bottomInset;
     let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
     view.current = { s, ox: x0 - (size.w - w * s) / 2 / s - (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
-  }, [geo.bounds, size.w, size.h, net.nodes.length, result, mode, bottomInset]);
+  }, [geo.bounds, size.w, size.h, net.nodes.length, result, mode, bottomInset, vo.fresh]);
   // fit when the model is replaced (fitKey), or the first time; not on every edit
   const userMoved = useRef(false);
   useEffect(() => { fit(); fitted.current = true; userMoved.current = false; }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps

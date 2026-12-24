@@ -130,6 +130,8 @@ const drawn = (y0: number, from: number, n: number, z: (ch: number) => number, d
   const own = { ...net, nodes: [...net.nodes, node('s1', 95), node('d1', 95), node('s2', 95), node('d2', 95)], pipes: [...net.pipes, line('x1', 'a', 's1', 3, 0.4), line('x2', 'a', 's2', 3, 0.4), line('x3', 'd1', 'b', 4, 0.4), line('x4', 'd2', 'b', 4, 0.4)], pumps: [{ ...net.pumps[0], id: 'P1', from: 's1', to: 'd1' }, { ...net.pumps[0], id: 'P2', from: 's2', to: 'd2' }] };
   const st = pumpStations(own), far = pumpStations({ ...own, pipes: own.pipes.map((x) => (x.id === 'x4' ? { ...x, length: 900 } : x)) });
   t('pumps on common headers are one station and fail together', st.length === 1 && st[0].key === 'a>b' && st[0].pumps.length === 2 && far.length === 2, [st.map((x) => x.key), far.map((x) => x.key)]);
+  const res = own.nodes.find((x) => x.kind === 'reservoir')!.id, apart = pumpStations({ ...own, pipes: own.pipes.map((x) => (x.id === 'x1' || x.id === 'x2' ? { ...x, from: res } : x)) });
+  t('also when each pump has its own suction pipe from the tank', apart.length === 1 && apart[0].pumps.length === 2 && apart[0].key.startsWith(res), apart.map((x) => x.key));
   t('pumps that can do it keep the case with every tank', wide.some((s) => s.id.startsWith('pf-all')) && wide.filter((s) => s.id.startsWith('pf-to-')).length === 2, wide.map((s) => s.id));
 }
 

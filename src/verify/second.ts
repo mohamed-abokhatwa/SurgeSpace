@@ -212,7 +212,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     const av = n.airValve;
     if (av && !av.treatAsJunction) {
       const type = av.type ?? 'double', pa = RHO * G * HB, big = (av.cdOut ?? 0.6) * PI4 * av.outDiameter ** 2, small = (av.cdOut ?? 0.6) * PI4 * (av.smallDiameter ?? (type === 'threeStage' || type === 'releaseOnly' ? Math.max(av.outDiameter / 10, 0.002) : 0)) ** 2, inA = (av.cdIn ?? 0.6) * PI4 * av.inDiameter ** 2, sw = RHO * G * (av.switchHead ?? 0.3);
-      const table = (c: [number, number][] | undefined, kPa: number) => { if (!c?.length || kPa <= 0) return 0; const t = byX(c), all2 = t[0][0] > 0 ? ([[0, 0], ...t] as [number, number][]) : t, [x, y] = all2[all2.length - 1]; return ((kPa >= x && x > 0 ? y * Math.sqrt(kPa / x) : line(all2, kPa)) * 1.293) / 3600; };
+      const table = (c: [number, number][] | undefined, kPa: number) => { if (!c?.length || kPa <= 0) return 0; const t = byX(c), all2 = t[0][0] > 0 ? ([[0, 0], ...t] as [number, number][]) : t[0][1] > 0 ? ([[0, 0], [(t[1]?.[0] ?? 1) / 50, t[0][1]], ...t.slice(1)] as [number, number][]) : t, [x, y] = all2[all2.length - 1]; return ((kPa >= x && x > 0 ? y * Math.sqrt(kPa / x) : line(all2, kPa)) * 1.293) / 3600; };
       const rate = (p: number, m: number) => { // kg/s into the pipe
         if (p < pa) return type === 'releaseOnly' ? 0 : type === 'curve' ? table(av.inCurve, (pa - p) / 1000) : orifice(inA, pa, p);
         if (m <= 0 || type === 'vacuumBreaker') return 0; const late = av.switchVolume ? (m * AIR) / p < av.switchVolume : p - pa > sw;

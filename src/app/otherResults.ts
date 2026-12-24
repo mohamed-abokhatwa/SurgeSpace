@@ -26,10 +26,11 @@ export function against(o: OtherResults, r: Pick<TransientResult, 'envelopes'>):
   const by = new Map(r.envelopes.map((e) => [e.id.replace(/\s+/g, ''), e])), G = () => ({ sum: 0, worst: 0, at: '' }), g = [G(), G(), G()]; let n = 0, pipes = 0, missing = 0; const hi: [number, number] = [-Infinity, -Infinity], lo: [number, number] = [Infinity, Infinity];
   for (const [id, rows] of Object.entries(o.pipes)) {
     const e = by.get(id.replace(/\s+/g, '')); if (!e) { missing++; continue; } pipes++; const L = e.s[e.s.length - 1];
-    const own = (f: number) => { const x = f * L; let i = 1; while (i < e.s.length - 1 && e.s[i] < x) i++; return e.hSteady[i - 1] + ((e.hSteady[i] - e.hSteady[i - 1]) * (x - e.s[i - 1])) / Math.max(e.s[i] - e.s[i - 1], 1e-9); };
+    const own = (f: number, a: ArrayLike<number>) => { const x = f * L; let i = 1; while (i < e.s.length - 1 && e.s[i] < x) i++; return a[i - 1] + ((a[i] - a[i - 1]) * (x - e.s[i - 1])) / Math.max(e.s[i] - e.s[i - 1], 1e-9); };
     for (const [k, [f, h0, max, min]] of rows.entries()) {
-      // the end of a pipe at a pump or valve may carry the head of its far side: a jump the pipe itself cannot have
-      const next = k === 0 ? rows[1] : k === rows.length - 1 ? rows[k - 1] : undefined; if (next && rows.length > 2 && Math.abs(h0 - next[1] - (own(f) - own(next[0]))) > 3) continue;
+      // the end of a pipe at a pump or valve may carry the head of its far side: a jump the pipe itself cannot have. Its neighbour is compared
+      const next = k === 0 ? rows[1] : k === rows.length - 1 ? rows[k - 1] : undefined;
+      if (next && rows.length > 2 && ([[e.hSteady, h0, next[1]], [e.hMax, max, next[2]], [e.hMin, min, next[3]]] as const).some(([a, here, there]) => Math.abs(here - there - (own(f, a) - own(next[0], a))) > 3)) continue;
       const x = f * L; let i = 1; while (i < e.s.length - 1 && e.s[i] < x) i++; const w = (x - e.s[i - 1]) / Math.max(e.s[i] - e.s[i - 1], 1e-9), mix = (a: ArrayLike<number>) => a[i - 1] + (a[i] - a[i - 1]) * w, z = mix(e.z); n++;
       [mix(e.hSteady) - h0, mix(e.hMax) - max, mix(e.hMin) - min].forEach((d, k) => { g[k].sum += Math.abs(d); if (Math.abs(d) > Math.abs(g[k].worst)) { g[k].worst = d; g[k].at = `${id} @ ${Math.round(x)} m`; } });
       hi[0] = Math.max(hi[0], mix(e.hMax) - z); hi[1] = Math.max(hi[1], max - z); lo[0] = Math.min(lo[0], mix(e.hMin) - z); lo[1] = Math.min(lo[1], min - z);

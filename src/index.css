@@ -1216,7 +1216,7 @@ details.pgroup > summary:hover { color: var(--select); }
 .fold { margin-inline-start: auto; border: 0; background: none; color: var(--muted); width: 28px; cursor: pointer; }
 .fold:hover { color: var(--text); }
 [dir='rtl'] .unfold i, [dir='rtl'] .fold { transform: scaleX(-1); }
-.toast { bottom: auto; top: 140px; }
+.toast { bottom: auto; top: 240px; }
 .modal.what { width: min(460px, 100%); padding: 20px; display: block; }
 .what h3 { margin: 0 0 6px; font-size: 17px; }
 .what-opt { display: flex; align-items: center; gap: 14px; width: 100%; text-align: start; padding: 11px 14px; margin-top: 8px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel); color: var(--text); cursor: pointer; font: 14px var(--sans); }

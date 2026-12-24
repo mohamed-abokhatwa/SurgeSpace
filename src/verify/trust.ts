@@ -8,6 +8,7 @@ import { runTooShort, type TransientResult } from '../engine/transient';
 import { fixedHead, HB, type Network } from '../engine/types';
 import { against } from '../app/otherResults';
 import { openReceipt } from '../app/receipt';
+import { curveMassFlow, orificeMassFlow } from '../engine/devices';
 import { notCovered, secondRun } from './second';
 
 export type Verdict = 'verified' | 'check' | 'outside';
@@ -49,6 +50,8 @@ export function dataChecks(net: Network, r: Pick<TransientResult, 'envelopes'>):
   const out: TrustLine[] = [], n = countAssumed(net), open = openReceipt(net), a = net.reference ? against(net.reference, r) : null;
   if (n) out.push({ state: 'check', text: 'Values that were assumed and not confirmed', detail: String(n) });
   if (open) out.push({ state: 'check', text: 'Items of the import that were not confirmed', detail: String(open) });
+  const beyond = net.nodes.filter((q) => q.airValve?.type === 'curve' && !q.airValve.treatAsJunction).map((q) => { const v = q.airValve!, A = (Math.PI / 4) * Math.max(v.inDiameter, v.outDiameter) ** 2, pa = 101325; return { id: q.id, x: Math.max(0, ...(v.inCurve ?? []).filter(([dp]) => dp > 1).map(([dp]) => curveMassFlow(v.inCurve, dp) / orificeMassFlow(A, pa, Math.max(pa - dp * 1000, 1)))) }; }).filter((q) => q.x > 1.1).sort((x, y) => y.x - x.x);
+  if (beyond.length) out.push({ state: 'check', text: 'The curve of an air valve lets in more air than its opening can pass', detail: `${beyond.slice(0, 3).map((q) => `${q.id}: ${q.x.toFixed(1)} ×`).join(', ')}${beyond.length > 3 ? ` (${beyond.length})` : ''}` });
   if (net.reference && !a) out.push({ state: 'check', text: 'The results kept with the model name none of its pipes', detail: net.reference.file });
   if (a) { const ok = Math.abs(a.highest[0] - a.highest[1]) < Math.max(2, 0.04 * Math.abs(a.highest[1])) && Math.abs(a.lowest[0] - a.lowest[1]) < 1.5 && a.high.mean < 2 && a.low.mean < 2; out.push({ state: ok ? 'ok' : 'check', text: ok ? 'The results of the other program kept with the model are the same' : 'The results of the other program kept with the model differ', detail: `${m1(a.highest[0])} / ${m1(a.highest[1])}, ${m1(a.lowest[0])} / ${m1(a.lowest[1])}` }); }
   return out;
@@ -60,16 +63,17 @@ export const trustNow = (net: Network, r: Pick<TransientResult, 'envelopes'>, t:
 export const slim = (r: TransientResult): TransientResult => ({ ...r, times: new Float64Array(0), nodeHead: {}, frameSamples: {}, frameHeads: {}, frameFlows: {}, valves: {}, airValves: {}, checkValves: {}, outlets: {}, savs: {}, reliefs: {}, pumps: {} });
 
 /** The second calculation of a run, compared with it. */
-export function verify(net: Network, r: TransientResult, budget = 60000): Trust {
+export function verify(net: Network, r: TransientResult, budget = 120000): Trust {
   const lines = ownChecks(net, r), missing = notCovered(net), far = beyondTested(net, r.steady.flows);
   let second: Trust['second'];
   if (missing.length) lines.push({ state: 'outside', text: 'The second calculation does not cover', detail: missing.join('; ') });
   if (far.length) lines.push({ state: 'outside', text: 'Beyond the values the program was tested with', detail: far.join('; ') });
   if (!missing.length && r.ok) {
-    const st = solveSteady(net), T = r.steps * r.dt, pts = net.pipes.reduce((s, p) => s + (p.closed ? 0 : p.length / Math.max(p.wavespeed, 1)), 0) / r.dt;
-    // the same time step, or a coarser one when that would take too long
-    const cost = (dt: number) => ((pts * r.dt) / dt + 4 * net.nodes.length) * (T / dt) * 2.5e-5; let dt = r.dt; while (cost(dt) > budget * 0.7 && dt < r.dt * 8) dt *= 1.25;
-    const b = secondRun(net, st, { duration: T, dt, budget });
+    const st = solveSteady(net), T = r.steps * r.dt;
+    // over the time in which the extremes were still made, with the same time step, or a coarser one when that would take too long
+    const D = Math.min(T, Math.max(60, 1.2 * (r.settle?.tLastExtreme ?? T))), time = (steps: number) => { const t0 = Date.now(); secondRun(net, st, { duration: steps * r.dt, dt: r.dt }); return Date.now() - t0; }; time(20); const start = time(1), perStep = Math.max(time(100) - start, 1) / 100;
+    let dt = r.dt; while (perStep * (D / dt) > budget * 0.6 && dt < r.dt * 8) dt *= 1.25;
+    const b = secondRun(net, st, { duration: D, dt, budget });
     if (!b) lines.push({ state: 'check', text: 'The second calculation did not finish' });
     else {
       const by = new Map(net.nodes.map((n) => [n.id, n])), gaps: number[] = [], places: { d: number; at: string }[] = []; let worst = 0, where = '', hi: [number, number] = [-Infinity, -Infinity], lo: [number, number] = [Infinity, Infinity], swing = 0;

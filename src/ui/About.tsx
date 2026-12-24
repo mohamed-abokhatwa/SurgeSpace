@@ -1,5 +1,5 @@
 // About: what the program is, how its answers are checked, who makes it.
-import { COMPANY, FOUNDER, type Founder } from '../app/about';
+import { COMPANY, FOUNDER as f } from '../app/about';
 import { tr } from '../app/i18n';
 import { Logo } from './Logo';
 import { CONTACT_EMAIL } from '../license/publicKey';
@@ -17,7 +17,6 @@ const HOW: string[] = [
   'When something was assumed, left out or not tested, the program says so.',
 ];
 export function About({ version }: { version: string }) {
-  const f = FOUNDER as Founder | null;
   return (
     <div className="about">
       <div className="about-h"><Logo size={58} /><div><h2>SurgeSpace</h2><p>{tr('Water hammer and surge analysis for pipelines and networks')}</p><span className="pill">{tr('Version')} {version}</span></div></div>
@@ -25,7 +24,7 @@ export function About({ version }: { version: string }) {
       <h3>{tr('How far you can trust it')}</h3>
       <ul>{HOW.map((x) => <li key={x}>{tr(x)}</li>)}</ul>
       <p className="small muted">{tr('The results support the judgement of a qualified engineer; they do not replace it.')}</p>
-      {f && <><h3>{tr('The founder')}</h3><div className="about-f"><b>{f.name}</b><span className="muted"> · {f.title}</span><p>{f.text}</p>{f.link && <a href={f.link} target="_blank" rel="noreferrer">{f.link.replace(/^https?:\/\//, '')}</a>}</div></>}
+      <h3>{tr('The founder')}</h3><div className="about-f"><b>{f.name}</b><span className="muted"> · {tr(f.title)}</span><p>{tr(f.text)}</p>{f.link && <a href={f.link} target="_blank" rel="noreferrer">{f.link.replace(/^https?:\/\//, '')}</a>}</div>
       <h3>{tr('The company')}</h3>
       <p>{COMPANY.name}, {COMPANY.place}<br /><a href={COMPANY.site} target="_blank" rel="noreferrer">engspace.app</a> · <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>
       <p className="small muted">© {new Date().getFullYear()} {COMPANY.name}</p>

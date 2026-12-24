@@ -255,7 +255,7 @@ export default function App() {
   const [toast, setToast] = useState<string[] | null>(null);
   const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>(() => (readLS('surgespace.theme') as 'auto' | 'light' | 'dark') || 'auto');
   const [tool, setTool] = useState<Tool>('select');
-  const [viewOpts, setViewOpts] = useState<ViewOpts>({ ids: true, values: 'none', grid: true, snap: false, colorBy: 'none', north: true, fresh: readLS('surgespace.look') === 'new' });
+  const [viewOpts, setViewOpts] = useState<ViewOpts>({ ids: true, values: 'none', grid: true, snap: false, colorBy: 'none', north: true, fresh: readLS('surgespace.look') !== 'classic' });
   const [defaults, setDefaults] = useState<ElementDefaults>({ ...DEFAULTS, guess: true });
   const [cursorW, setCursorW] = useState<{ x: number; y: number } | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -850,7 +850,7 @@ export default function App() {
       { label: 'Element IDs', checked: viewOpts.ids, action: () => setViewOpts((v) => ({ ...v, ids: !v.ids })) },
       { label: 'Map and terrain (basemap, elevations)…', action: () => setDialog('map') },
       { label: 'Background picture…', checked: !!net.background?.visible, action: () => setDialog('background') },
-      { label: 'New drawing style (preview)', checked: !!viewOpts.fresh, action: () => setViewOpts((v) => { writeLS('surgespace.look', v.fresh ? '' : 'new'); return { ...v, fresh: !v.fresh }; }) },
+      { label: 'Classic drawing style', checked: !viewOpts.fresh, action: () => setViewOpts((v) => { writeLS('surgespace.look', v.fresh ? 'classic' : 'new'); return { ...v, fresh: !v.fresh }; }) },
       { label: 'North arrow', checked: viewOpts.north, action: () => setViewOpts((v) => ({ ...v, north: !v.north })) },
       { label: 'Value labels', sub: valueLabels.map(([k, l]) => ({ label: l, checked: viewOpts.values === k, action: () => setViewOpts((v) => ({ ...v, values: k })) })) },
       { label: 'Contours', sub: ([['none', 'None'], ['elevation', 'Ground elevation'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Maximum pressure'], ['minPressure', 'Minimum pressure'], ['maxHead', 'Maximum head']] as [ContourBy, string][]).map(([k, l]) => ({ label: l, checked: (viewOpts.contour ?? 'none') === k, disabled: k !== 'none' && k !== 'elevation' && !result, action: () => setViewOpts((v) => ({ ...v, contour: k })) })) },

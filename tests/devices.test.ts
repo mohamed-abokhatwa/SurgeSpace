@@ -353,6 +353,12 @@ function hill(av: NetNode['airValve'] | undefined, dur = 60, tHead = 60): Networ
   t('air pocket: volume = m·R·T/p at every frame (isothermal gas law)', wv < 1e-6 * dbl.airValves.HP.maxAir, `${wv.toExponential(1)} m³ (stored in single precision)`);
 }
 
+// ── a maker's curve that starts above zero must not pass air without a pressure to drive it ──
+{
+  const chart = (k: number): [number, number][] => [[0, 40 * k], [10, 1500 * k], [30, 3000 * k], [60, 4200 * k]], r = run(hill({ inDiameter: 0.15, outDiameter: 0.05, type: 'curve', inCurve: chart(1), outCurve: chart(0.1) }), 600);
+  t('air valve with a chart that starts above zero: the water still balances', Math.abs(r.balance!.error) < 1e-3 * r.balance!.moved && r.airValves.HP.maxAir > 0.01, `${(r.balance!.error * 1000).toFixed(2)} L of ${r.balance!.moved.toFixed(1)} m³, air ${r.airValves.HP.maxAir.toFixed(3)} m³`);
+}
+
 // ── determinism: the same model run twice gives identical results ──
 {
   const a = run(hill({ inDiameter: 0.1, outDiameter: 0.02, type: 'threeStage', smallDiameter: 0.008 }), 600);

@@ -59,12 +59,12 @@ export function pumpStations(net: Network): { key: string; pumps: string[]; runn
   for (const l of links) { adj.set(l.a, [...(adj.get(l.a) ?? []), { to: l.b, L: l.L }]); adj.set(l.b, [...(adj.get(l.b) ?? []), { to: l.a, L: l.L }]); }
   /** Nodes within a header's length of a pump flange, with the distance (not through a reservoir). */
   const around = (n: string) => { const d = new Map([[n, 0]]), q = [n]; while (q.length) { q.sort((x, y) => d.get(x)! - d.get(y)!); const u = q.shift()!; if (fixed.has(u)) continue; for (const e of adj.get(u) ?? []) { const v = d.get(u)! + e.L; if (v <= NEAR && v < (d.get(e.to) ?? Infinity)) { d.set(e.to, v); q.push(e.to); } } } return d; };
-  /** Where the flanges meet: the common node nearest to the farthest of them (the header, not one pump's own flange). */
-  const meet = (ns: string[]) => { const set = [...new Set(ns)]; if (set.length === 1) return set[0]; const ds = set.map(around); let best: string | null = null, len = Infinity; for (const k of ds[0].keys()) { if (fixed.has(k) || !ds.every((d) => d.has(k))) continue; const L = Math.max(...ds.map((d) => d.get(k)!)) + 1e-3 * ds.reduce((x, d) => x + d.get(k)!, 0); if (L < len - 1e-9) { len = L; best = k; } } return best; };
+  /** Where the flanges meet (on the suction side it may be the tank, each pump having its own pipe from it): the common node nearest to the farthest of them (the header, not one pump's own flange). */
+  const meet = (ns: string[], tankToo = false) => { const set = [...new Set(ns)]; if (set.length === 1) return set[0]; const ds = set.map(around); let best: string | null = null, len = Infinity; for (const k of ds[0].keys()) { if ((fixed.has(k) && !tankToo) || !ds.every((d) => d.has(k))) continue; const L = Math.max(...ds.map((d) => d.get(k)!)) + 1e-3 * ds.reduce((x, d) => x + d.get(k)!, 0); if (L < len - 1e-9) { len = L; best = k; } } return best; };
   const groups: { pumps: string[]; from: string[]; to: string[]; key: string }[] = [];
   for (const p of net.pumps) {
     let own = groups.find((g) => g.from.every((f) => f === p.from) && g.to.every((t) => t === p.to)) ?? null, key = `${p.from}>${p.to}`;
-    if (!own) for (const g of groups) { const s = fixed.has(p.from) && g.from.every((f) => f === p.from) ? p.from : meet([...g.from, p.from]), d = meet([...g.to, p.to]); if (s && d && s !== d) { own = g; key = `${s}>${d}`; break; } }
+    if (!own) for (const g of groups) { const s = fixed.has(p.from) && g.from.every((f) => f === p.from) ? p.from : meet([...g.from, p.from], true), d = meet([...g.to, p.to]); if (s && d && s !== d) { own = g; key = `${s}>${d}`; break; } }
     if (own) { own.pumps.push(p.id); own.from.push(p.from); own.to.push(p.to); own.key = key; } else groups.push({ pumps: [p.id], from: [p.from], to: [p.to], key });
   }
   return groups.map(({ key, pumps }) => ({

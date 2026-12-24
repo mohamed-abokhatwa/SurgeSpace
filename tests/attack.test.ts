@@ -6,7 +6,7 @@ import { make } from '../validation/attack/make';
 import { runTransient } from '../src/engine/transient';
 import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
 import { solveSteady } from '../src/engine/steady';
-import { RHO, G, type Pump } from '../src/engine/types';
+import { RHO, G, type Network, type Pump } from '../src/engine/types';
 
 let ok = 0, bad = 0; const t = (what: string, pass: boolean, more = '') => { if (pass) ok++; else bad++; console.log(`${pass ? 'PASS' : 'FAIL'} ${what}${more ? ` (${more})` : ''}`); };
 const N = +(process.env.ATTACK ?? 60); let ran = 0, wild = 0; const seen = new Set<string>(), t0 = Date.now();
@@ -45,5 +45,10 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
     valves: [{ id: 'V', from: 'N', to: 'M', diameter: 0.3, k0: 0.5, opening: 1, control: { type: 'PRV', set: 60, active: true, responseTime: 3, strokeTime: 20 } }, { id: 'V2', from: 'Q', to: 'R2', diameter: 0.3, k0: 0.5, opening: 1, law: 'butterfly' }],
     event: { kind: 'valveClose', targets: ['V2'], start: 2, curve: [[0, 1], [150, 0.3], [270, 0.05], [300, 0]] }, settings: { ...make(1).net.settings, friction: 'DW', duration: 400, unsteadyFriction: false } }, { frames: 5000 }).nodeHead.M);
   const a = [0, 1e-9, 2e-9].map(high); t('a controlled valve that is nearly shut does not hunt with the line', Math.max(...a) - Math.min(...a) < 0.05 && Math.max(...a) < 72, a.map((x) => x.toFixed(2)).join(' / '));
+}
+{ // a network with many dead ends without flow settles in a few steps
+  const j = (id: string, x: number, demand = 0) => ({ id, kind: 'junction' as const, x, y: 0, elev: 0, demand }), nodes: Network['nodes'] = [{ id: 'R', kind: 'reservoir', x: 0, y: 0, elev: 0, head: 80 }], pipes: Network['pipes'] = [], pipe = (from: string, to: string, d: number) => pipes.push({ id: `p${pipes.length}`, from, to, length: 100, diameter: d, roughness: 130, wavespeed: 1000 });
+  for (let i = 0; i < 40; i++) { nodes.push(j(`m${i}`, i), j(`a${i}`, i, i % 3 ? 0 : 0.004), j(`b${i}`, i)); pipe(i ? `m${i - 1}` : 'R', `m${i}`, 0.5); pipe(`m${i}`, `a${i}`, 0.18); pipe(`a${i}`, `b${i}`, 0.13); if (i) pipe(`b${i - 1}`, `b${i}`, 0.18); }
+  const s = solveSteady({ ...make(1).net, nodes, pipes, pumps: [], valves: [], event: { kind: 'none', targets: [], start: 1 }, settings: { ...make(1).net.settings, friction: 'HW' } }); t('loops and dead ends with next to no flow settle', s.converged && s.iterations < 40, `${s.iterations} steps`);
 }
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

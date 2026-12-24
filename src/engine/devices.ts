@@ -106,7 +106,9 @@ export function curveMassFlow(curve: [number, number][] | undefined, dpKPa: numb
   if (!curve || curve.length === 0 || dpKPa <= 0) return 0;
   const pts = [...curve].filter((p) => p[0] >= 0 && p[1] >= 0).sort((a, b) => a[0] - b[0]);
   if (!pts.length) return 0;
-  const all = pts[0][0] > 0 ? [[0, 0] as [number, number], ...pts] : pts;
+  // no pressure difference, no flow: a curve read off a chart that starts above zero rises to that value over the first hair of
+  // pressure (a jump would let the valve pass air without a pressure to drive it)
+  const all: [number, number][] = pts[0][0] > 0 ? [[0, 0], ...pts] : pts[0][1] > 0 ? [[0, 0], [0.02 * (pts[1]?.[0] ?? 1), pts[0][1]], ...pts.slice(1)] : pts;
   let q: number;
   const last = all[all.length - 1];
   if (dpKPa >= last[0]) q = last[0] > 0 ? last[1] * Math.sqrt(dpKPa / last[0]) : last[1];

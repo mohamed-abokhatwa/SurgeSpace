@@ -288,6 +288,7 @@ interface PipeState {
   Qm1: Float64Array; // mean flow at previous step (unsteady friction)
   V: Float64Array; // cavity volume per interior point
   fR: Float64Array; // reach resistance per point (quasi-steady friction)
+  hwK?: number; // Hazen–Williams: friction factor at 1 m³/s, which falls with the 0.148th power of the flow
   Qf: Float64Array; // size of the flow the resistance was worked out for
   Hn: Float64Array;
   Qun: Float64Array;
@@ -1506,8 +1507,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       if (!opt.constantFriction) {
         // the factor belongs to the flow of the moment: water that has just started to move must not keep the very large factor it
         // had at rest, so every point is worked out again as soon as its flow has changed by a twentieth
-        const pipe = net.pipes[p.pipeIndex], c = dx / (2 * G * p.D * A * A), Qf = p.Qf, still = 1e-7 * A;
-        for (let i = 0; i <= N; i++) { const q = Math.abs(0.5 * (Qu[i] + Qd[i])), was = Qf[i]; if (Math.abs(q - was) <= 0.05 * was || (q < still && was < still)) continue; Qf[i] = q; p.fR[i] = frictionF(pipe, q, st.friction) * c + p.minorPerReach; }
+        const pipe = net.pipes[p.pipeIndex], c = dx / (2 * G * p.D * A * A), Qf = p.Qf, still = 1e-7 * A, hwK = st.friction === 'HW' ? (p.hwK ??= frictionF(pipe, 1, 'HW')) : 0;
+        for (let i = 0; i <= N; i++) { const q = Math.abs(0.5 * (Qu[i] + Qd[i])), was = Qf[i]; if (Math.abs(q - was) <= 0.05 * was || (q < still && was < still)) continue; Qf[i] = q; p.fR[i] = (hwK ? hwK * Math.max(q, 1e-6) ** -0.148 : frictionF(pipe, q, st.friction)) * c + p.minorPerReach; }
       }
       const fR = p.fR;
       const kU = p.kUF > 0 ? (p.kUF * dx) / (G * A) : 0;

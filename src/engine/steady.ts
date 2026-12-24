@@ -207,7 +207,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
       }
       if (l.kind === 'pipe') {
         const r = pipeR(net.pipes[l.ref], q, net.settings.friction);
-        const dh = Math.max((net.settings.friction === 'HW' ? 1.852 : 2) * r * Math.abs(q), 1e-7);
+        const dh = Math.max((net.settings.friction === 'HW' ? 1.852 : 2) * r * Math.abs(q), 1e-5); // the slope is kept off zero: pipes without flow would otherwise make the equations too stiff to settle
         p[k] = 1 / dh;
         y[k] = p[k] * r * q * Math.abs(q);
       } else if (l.kind === 'valve' && net.valves[l.ref].gpv?.length && areas.get(net.valves[l.ref].id)! > 0) {
