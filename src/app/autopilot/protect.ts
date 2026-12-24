@@ -352,12 +352,12 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     return { pnet, items, done };
   };
   /** The search runs on a coarse grid with a time cap: a design that just misses in the full calculation gets the next sizes until it holds. */
-  const firm = (make: (vs: FitVessel[]) => Network, vs0: FitVessel[]): FitVessel[] => {
+  const firm = (make: (vs: FitVessel[]) => Network, vs0: FitVessel[], missed?: (r: ScenarioResult) => void, tries = 5): FitVessel[] => {
     let vs = vs0, cases = [gov, ...scenarios.filter((q) => q.id !== gov.id && q.events.some((e) => e.kind === 'pumpTrip'))];
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < tries; k++) {
       const m = make(vs), rs: ScenarioResult[] = []; let bad: ScenarioResult | null = null;
       for (const q of cases) { const r = runScenarios({ ...m, settings: { ...m.settings, minPressure: aim.limit } }, [q])[0]; rs.push(r); if (r.minP < aim.target || r.fails.some((x) => /empties|below/.test(x))) { bad = r; cases = [q, ...cases.filter((x) => x !== q)]; break; } }
-      if (!bad || k === 4) return vs;
+      if (!bad) return vs; if (k === tries - 1) { missed?.(bad); return vs; }
       vs = vs.map((v) => ({ ...v, V: VESSEL_SIZES.find((x) => x > v.V * 1.05) ?? v.V })); say(`The full calculation still falls to ${bad.minP.toFixed(1)} m at ${bad.minAt}: ${vs.map((v) => `${v.V} m³ at ${v.node}`).join(', ')}…`);
     }
     return vs;
@@ -437,10 +437,19 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
       const f = fitter(withTanks(tanks), scenarios, gov, say); let vs = f.atPumps();
       if (vs) {
         // the tanks as large as they are used, and a quarter more
-        const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
-        vs = firm((x) => f.put(withTanks(sized), x), vs); // with the tanks as they will be built
+        const V0 = vs; let sized: { id: string; D: number }[] = [];
+        for (let k = 0; k < 3; k++) {
+          const g = fitter(withTanks(tanks), scenarios, gov, say), used = g.used(V0); // each as large as it is used, and a quarter more
+          sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
+          let bad = null as ScenarioResult | null; vs = firm((x) => f.put(withTanks(sized), x), V0, (r) => { bad = r; }, k < 2 ? 2 : 5); // with the tanks as they will be built
+          if (!bad) break;
+          // still too low somewhere: at another high point, that one gets its tank; otherwise the vessel has to do it
+          const p = net.pipes.find((x) => x.id === (bad as ScenarioResult).minAt.split(' at ')[0]), near = p && net.nodes.filter((n) => n.kind === 'junction' && gap(n.id, p.from) < 0.04 * span && ends.every((e) => gap(e, n.id) > 0.03 * span) && tanks.every((t) => gap(t.id, n.id) > 0.03 * span) && (steady.heads.get(n.id) ?? 0) > n.elev + 6.5).sort((x, y) => y.elev - x.elev)[0];
+          if (!near || k === 2) { vs = firm((x) => f.put(withTanks(sized), x), vs); break; }
+          tanks.push({ id: near.id, D: Math.max(3, Math.round((size.get(near.id) ?? 0.5) * 7)) }); say(`The low point is now at ${near.id} (${near.elev.toFixed(1)} m): another high point, tried with its own one-way tank.`);
+        }
         const pnet = f.put(withTanks(sized), vs), items = [...fitItems(vs), ...sized.map((t) => { const V = (Math.PI / 4) * t.D ** 2 * 5; return { what: `One-way tank at ${t.id}`, qty: `${V.toFixed(0)} m³ (Ø${t.D} × 5 m)`, cost: feedCost(rates, V) }; })];
-        push('vesselFeed', `Air vessel and ${sized.length === 1 ? 'a one-way tank' : `${sized.length} one-way tanks`}`, `The vessel feeds the main while the pumps stop; ${sized.length === 1 ? 'a one-way tank' : 'one-way tanks'} at ${sized.map((t) => t.id).join(', ')} let water in where the main passes high ground, too far away for the vessel. Fill each tank from the main through a small line with a float valve, and keep an air release valve at the point.`, pnet, items);
+        push('vesselFeed', `Air vessel and ${sized.length === 1 ? 'a one-way tank' : `${sized.length} one-way tanks`}`, `The vessel feeds the main while the pumps stop; ${sized.length === 1 ? 'a one-way tank' : 'one-way tanks'} at ${sized.map((t) => t.id).join(', ')} ${sized.length === 1 ? 'lets' : 'let'} water in where the main passes high ground, too far away for the vessel. Fill each tank from the main through a small line with a float valve, and keep an air release valve at the point.`, pnet, items);
       } else say('Even with one-way tanks no vessel at the pumps is enough.');
     } else say('No high point needs a one-way tank.');
   }

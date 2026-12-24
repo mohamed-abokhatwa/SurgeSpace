@@ -589,6 +589,7 @@ export const AR_PANELS: Record<string, string> = {
   'or in': 'أو خلال', 'with a pilot that pauses the valve at': 'مع موجّه يوقف المحبس عند', 'upstream': 'أمام المحبس', 'it stops': 'يتوقف عند', 'shut after': 'إغلاق بعد',
   'Margin to keep above that limit': 'الهامش المطلوب فوق هذا الحد',
   'lowest cost': 'أقل كلفة',
+  'is the best choice: the cheapest design that protects the line. Some operations need a rule, listed with it.': 'هو الخيار الأفضل: أقل تصميم كلفة يحمي الخط. بعض العمليات تحتاج قاعدة تشغيل مذكورة معه.',
   'protects the line': 'يحمي الخط',
   'needs a rule': 'يحتاج قاعدة تشغيل',
   'Operations no protection can make safe: they need a rule': 'عمليات لا تجعلها أي حماية آمنة: تحتاج قاعدة تشغيل',
