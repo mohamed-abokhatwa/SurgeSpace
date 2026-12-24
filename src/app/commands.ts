@@ -68,7 +68,7 @@ const freeId = (net: Network, want: string | undefined, prefix: string) => {
 const DEVICE_KIND: Record<string, ElementKind> = { vessel: 'airVessel', dippingTubeTank: 'dipTank', airValve: 'airValve', standpipe: 'standpipe', feedTank: 'feedTank', anticipator: 'anticipator', relief: 'relief', blowoff: 'blowoff', burstDisc: 'burstDisc' };
 const DEVICE_FIELDSET: Record<string, string> = { vessel: 'vessel', dippingTubeTank: 'vessel', airValve: 'airValve', standpipe: 'tank', feedTank: 'tank', anticipator: 'sav', relief: 'relief', blowoff: 'outlet', burstDisc: 'outlet' };
 const LINK_KINDS = ['pump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'];
-const OP_KINDS = ['pump_trip', 'pump_stop_ramp', 'pump_start', 'valve_close', 'valve_open', 'turbine_rejection', 'turbine_acceptance'];
+const OP_KINDS = ['pump_trip', 'pump_stop_ramp', 'pump_start', 'pump_speed_law', 'pump_torque_law', 'valve_close', 'valve_open', 'turbine_rejection', 'turbine_acceptance'];
 
 /** Compact description of the model for the AI (and scripts). */
 export function modelSummary(net: Network, limit = 150) {
@@ -86,8 +86,8 @@ export function modelSummary(net: Network, limit = 150) {
   };
 }
 const opOut = (e: TransientEvent) => ({
-  kind: e.turbineOp ? `turbine_${e.turbineOp}` : e.kind === 'pumpTrip' ? (e.pumpMode === 'ramp' ? 'pump_stop_ramp' : e.pumpMode === 'start' ? 'pump_start' : 'pump_trip') : e.kind === 'valveClose' ? 'valve_close' : 'valve_open',
-  targets: e.targets, start_s: e.start, ...(e.duration !== undefined ? { duration_s: e.duration } : {}), ...(e.finalOpening !== undefined ? { final_opening: e.finalOpening } : {}), ...(e.curve ? { curve: e.curve } : {}),
+  kind: e.turbineOp ? `turbine_${e.turbineOp}` : e.kind === 'pumpTrip' ? (e.pumpMode === 'ramp' ? 'pump_stop_ramp' : e.pumpMode === 'start' ? 'pump_start' : e.pumpMode === 'speed' ? 'pump_speed_law' : e.pumpMode === 'torque' ? 'pump_torque_law' : 'pump_trip') : e.kind === 'valveClose' ? 'valve_close' : 'valve_open',
+  targets: e.targets, start_s: e.start, ...(e.duration !== undefined ? { duration_s: e.duration } : {}), ...(e.finalOpening !== undefined ? { final_opening: e.finalOpening } : {}), ...(e.curve || e.torque ? { curve: e.curve ?? e.torque } : {}),
 });
 
 /** Results in a compact form: worst points, checks, devices, pumps. */
@@ -132,6 +132,7 @@ function pipeResults(net: Network, out: RunOutput, ids?: string[]) {
 const opIn = (o: { kind: string; targets: string[]; start_s?: number; duration_s?: number; final_opening?: number; exponent?: number; curve?: [number, number][] }): TransientEvent => {
   if (!OP_KINDS.includes(o.kind)) fail(`Unknown operation kind ${o.kind}. Use one of ${OP_KINDS.join(', ')}.`);
   const start = o.start_s ?? 1;
+  if (o.kind === 'pump_speed_law' || o.kind === 'pump_torque_law') { if (!o.curve?.length) fail(`${o.kind} needs its curve: [time s, ${o.kind === 'pump_speed_law' ? 'speed / rated speed' : 'torque N·m'}].`); return { kind: 'pumpTrip', targets: o.targets, start, ...(o.kind === 'pump_speed_law' ? { pumpMode: 'speed', curve: o.curve } : { pumpMode: 'torque', torque: o.curve }) } as TransientEvent; }
   if (o.kind.startsWith('pump')) return { kind: 'pumpTrip', pumpMode: o.kind === 'pump_trip' ? 'trip' : o.kind === 'pump_stop_ramp' ? 'ramp' : 'start', targets: o.targets, start, duration: o.duration_s ?? 5 };
   const close = o.kind === 'valve_close' || o.kind === 'turbine_rejection';
   return { kind: close ? 'valveClose' : 'valveOpen', targets: o.targets, start, duration: o.duration_s ?? 10, finalOpening: o.final_opening ?? (close ? 0 : 1), exponent: o.exponent ?? 1, ...(o.curve ? { curve: o.curve } : {}), ...(o.kind.startsWith('turbine') ? { turbineOp: close ? 'rejection' : 'acceptance' } : {}) } as TransientEvent;

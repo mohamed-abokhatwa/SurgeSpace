@@ -163,7 +163,8 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
   // loss that grows with the flow (EPANET 2.2's treatment)
   const st = net.settings;
   const gEm = Math.max(st.emitterExp ?? 0.5, 0.05);
-  const emC = net.nodes.map((n) => (n.kind === 'reservoir' ? 0 : Math.max(n.emitter ?? 0, 0)));
+  // an outlet that runs before the event and closes in it is an orifice here
+  const emC = net.nodes.map((n) => (n.kind === 'reservoir' ? 0 : Math.max(n.emitter ?? 0, 0) + (n.outlet?.closes ? (n.outlet.cd ?? 0.6) * (Math.PI / 4) * n.outlet.diameter ** 2 * Math.sqrt(2 * G) : 0)));
   const qEm = emC.map((c, i) => (c > 0 ? c * Math.sqrt(Math.max((init?.heads.get(net.nodes[i].id) ?? maxFixed) - net.nodes[i].elev, 1)) : 0));
   const pda = st.demandModel === 'PDA';
   const pMin = st.pdaMin ?? 0, pReq = Math.max(st.pdaReq ?? 0.1, pMin + 0.01), pExp = Math.max(st.pdaExp ?? 0.5, 0.05);

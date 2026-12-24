@@ -25,10 +25,10 @@ export interface SecondResult {
 /** What this program does not calculate. With any of these the run has no second opinion. */
 export function notCovered(net: Network): string[] {
   const out = new Set<string>(), ev = [net.event, ...(net.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
-  const real = (s?: { mode: string }) => !!s && s.mode !== 'ideal';
+  const real = (s?: { mode: string; openTime?: number }) => !!s && (s.mode !== 'ideal' || !!s.openTime);
   for (const n of net.nodes) {
     if (n.airValve?.closeTime && !n.airValve.treatAsJunction) out.add('an air valve that closes slowly');
-    if (n.tank?.differential) out.add('a differential surge tank');
+    if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir'); if (n.outlet?.closes) out.add('an outlet that closes');
   }
   for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); if (real(p.checkValve)) out.add('a check valve that closes late'); }
   for (const p of net.pumps) {
@@ -36,6 +36,7 @@ export function notCovered(net: Network): string[] {
     if (!p.checkValve) out.add('a pump without a check valve'); if (p.vsd && p.vsd.active !== false) out.add('a pump that holds a pressure by its speed'); if (p.motor && ev.some((e) => e.pumpMode === 'start' && e.targets.includes(p.id))) out.add('a motor start by its torque curve'); if (p.power) out.add('a constant-power pump');
   }
   for (const v of net.valves) { if (v.control?.active) out.add('a control valve that keeps acting'); if (v.turbine) out.add('a turbine'); if (real(v.checkSpec)) out.add('a check valve that closes late'); }
+  if (ev.some((e) => e.pumpMode === 'speed' || e.pumpMode === 'torque')) out.add('a speed or torque law of a drive');
   if (net.settings.engine === 'rigid') out.add('a run with rigid water columns');
   return [...out];
 }

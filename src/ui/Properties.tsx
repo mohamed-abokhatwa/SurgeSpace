@@ -660,6 +660,8 @@ function TurbineGroup({ v, setValve, net, result }: { v: Valve; setValve: (f: (v
           </select>
         </label>
         {t.characteristic && <label className="field"><span>Runaway speed <em className="unit">× rated</em></span><input type="number" step="0.05" placeholder="by type" value={t.characteristic.runaway ?? ''} onChange={(e) => setT({ characteristic: { ...t.characteristic!, runaway: num(e.target.value) || undefined } })} /></label>}
+        <label className="field" style={{ gridColumn: '1 / -1' }}><span><input type="checkbox" checked={!!t.loadTorque} onChange={(e) => setT({ loadTorque: e.target.checked ? [[0, +((P * 1000) / ((2 * Math.PI * t.speed) / 60)).toFixed(0)], [2, 0]] : undefined })} /> The generator keeps a torque after the load rejection</span></label>
+        {t.loadTorque && <div style={{ gridColumn: '1 / -1' }}><PairsField label="Time from the rejection (s), torque of the generator (N·m)" value={t.loadTorque} onChange={(c) => setT({ loadTorque: c })} rows={4} /></div>}
         <QNum label="Gate bore" q="diameter" value={v.diameter} digits={1} onChange={(x) => x && setValve((y) => ({ ...y, diameter: x, k0: +turbineK(y.turbine!, x).toFixed(3) }))} />
       </div>
       <p className="hint">Rated output {fmtQ(P, 'power', 0, units)}. The gates are sized so the turbine passes the rated flow at the rated head (K = {v.k0}). Operate it in Operations → Turbine load rejection / acceptance.</p>

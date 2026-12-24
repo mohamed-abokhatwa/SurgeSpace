@@ -285,6 +285,7 @@ export function outletOpening(openTime: number | undefined, tOpen: number, t: nu
 }
 
 /** Flow through an outlet that is open to a share, m³/s, at a pressure head p, m. */
+export const outletShare = (o: { closes?: boolean; openTime?: number }, tOpen: number, t: number) => (o.closes ? 1 - outletOpening(o.openTime, tOpen, t) : outletOpening(o.openTime, tOpen, t));
 export const outletFlow = (o: { diameter: number; cd?: number; curve?: [number, number][] }, open: number, p: number) => (p <= 0 || open <= 0 ? 0 : open * (o.curve && o.curve.length > 1 ? Math.max(0, interpTable(o.curve, p)) : (o.cd ?? 0.6) * area(o.diameter) * Math.sqrt(2 * G * p)));
 
 /** Typical design-B induction motor torque–speed curve (torque / full-load torque against speed / rated speed). */

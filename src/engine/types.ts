@@ -154,6 +154,9 @@ export interface OpenTank {
   bottomElev: number;
   /** Overflow (top) elevation, m. Water above it spills. */
   topElev: number;
+  /** Overflow weir at the top: discharge coefficient (m^0.5/s, about 1.8) and length, m. The water then stands above the top
+   *  while it spills; without it whatever comes above the top is gone at once. */
+  weir?: { coefficient: number; length: number };
   /** Connection pipe diameter, m. */
   connDiameter: number;
   /** Loss coefficients into / out of the tank (on connection velocity). */
@@ -393,6 +396,8 @@ export interface CheckValveSpec {
   dynamic?: [number, number][];
   /** Head difference needed to open it again, m. */
   openHead?: number;
+  /** Time the disc takes to open, s (0 = at once). */
+  openTime?: number;
   /** Valve bore, m (defaults to the pipe, valve or pump discharge pipe diameter). */
   diameter?: number;
   /** Loss coefficient fully open (a pipe check valve adds this loss; for pumps and valves it shapes the closure). */
@@ -424,6 +429,8 @@ export interface Outlet {
   time?: number;
   /** Opening time, s (0 = instant). */
   openTime?: number;
+  /** It runs before the event and closes at `time` over `openTime`, instead of opening (orifice only). */
+  closes?: boolean;
   /** 'pressure': bursting pressure head, m. */
   burstHead?: number;
   /** Rating curve instead of an orifice: [pressure head m, flow m³/s] fully open. */
@@ -562,6 +569,8 @@ export interface TurbineSpec {
   /** Speed governor: after a load rejection the gates follow a PI controller on the speed (instead of a set
    *  closure), limited by the fastest closing time. */
   governor?: { kp?: number; ti?: number; closeTime: number };
+  /** Torque the generator still takes after a load rejection: [time from it s, N·m] (default none, only windage and friction). */
+  loadTorque?: [number, number][];
   /** Runner characteristic in the surge run: flow and efficiency change with the unit speed ν = (n/n_r)/√(H/H_r),
    *  so the flow falls (Francis) or rises (Kaplan) as the unit speeds up after a load rejection, and the
    *  efficiency falls to zero at runaway. Without it the turbine passes flow like a valve (gate opening only). */
@@ -601,7 +610,11 @@ export interface TransientEvent {
   /** Pump events: 'trip' = power failure, speed falls by inertia; 'ramp' = controlled stop (VFD), speed
    *  forced linearly to zero over `duration`; 'start' = pump start, off in steady state and speed raised
    *  linearly to full over `duration`. */
-  pumpMode?: 'trip' | 'ramp' | 'start';
+  /** 'speed' = the drive follows `curve` ([time from start s, speed / rated speed]); 'torque' = the drive gives the torque of
+   *  `torque` and the speed follows from it, the pump and the inertia. */
+  pumpMode?: 'trip' | 'ramp' | 'start' | 'speed' | 'torque';
+  /** Pump events 'torque': [time from start s, torque of the motor N·m]. */
+  torque?: [number, number][];
   /** Valve events on turbines: load rejection (generator disconnects, gates close) or load acceptance (gates open). */
   turbineOp?: 'rejection' | 'acceptance';
 }

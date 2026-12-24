@@ -4,6 +4,7 @@ import type { Network, TransientEvent, EventKind } from '../engine/types';
 import { PairsField } from './ValveEditors';
 import { valveKind, EL } from '../app/elements';
 import { tr } from '../app/i18n';
+import { pumpRatedQ, pumpTorqueQuadratic } from '../engine/hydraulics';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
@@ -12,11 +13,15 @@ const KINDS: { kind: EventKind; mode?: string; label: string; hint: string }[] =
   { kind: 'pumpTrip', mode: 'trip', label: 'Pump power failure', hint: 'Power is lost; the pump runs down on its inertia.' },
   { kind: 'pumpTrip', mode: 'ramp', label: 'Pump controlled stop', hint: 'A drive (VFD / soft starter) brings the speed down to zero over the ramp time.' },
   { kind: 'pumpTrip', mode: 'start', label: 'Pump start-up', hint: 'Off in the steady state; speed rises to full over the ramp time.' },
+  { kind: 'pumpTrip', mode: 'speed', label: 'Pump speed law', hint: 'The drive follows a table of time and speed: any stop, start or change of speed of a running pump.' },
+  { kind: 'pumpTrip', mode: 'torque', label: 'Pump torque law', hint: 'The drive gives a table of torque; the speed follows from it, the pump and its inertia.' },
   { kind: 'valveClose', label: 'Valve closing', hint: 'Valve moves towards its final stroke, by stroke time and law or by an operating curve.' },
   { kind: 'valveOpen', label: 'Valve opening', hint: 'Valve opens from its steady stroke.' },
   { kind: 'valveClose', mode: 'rejection', label: 'Turbine load rejection', hint: 'The generator disconnects: the runner speeds up while the governor closes the wicket gates over the stroke time.' },
   { kind: 'valveOpen', mode: 'acceptance', label: 'Turbine load acceptance', hint: 'The governor opens the wicket gates to take load; the unit stays synchronised to the grid.' },
 ];
+/** Torque of a pump at its rated duty, N·m. */
+const ratedTorque = (net: Network, id?: string) => { const p = net.pumps.find((x) => x.id === id); if (!p) return 1000; const t = pumpTorqueQuadratic(p), q = pumpRatedQ(p); return Math.round(t.ta + t.tb * q + t.tc * q * q); };
 const keyOf = (e: TransientEvent) => (e.kind === 'pumpTrip' ? `pumpTrip:${e.pumpMode ?? 'trip'}` : e.turbineOp ? `${e.kind}:${e.turbineOp}` : e.kind);
 
 /** Where a pressure switch usually sits: the discharge of the first running pump. */
@@ -36,7 +41,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
           const pump = kind === 'pumpTrip';
           const turb = mode === 'rejection' || mode === 'acceptance' ? (mode as 'rejection' | 'acceptance') : undefined;
           const targets = pump === isPump && !!turb === !!ev.turbineOp ? ev.targets : pump ? net.pumps.filter((p) => p.on).map((p) => p.id) : turb ? net.valves.filter((v) => v.turbine).map((v) => v.id) : net.valves.filter((v) => !v.turbine).slice(0, 1).map((v) => v.id);
-          set({ kind, pumpMode: pump ? (mode as 'trip' | 'ramp' | 'start') : undefined, turbineOp: turb, targets, duration: ev.duration ?? 5, curve: pump ? undefined : ev.curve, finalOpening: turb === 'rejection' ? 0 : turb === 'acceptance' ? 1 : ev.finalOpening });
+          set({ kind, pumpMode: pump ? (mode as TransientEvent['pumpMode']) : undefined, torque: mode === 'torque' ? ev.torque ?? [[0, ratedTorque(net, targets[0])], [10, 0]] : undefined, turbineOp: turb, targets, duration: ev.duration ?? 5, curve: mode === 'speed' ? [[0, 1], [20, 0]] : pump || isPump ? undefined : ev.curve, finalOpening: turb === 'rejection' ? 0 : turb === 'acceptance' ? 1 : ev.finalOpening });
         }}>
           {KINDS.map((x) => <option key={x.label} value={`${x.kind}${x.mode ? ':' + x.mode : ''}`}>{x.label}</option>)}
         </select>
@@ -53,7 +58,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
       </div>
       <div className="grid2" style={{ marginTop: 8 }}>
         <label className="field"><span>Starts at <em className="unit">s</em></span><input type="number" step="0.1" value={ev.start} onChange={(e) => set({ start: num(e.target.value) || 0 })} /></label>
-        {isPump && (ev.pumpMode ?? 'trip') !== 'trip' && <label className="field"><span>Ramp time <em className="unit">s</em></span><input type="number" step="0.5" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
+        {isPump && (ev.pumpMode === 'ramp' || ev.pumpMode === 'start') && <label className="field"><span>Ramp time <em className="unit">s</em></span><input type="number" step="0.5" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
         {!isPump && (
           <label className="field"><span>Movement</span>
             <select value={ev.curve ? 'curve' : 'stroke'} onChange={(e) => set({ curve: e.target.value === 'curve' ? [[0, ev.kind === 'valveClose' ? 1 : 0], [(ev.duration ?? 5) / 2, 0.2], [ev.duration ?? 5, ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)]] : undefined })}>
@@ -84,6 +89,8 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
         )}
       </div>
       {ev.when && <datalist id="op-nodes">{net.nodes.slice(0, 3000).map((n) => <option key={n.id} value={n.id} />)}</datalist>}
+      {ev.pumpMode === 'speed' && <PairsField label="Time from start (s), speed / rated speed" value={ev.curve} onChange={(c) => set({ curve: c.length ? c : ev.curve })} rows={5} />}
+      {ev.pumpMode === 'torque' && <PairsField label="Time from start (s), torque of the motor of one pump (N·m)" value={ev.torque} onChange={(c) => set({ torque: c.length ? c : ev.torque })} rows={5} />}
       {!isPump && ev.curve && <PairsField key={ev.curve.length} label="Time from start (s), stroke (0 shut – 1 open)" value={ev.curve} onChange={(c) => set({ curve: c.length >= 2 ? c : ev.curve })} rows={6} />}
     </div>
   );
@@ -117,7 +124,7 @@ export function OperationsPanel({ net, setNet }: { net: Network; setNet: SetNet 
       {shown.length > 0 && (
         <div className="op-timeline" aria-label="Operations timeline">
           {shown.map((ev, i) => {
-            const len = ev.kind === 'pumpTrip' ? ((ev.pumpMode ?? 'trip') === 'trip' ? 0 : ev.duration ?? 0) : ev.curve ? Math.max(...ev.curve.map((c) => c[0])) : ev.duration ?? 0;
+            const len = ev.kind === 'pumpTrip' ? ((ev.pumpMode ?? 'trip') === 'trip' ? 0 : ev.curve ? Math.max(...ev.curve.map((c) => c[0])) : ev.torque ? Math.max(...ev.torque.map((c) => c[0])) : ev.duration ?? 0) : ev.curve ? Math.max(...ev.curve.map((c) => c[0])) : ev.duration ?? 0;
             return (
               <div key={i} className="op-row">
                 <span className="op-num small">{i + 1}</span>

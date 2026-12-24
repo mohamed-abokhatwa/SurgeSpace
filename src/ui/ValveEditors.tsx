@@ -52,6 +52,7 @@ export function CheckValveEditor({ spec, onChange, boreHint, showLoss }: { spec:
         {m !== 'ideal' && <Num label="Closing time (s)" value={spec.closeTime ?? 0} step={0.05} onChange={(x) => set({ closeTime: Math.max(x ?? 0, 0) })} />}
         {m !== 'ideal' && <Num label="Bore (mm)" value={spec.diameter ?? boreHint} scale={1000} digits={0} list="dn-sizes" optional onChange={(x) => set({ diameter: x })} />}
         {(m !== 'ideal' || showLoss) && <Num label="K fully open" value={spec.kOpen ?? 1} step={0.1} onChange={(x) => set({ kOpen: Math.max(x ?? 1, 0.001) })} />}
+        <Num label="Opening time of the disc (s)" value={spec.openTime ?? 0} step={0.1} onChange={(x) => set({ openTime: x && x > 0 ? x : undefined })} />
         <Num label="Reopens at Δh (m)" value={spec.openHead} optional onChange={(x) => set({ openHead: x })} />
       </div>
       {m === 'dynamic' && <PairsField key={m} label="Dynamic characteristic: deceleration (m/s²), reverse velocity at closure (m/s)" value={spec.dynamic} onChange={(d) => set({ dynamic: d })} note={'0, 0\n2, 0.15\n10, 0.5'} />}
@@ -155,21 +156,22 @@ export function OutletEditor({ n, setOutlet }: { n: NetNode; setOutlet: (p: Part
   return (
     <>
       <div className="grid2">
-        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Opens</span>
-          <select value={o.trigger} onChange={(e) => setOutlet({ trigger: e.target.value as Outlet['trigger'] })}>
-            <option value="time">At a set time (blow-off, hydrant, burst)</option>
-            <option value="pressure">At a bursting pressure (burst disc)</option>
+        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Moves</span>
+          <select value={o.closes ? 'closes' : o.trigger} onChange={(e) => setOutlet(e.target.value === 'closes' ? { trigger: 'time', closes: true, curve: undefined } : { trigger: e.target.value as Outlet['trigger'], closes: undefined })}>
+            <option value="time">Opens at a set time (blow-off, hydrant, burst)</option>
+            <option value="closes">Runs before the event and closes at a set time</option>
+            <option value="pressure">Opens at a bursting pressure (burst disc)</option>
           </select>
         </label>
         <Num label="Opening Ø (mm)" value={o.diameter} scale={1000} digits={0} list="dn-sizes" onChange={(x) => setOutlet({ diameter: Math.max(x ?? 0.05, 0.002) })} />
         <Num label="Cd" value={o.cd ?? 0.6} step={0.05} onChange={(x) => setOutlet({ cd: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />
-        {o.trigger === 'time' ? <Num label="Opens at (s)" value={o.time ?? 0} step={0.5} onChange={(x) => setOutlet({ time: Math.max(x ?? 0, 0) })} />
+        {o.trigger === 'time' ? <Num label={o.closes ? 'Closes at (s)' : 'Opens at (s)'} value={o.time ?? 0} step={0.5} onChange={(x) => setOutlet({ time: Math.max(x ?? 0, 0) })} />
           : <Num label="Bursting pressure (m)" value={o.burstHead} onChange={(x) => setOutlet({ burstHead: x })} />}
-        <Num label="Opening time (s)" value={o.openTime ?? 0} step={0.1} onChange={(x) => setOutlet({ openTime: Math.max(x ?? 0, 0) })} />
+        <Num label={o.closes ? 'Closing time (s)' : 'Opening time (s)'} value={o.openTime ?? 0} step={0.1} onChange={(x) => setOutlet({ openTime: Math.max(x ?? 0, 0) })} />
       </div>
-      <label className="row small"><input type="checkbox" checked={!!o.curve} onChange={(e) => setOutlet({ curve: e.target.checked ? [[0, 0], [10, 0.02], [40, 0.04]] : undefined })} /> By a rating curve instead of an opening</label>
+      {!o.closes && <label className="row small"><input type="checkbox" checked={!!o.curve} onChange={(e) => setOutlet({ curve: e.target.checked ? [[0, 0], [10, 0.02], [40, 0.04]] : undefined })} /> By a rating curve instead of an opening</label>}
       {o.curve && <PairsField label="Pressure (m), flow (L/s) — fully open" value={o.curve.map(([p, q]) => [p, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => setOutlet({ curve: t.map(([p, q]) => [p, q / 1000] as [number, number]) })} rows={4} />}
-      <p className="muted dev-note">Closed in the steady state. Discharges to air: Q = Cd·A·opening·√(2g·p). A burst disc stays open once it bursts.</p>
+      <p className="muted dev-note">{o.closes ? 'Runs in the steady state: its flow is part of it.' : 'Closed in the steady state.'} Discharges to air: Q = Cd·A·opening·√(2g·p). A burst disc stays open once it bursts.</p>
     </>
   );
 }

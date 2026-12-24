@@ -222,6 +222,8 @@ function TankEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         )}
         <Num label="Bottom level (m)" value={t.bottomElev} onChange={(x) => set({ bottomElev: x ?? n.elev })} />
         <Num label="Top / overflow (m)" value={t.topElev} onChange={(x) => set({ topElev: x ?? n.elev + 10 })} />
+        <Num label="Overflow weir length (m)" value={t.weir?.length} optional onChange={(x) => set({ weir: x && x > 0 ? { coefficient: t.weir?.coefficient ?? 1.8, length: x } : undefined })} />
+        {t.weir && <Num label="Weir coefficient" value={t.weir.coefficient} step={0.05} onChange={(x) => set({ weir: { ...t.weir!, coefficient: Math.max(x ?? 1.8, 0.1) } })} />}
         {t.oneWay && <Num label="Water level (m)" value={t.initialLevel} onChange={(x) => set({ initialLevel: x })} />}
         <Num label="Connection Ø (mm)" value={t.connDiameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ connDiameter: Math.max(x ?? 0.1, 0.01) })} />
         <Num label="K in" value={t.kIn} step={0.1} onChange={(x) => set({ kIn: Math.max(x ?? 0, 0) })} />
