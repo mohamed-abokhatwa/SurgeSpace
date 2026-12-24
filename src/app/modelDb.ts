@@ -2,6 +2,7 @@
 // surge vessels with their data, in SI. The database keeps feet, cubic feet per second and psi whatever units were shown.
 import { PIPE_MATERIALS, typicalWall } from './catalogues';
 import { dutyCurve } from './guess';
+import { solveSteady } from '../engine/steady';
 import { SqliteFile, type Row } from './sqliteRead';
 import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type Valve } from '../engine/types';
 
@@ -171,5 +172,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     if (flow > 0) moments.push({ time: t, label: open.length > 3 ? `${open.slice(0, 3).join(', ')} and ${open.length - 3} more` : open.join(', ') || 'constant demands', flow: r(flow, 5) });
   }
   if (moments.length > 1) { const m = [...moments].reverse().find((x) => x.time <= when + 1e-6) ?? moments[0]; notes.push(`The demands follow ${used2.length} time patterns with ${moments.length} different moments (${(Math.min(...moments.map((x) => x.flow)) * 1000).toFixed(0)} to ${(Math.max(...moments.map((x) => x.flow)) * 1000).toFixed(0)} L/s). The model stands at ${(when / 3600).toFixed(0)} h: ${m.label}, ${(m.flow * 1000).toFixed(0)} L/s. Study the other moments too: the worst one is not known beforehand.`); }
+  // a constant friction factor taken from the flow before the event is zero wherever the water stood still: such results are no yardstick there
+  if (steadyF && pipes.length > 20) try { const q = solveSteady(net).flows, idle = pipes.filter((p) => Math.abs(q.get(p.id) ?? 0) / ((Math.PI / 4) * p.diameter ** 2) < 0.02).length; if (idle > 0.1 * pipes.length) notes.push(`In ${idle} of ${pipes.length} pipes the water hardly moves before the event. A program that takes its friction factor from that flow runs them without any friction, so its lows can be metres lower and its spikes higher than here, where friction acts as soon as the water moves.`); } catch { /* the notes do without it */ }
   return { network: net, notes, scenarios, scenario: N(s0?.ScenarioID), moments, time: when };
 }

@@ -63,7 +63,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
 
   return (
     <div className="modal-back" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={{ padding: 18 }} onClick={(e) => e.stopPropagation()}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2 style={{ margin: 0, fontSize: 18 }}>Import a model</h2>
           <button className="btn ghost" onClick={onClose} aria-label="Close">×</button>

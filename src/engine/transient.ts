@@ -1108,6 +1108,10 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       els.forEach((e, k) => (x[free.length + k] = e.Q));
       speedVars.forEach((e, k) => (x[free.length + els.length + k] = e.alpha));
       const headOf = (i: number, v: number[]) => (isRes[i] ? Hn[i] : v[free.indexOf(i)]);
+      const speedRow = (k: number, v: number[]) => {
+        const e = speedVars[k], a = v[free.length + els.length + k], T = dTorque(e, a, v[free.length + els.indexOf(e)]), rs = a - e.alpha + (dt * (T + e.T)) / (2 * e.I * e.w);
+        return rs > 0 && a <= minAlpha(e) + 1e-12 ? 0 : rs; // a pump that has come to rest stays at rest: the balance no longer has to be met
+      };
       const resid = (v: number[]) => {
         const r = new Array(nv).fill(0);
         free.forEach((i, k) => (r[k] = nodeFlow(i, Math.max(v[k], vapourH(i) + 1e-13))));
@@ -1121,27 +1125,35 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
           const alpha = e.kind === 'pump' ? (sv >= 0 ? v[free.length + els.length + sv] : e.on ? e.alphaSet : 0) : 0;
           r[free.length + k] = elFlowAt(e, headOf(e.i, v), headOf(e.j, v), q, alpha);
         });
-        speedVars.forEach((e, k) => {
-          const a = v[free.length + els.length + k];
-          const q = v[free.length + els.indexOf(e)];
-          const T = dTorque(e, a, q);
-          const rs = a - e.alpha + (dt * (T + e.T)) / (2 * e.I * e.w);
-          // a pump that has come to rest stays at rest: the balance no longer has to be met
-          r[free.length + els.length + k] = rs > 0 && a <= minAlpha(e) + 1e-12 ? 0 : rs;
-        });
+        speedVars.forEach((_, k) => { r[free.length + els.length + k] = speedRow(k, v); });
         return r;
       };
       for (let it = 0; it < 60; it++) {
         const r = resid(x);
         const norm = Math.max(...r.map(Math.abs));
         if (norm < 1e-9) break;
-        const J = Array.from({ length: nv }, () => new Array(nv).fill(0));
-        for (let k = 0; k < nv; k++) {
-          const h = k < free.length ? 2e-6 : 1e-6 * Math.max(1, Math.abs(x[k])); // heads: finely, a tank nearly at rest answers sharply
-          const xp = x.slice();
-          xp[k] += h;
-          const rp = resid(xp);
-          for (let m = 0; m < nv; m++) J[m][k] = (rp[m] - r[m]) / h;
+        // each unknown touches only its neighbours: a head its node balance and the elements that meet there, a flow its own
+        // element and the two balances, a speed its pump
+        const J = Array.from({ length: nv }, () => new Array(nv).fill(0)), nf = free.length, ne = els.length;
+        const alphaOf = (e: Element, v: number[]) => { if (e.kind !== 'pump') return 0; const sv = e.tripped ? speedVars.indexOf(e) : -1; return sv >= 0 ? v[nf + ne + sv] : e.on ? e.alphaSet : 0; };
+        const elRow = (m: number, v: number[]) => { const e = els[m]; return elFlowAt(e, headOf(e.i, v), headOf(e.j, v), v[nf + m], alphaOf(e, v)); };
+        for (let k = 0; k < nf; k++) {
+          const h = 2e-6, i = free[k], was = x[k]; // heads: finely, a tank nearly at rest answers sharply
+          const q0 = nodeFlow(i, Math.max(was, vapourH(i) + 1e-13)); x[k] = was + h;
+          J[k][k] = (nodeFlow(i, Math.max(x[k], vapourH(i) + 1e-13)) - q0) / h;
+          for (let m = 0; m < ne; m++) if (els[m].i === i || els[m].j === i) J[nf + m][k] = (elRow(m, x) - r[nf + m]) / h;
+          x[k] = was;
+        }
+        for (let m = 0; m < ne; m++) {
+          const k = nf + m, e = els[m], was = x[k], h = 1e-6 * Math.max(1, Math.abs(was)), fi = free.indexOf(e.i), fj = free.indexOf(e.j), sv = e.kind === 'pump' && e.tripped ? speedVars.indexOf(e) : -1;
+          if (fi >= 0) J[fi][k] -= 1; if (fj >= 0) J[fj][k] += 1;
+          x[k] = was + h; J[k][k] = (elRow(m, x) - r[k]) / h;
+          if (sv >= 0) J[nf + ne + sv][k] = (speedRow(sv, x) - r[nf + ne + sv]) / h;
+          x[k] = was;
+        }
+        for (let m = 0; m < speedVars.length; m++) {
+          const k = nf + ne + m, was = x[k], h = 1e-6 * Math.max(1, Math.abs(was)), at = nf + els.indexOf(speedVars[m]);
+          x[k] = was + h; J[k][k] = (speedRow(m, x) - r[k]) / h; J[at][k] = (elRow(at - nf, x) - r[at]) / h; x[k] = was;
         }
         const dxv = solveDense(J, r.map((v) => -v));
         let lam = 1, better = false;

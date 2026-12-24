@@ -133,5 +133,11 @@ export async function runStudy(net: Network, o: { rates?: Partial<Rates>; scenar
   const { closingEnds, CLOSING_LAWS } = await import('../app/closing'), bare = f.study.best?.net ?? net;
   const jobs = closingEnds(bare).flatMap((e) => CLOSING_LAWS.map((law) => ({ type: 'closing' as const, net: bare, tank: e.tank, shut: e.shut, law })));
   const closing = jobs.length ? (await callParallel<{ closing: ClosingResult | null }>(jobs, undefined, (_k, m, d) => say(m, d))).flatMap((r) => (r instanceof Error || !r.closing ? [] : [r.closing])) : [];
-  return { scenarios, study: { ...f.study, ...(closing.length ? { closing } : {}), ...(told.length ? { told } : {}), log } };
+  // demands that change with time: the design has to hold at every moment, not only at the one it was sized for
+  const { momentRuns } = await import('../app/autopilot/protect'), gov = scenarios.find((s) => s.governing) ?? scenarios[0], at = f.study.best && f.study.best.id !== 'none' && gov ? momentRuns(f.study.best.net, net) : [];
+  if (at.length) say(`Checking the recommended design at all ${at.length} moments of the demands…`);
+  const mr = at.length ? await callParallel<{ row: ScenarioResult }>(at.map((m) => ({ type: 'scenario' as const, net: m.net, scenario: f.study.best!.events?.[gov.id] ? { ...gov, events: f.study.best!.events[gov.id] } : gov })), (d, t) => say(`Moments of the demands: ${d} of ${t} done…`)) : [];
+  const moments = mr.flatMap((r, k) => (r instanceof Error ? [] : [{ name: at[k].name, minP: r.row.minP, minAt: r.row.minAt, maxP: r.row.maxP, pass: r.row.pass }]));
+  if (moments.length) say(moments.every((m) => m.pass) ? `The design holds at all ${moments.length} moments.` : `The design does not hold at ${moments.filter((m) => !m.pass).map((m) => m.name).join(', ')}: open that case and design for it.`);
+  return { scenarios, study: { ...f.study, ...(moments.length ? { moments } : {}), ...(closing.length ? { closing } : {}), ...(told.length ? { told } : {}), log } };
 }

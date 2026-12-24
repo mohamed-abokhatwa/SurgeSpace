@@ -381,7 +381,7 @@ export const AR_PANELS: Record<string, string> = {
   'High point in the long section': 'نقطة عالية في القطاع الطولي',
   'How fast the tank inlet valves may close': 'أسرع زمن آمن لإغلاق محابس مداخل الخزانات', 'pumps running, one tank served': 'المضخات تعمل وخزان واحد يستقبل الماء', 'Shortest safe time': 'أقصر زمن آمن', 'Twice as slow': 'بضعف الزمن', 'By valve type': 'حسب نوع المحبس',
   'The characteristic of the valve decides: nearly all the flow is cut at the end of the stroke. Set the actuator to the slower time, or use the curve of the valve that is bought.': 'خاصية المحبس هي الحاكمة: معظم التصرف ينقطع في آخر الشوط. اضبط المشغل على الزمن الأبطأ، أو استخدم منحنى المحبس المشترى.',
-  'air valves': 'صمام هواء',
+  'air valves': 'صمام هواء', 'Not enough at': 'لا يكفي عند', 'Open that case and design for it.': 'افتح تلك الحالة وصمّم لها.', 'It holds at every moment of the demands': 'يصمد التصميم في كل لحظات الاستهلاك', 'All moments': 'كل اللحظات', 'Moment': 'اللحظة',
   'AI is reading': 'الذكاء الاصطناعي يقرأ', 'Accept': 'قبول', 'Accept all with confidence ≥ 70 %': 'قبول كل ما ثقته ≥ 70 %', 'Add an AI account': 'إضافة حساب ذكاء اصطناعي',
   'Add an item': 'إضافة بند', 'Add data sheet': 'إضافة صحيفة بيانات', 'Air valve on the drawings': 'محبس هواء على المخططات', 'Air valves from the plan not added': 'لم تُضف محابس الهواء من الخطة',
   'Air valves on the drawings': 'محابس الهواء على المخططات', 'All documents': 'كل المستندات', 'All duty pumps trip together on power failure.': 'تتوقف كل المضخات العاملة معاً عند انقطاع الكهرباء.', 'Basis of the model': 'أساس النموذج',

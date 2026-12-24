@@ -10,12 +10,14 @@ import type { Network, TransientEvent } from '../../engine/types';
 import { applyAirValvePlan, planAirValves, testAirValvePlan, type AirValvePlanItem } from '../airValvePlan';
 import { DIP_SIZES, dippingTank, resizeDip, searchDip, tryTanks } from '../dipTank';
 import type { ClosingResult } from '../closing';
+import { resolveCases } from '../cases';
 import { deviceDefaults } from '../elements';
 import { summarise, margin, pumpStations, runScenarios, scenarioNet, type Scenario, type ScenarioResult } from './scenarios';
 
 export { DEFAULT_RATES, type Rates } from './rates';
 import { drainsAfterStop, drainText } from '../../engine/drain';
 import { DEFAULT_RATES, type Rates } from './rates';
+import { fitter, type FitVessel } from './vesselFit';
 
 export interface CostItem { what: string; qty: string; cost: number }
 export interface ProtectionOption {
@@ -42,6 +44,8 @@ export interface ProtectionStudy {
   accuracy?: { lowest: number; highest: number };
   /** Shortest safe closing time of the inlet valve of each tank, on the recommended design. */
   closing?: ClosingResult[];
+  /** The recommended design on the governing case at every moment of the demands (irrigation blocks) kept in the project. */
+  moments?: { name: string; minP: number; minAt: string; maxP: number; pass: boolean }[];
   /** Operations left out because they cannot run at all, in words. */
   told?: string[];
   log: string[];
@@ -307,11 +311,22 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     }
     return { pnet, items, done };
   };
-  if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
+  const fitItems = (vs: FitVessel[]) => vs.map((v) => ({ what: `Air vessel at ${v.node}`, qty: `${v.V} m³`, cost: vesselCost(rates, v.V) }));
+  if (stations.length && isNetwork && branch === 'vessel') {
+    // a network: every vessel sized on its own side of the pumps, then smaller ones inside the network compared with one at the pumps
+    say(`Sizing an air vessel at ${stations.map((s) => s.key.split('>')[1]).join(' and ')}…`);
+    const f = fitter(net, scenarios, gov, say), one = f.atPumps();
+    if (one) push('vessel', 'Air vessel at the pumps', `A hydropneumatic vessel at each pump station discharge feeds the network when the pumps stop${one.some((v) => v.side === 'suction') ? '; the suction main, which surges on its own side of the pumps, has its own vessel' : ''}.`, f.put(net, one), fitItems(one));
+    else say('No vessel at the pumps alone is enough: the pressure falls where it cannot reach in time.');
+    say('Looking for places inside the network where smaller vessels do the same…');
+    const many = f.spread(one, (vs) => vs.reduce((c, v) => c + vesselCost(rates, v.V), 0)), inside = many?.filter((v) => v.side === 'delivery') ?? [];
+    if (many && inside.length > stations.length) push('vessels', `${many.length} air vessels, ${inside.length - stations.length} of them inside the network`, `A smaller vessel at the pumps and ${inside.length - stations.length > 1 ? 'others' : 'another'} near the places where the pressure falls: ${inside.reduce((v, x) => v + x.V, 0)} m³ on the delivery side${one ? ` instead of ${one.filter((v) => v.side === 'delivery').reduce((v, x) => v + x.V, 0)} m³` : ''}. More sites to build, power and maintain.`, f.put(net, many), fitItems(many));
+  } else if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
     const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
     if (v) push('vessel', 'Air vessel at the pumps', v.items.length > stations.length ? 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop; the suction main, which surges on its own side of the pumps, has its own vessel.' : 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
     if (avNet && !drainsAfterStop(net).length) {
-      const va = vesselOn(avNet, 'Air vessel with air valves', true);
+      const quick = isNetwork ? fitter(avNet, scenarios, gov, say) : null, small = quick?.atPumps() ?? null;
+      const va = quick ? (small ? { pnet: quick.put(avNet, small), items: fitItems(small), done: undefined } : null) : vesselOn(avNet, 'Air vessel with air valves', true);
       if (va) push('vessel+av', 'Air vessel and air valves', 'A smaller vessel at the pumps, with the air valve plan along the main.', va.pnet, [...avItems, ...va.items], undefined, va.done);
     }
   }
@@ -509,4 +524,11 @@ export function governingRun(study: ProtectionStudy, scenarios: Scenario[]): Net
   if (!gov) return best.net;
   const ev = best.events?.[gov.id];
   return scenarioNet(best.net, ev ? { ...gov, events: ev } : gov);
+}
+
+/** The recommended design with the demands of each moment the project keeps as a case (import opens them), on the governing case.
+ *  The grid is the coarser one of the search. */
+export function momentRuns(best: Network, project: Network): { name: string; net: Network }[] {
+  const list = (project.cases ?? []).filter((c) => c.id.startsWith('moment-')); if (list.length < 2) return [];
+  return resolveCases(list).map((c) => { const d = new Map(c.model.nodes.map((n) => [n.id, n.demand])); return { name: c.name, net: { ...best, cases: undefined, activeCase: undefined, nodes: best.nodes.map((n) => (d.has(n.id) ? { ...n, demand: d.get(n.id) } : n)), settings: { ...best.settings, maxAdjust: Math.max(best.settings.maxAdjust, 0.1), rigidTravel: Math.max(best.settings.rigidTravel ?? 0, 0.1) } } }; });
 }
