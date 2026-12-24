@@ -11,7 +11,7 @@ const DOES: [string, string][] = [
   ['Report', 'A complete engineering report in English or Arabic.'],
 ];
 const HOW: string[] = [
-  'Every run is calculated a second time by a separate program, written with another method. The two must agree before a result is called verified.',
+  'A run is calculated a second time by a separate program, written with another method. The two must agree before a result is called verified; what the second one does not cover is said.',
   'Thousands of random systems are held to rules that must always be true: water is conserved, and the way a line is drawn changes nothing.',
   'Checked against closed-form theory, EPANET, published cases and real projects.',
   'When something was assumed, left out or not tested, the program says so.',

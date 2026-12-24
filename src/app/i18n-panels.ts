@@ -751,7 +751,7 @@ export const AR_PANELS: Record<string, string> = {
   'Vessels, tanks, air valves and valve closures designed, tested in every case, costed and compared.': 'أوعية وخزانات وصمامات هواء وأزمنة إغلاق تُصمَّم وتُختبر في كل حالة وتُسعَّر وتُقارن.',
   'From drawings, tables and a description to a finished study.': 'من المخططات والجداول والوصف إلى دراسة مكتملة.',
   'A complete engineering report in English or Arabic.': 'تقرير هندسي كامل بالإنجليزية أو العربية.',
-  'Every run is calculated a second time by a separate program, written with another method. The two must agree before a result is called verified.': 'كل تشغيل يُحسب مرة ثانية ببرنامج مستقل مكتوب بطريقة أخرى. يجب أن يتفق الاثنان قبل أن تُسمى النتيجة متحققاً منها.',
+  'A run is calculated a second time by a separate program, written with another method. The two must agree before a result is called verified; what the second one does not cover is said.': 'يُحسب التشغيل مرة ثانية ببرنامج مستقل مكتوب بطريقة أخرى. يجب أن يتفق الاثنان قبل وصف النتيجة بأنها موثقة، وما لا يغطيه البرنامج الثاني يُذكر صراحة.',
   'Thousands of random systems are held to rules that must always be true: water is conserved, and the way a line is drawn changes nothing.': 'آلاف الأنظمة العشوائية تُختبر بقواعد يجب أن تصح دائماً: الماء محفوظ وطريقة رسم الخط لا تغيّر شيئاً.',
   'Checked against closed-form theory, EPANET, published cases and real projects.': 'تمت مقارنته بالحلول النظرية وEPANET وحالات منشورة ومشاريع حقيقية.',
   'When something was assumed, left out or not tested, the program says so.': 'عندما يكون شيء مفترضاً أو متروكاً أو غير مختبر يقول البرنامج ذلك.',
