@@ -63,7 +63,7 @@ export const trustNow = (net: Network, r: Pick<TransientResult, 'envelopes'>, t:
 export const slim = (r: TransientResult): TransientResult => ({ ...r, times: new Float64Array(0), nodeHead: {}, frameSamples: {}, frameHeads: {}, frameFlows: {}, valves: {}, airValves: {}, checkValves: {}, outlets: {}, savs: {}, reliefs: {}, pumps: {} });
 
 /** The second calculation of a run, compared with it. */
-export function verify(net: Network, r: TransientResult, budget = 120000): Trust {
+export function verify(net: Network, r: TransientResult, budget = 240000): Trust {
   const lines = ownChecks(net, r), missing = notCovered(net), far = beyondTested(net, r.steady.flows);
   let second: Trust['second'];
   if (missing.length) lines.push({ state: 'outside', text: 'The second calculation does not cover', detail: missing.join('; ') });
@@ -72,7 +72,7 @@ export function verify(net: Network, r: TransientResult, budget = 120000): Trust
     const st = solveSteady(net), T = r.steps * r.dt;
     // over the time in which the extremes were still made, with the same time step, or a coarser one when that would take too long
     const D = Math.min(T, Math.max(60, 1.2 * (r.settle?.tLastExtreme ?? T))), time = (steps: number) => { const t0 = Date.now(); secondRun(net, st, { duration: steps * r.dt, dt: r.dt }); return Date.now() - t0; }; time(20); const start = time(1), perStep = Math.max(time(100) - start, 1) / 100;
-    let dt = r.dt; while (perStep * (D / dt) > budget * 0.6 && dt < r.dt * 8) dt *= 1.25;
+    let dt = r.dt; while (perStep * (D / dt) > budget * 0.35 && dt < r.dt * 3) dt *= 1.25;
     const b = secondRun(net, st, { duration: D, dt, budget });
     if (!b) lines.push({ state: 'check', text: 'The second calculation did not finish' });
     else {
@@ -93,7 +93,7 @@ export function verify(net: Network, r: TransientResult, budget = 120000): Trust
         const boil = r.envelopes.some((e) => e.cavMax.some((v) => v > 1e-5)), cav = boil || r.slams.length > 0, typical = gaps[gaps.length >> 1], dHi = Math.abs(hi[0] - hi[1]), dLo = Math.abs(lo[0] - lo[1]), key = Math.max(dHi, dLo);
         second = { highest: hi, lowest: lo, anywhere: worst, where, typical, dt, ms: b.ms };
         const s = `${m1(hi[0])} / ${m1(hi[1])}, ${m1(lo[0])} / ${m1(lo[1])}`;
-        if (key <= Math.max(1, (cav ? 0.05 : 0.02) * swing)) lines.unshift({ state: 'ok', text: 'A second, separately written calculation gives the same highest and lowest pressure', detail: s });
+        if (key <= Math.max(1, (boil ? 0.03 : cav ? 0.05 : 0.02) * swing)) lines.unshift({ state: 'ok', text: 'A second, separately written calculation gives the same highest and lowest pressure', detail: s });
         else lines.unshift({ state: 'check', text: boil ? 'The water column separates, and the pressure when it closes again is uncertain: the second calculation differs' : cav ? 'A valve closes with a slam, and the height of its pressure spike is uncertain: the second calculation differs' : 'The second calculation gives a different highest or lowest pressure', detail: s });
         if (worst > Math.max(3, (cav ? 0.2 : 0.06) * swing)) lines.push({ state: 'check', text: 'At one place the two calculations differ more', detail: where });
       }

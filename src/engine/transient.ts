@@ -1934,6 +1934,21 @@ export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?
     return r;
   }
   const max = Math.max(own, o.maxDuration ?? net.settings.maxDuration ?? 3600);
+  // a large model: how long the run has to be is found with a coarser step, which follows the slow devices just as well; the
+  // run itself then goes a third past the last change of the extremes
+  if (!opt.exact && !opt.fixedDt) {
+    const g = gridOf(net, opt), ms = (g.points * (own / g.dt)) / 12500;
+    if (ms > 0.1 * maxMs) {
+      const c = runTransient(net, { ...opt, envelopeOnly: true, fixedDt: 3 * g.dt, until: { min: own, max, ms: maxMs } }), w = c.settle!.watch!;
+      if (c.ok && w.at > own + 1) {
+        const D = Math.ceil((w.pending.length ? w.at : Math.min(w.at, Math.max(own, w.calm * 1.35 + 5))) / 5 - 1e-9) * 5, r = runTransient({ ...net, settings: { ...net.settings, duration: D } }, { ...opt, observe: true });
+        r.settle!.watch = w; r.runtimeMs += c.runtimeMs;
+        if (w.beyond.length && !w.pending.length) r.warnings.unshift(`Not simulated, because it comes after the longest run allowed (${max} s): ${w.beyond.join('; ')}.`);
+        r.warnings.unshift(w.pending.length ? `The run may still be too short at ${Math.round(D)} s: ${w.pending.join('; ')}. Allow a longer run in Run Setup.` : `Run lengthened from ${own} s to ${Math.round(w.at)} s: ${w.seen.length ? w.seen.slice(-3).join('; ') : 'the pressures had not settled'}.${D < w.at - 1 ? ` The time after ${D} s, in which the extremes no longer change, was followed with a coarser step.` : ''}`);
+        return r;
+      }
+    }
+  }
   const s = runTransient(net, { ...opt, envelopeOnly: true, until: { min: own, max, ms: maxMs } }), w = s.settle!.watch!;
   const D = opt.envelopeOnly ? w.at : Math.max(own, Math.ceil((w.at + 1e-9) / 5) * 5);
   // the run that is shown: the same calculation with its frames kept

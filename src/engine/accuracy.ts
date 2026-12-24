@@ -52,7 +52,8 @@ export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string
   }
   const budget = (net.settings.accuracyTime ?? 30) * 1000;
   // first alone, for its length and its cost
-  const first = runSettled(net, { ...o, envelopeOnly: true }), rows = [row(first)], watch = first.settle?.watch, D = Math.max(net.settings.duration, watch ? watch.at : 0);
+  const g = gridOf(net, o), heavy = 4.5 * ((g.points * (net.settings.duration / g.dt)) / 12500) > budget; // too large to be repeated: its frames are kept at once
+  const first = runSettled(net, heavy ? o : { ...o, envelopeOnly: true }), rows = [row(first)], watch = first.settle?.watch, D = Math.max(net.settings.duration, watch ? watch.at : 0);
   // the finer runs need not repeat the long quiet end: they go a third past the last change of the extremes
   const calm = watch?.pending.length === 0 ? Math.min(D, Math.max(net.settings.duration, watch.calm * 1.35 + 5)) : D;
   const run = { ...net, settings: { ...net.settings, duration: Math.ceil((calm - 1e-9) / 5) * 5 } };
@@ -66,9 +67,9 @@ export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string
     last = r;
     if (Math.max(change.high, change.low) <= target) break;
   }
-  const r = last === first ? runTransient(run, o) : last;
+  const r = last === first && !heavy ? runTransient(run, o) : last;
   if (watch && r.settle) r.settle.watch = watch;
-  r.runtimeMs = spent; const shown = run.settings.duration;
+  r.runtimeMs = spent; const shown = last === first && heavy ? Math.round(first.steps * first.dt) : run.settings.duration;
   r.warnings.unshift(...first.warnings.filter((w) => /^(Run lengthened|The run may|Not simulated)/.test(w)).map((w) => (/^Run lengthened/.test(w) && shown < D - 1 ? `${w} The first ${shown} s, past the last change of the extremes, were then repeated with the finer time step and are shown.` : w)));
   r.accuracy = { level, rows, change, target, ok: change ? Math.max(change.high, change.low) <= target : undefined, note };
   return r;

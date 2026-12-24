@@ -11,7 +11,7 @@ export function readExtremes(text: string, file: string): OtherResults {
   const part = text.slice(a, b), ft = /\(ft\)/i.test(part.slice(0, 600)) ? 0.3048 : 1, raw = new Map<string, number[][]>();
   // the points of a pipe stand at equal distances, so their order gives their place: long point names run into the distance column
   for (const l of part.split(/\r?\n/)) {
-    const m = l.match(/^\+?\s*\d*\s*([^:]+?):.*?(-?\d+\.\d+)\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+\d+\.\d+\s+\d+\s+-?\d+\.\d+/); if (!m) continue;
+    const m = l.match(/^\+?\s*([^:]+?):.*?(-?\d+\.\d+)\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+\d+\.\d+\s+\d+\s+-?\d+\.\d+/); if (!m) continue;
     const id = m[1].trim(), [, h0, hi, lo] = m.slice(2, 6).map((x) => parseFloat(x) * ft); raw.set(id, [...(raw.get(id) ?? []), [h0, hi, lo]]);
   }
   if (!raw.size) throw new Error('The table of extreme heads could not be read.');
