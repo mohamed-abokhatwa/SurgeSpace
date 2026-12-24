@@ -5,6 +5,7 @@ import { allEvents, barometricHead, type Network } from '../engine/types';
 import type { ElRef } from './edit';
 import { joinTank, pipeLengthFromDrawing } from './edit';
 import { assumptions } from './guess';
+import { endAtHighPoint, highEndText, type HighEnd } from './partFull';
 
 /** A problem found in the model; `fix` (when given) is the usual correction, applied as one undo step. */
 export interface Issue { level: 'error' | 'warn' | 'info'; title: string; detail?: string; ref?: ElRef; fix?: { label: string; apply: (n: Network) => Network } }
@@ -16,6 +17,9 @@ export function siteLevel(net: Network): number | null {
   const z = net.nodes.filter((n) => n.kind === 'junction').map((n) => n.elev).sort((a, b) => a - b), m = z[z.length >> 1];
   return m !== undefined && m >= 150 && m < 5000 ? Math.round(m / 10) * 10 : null;
 }
+
+const seenHigh = new WeakMap<Network, HighEnd | null>();
+const highEnd = (n: Network) => { if (!seenHigh.has(n)) seenHigh.set(n, endAtHighPoint(n)); return seenHigh.get(n) ?? null; };
 
 export function healthCheck(net: Network): Issue[] {
   const out: Issue[] = [];
@@ -110,6 +114,8 @@ export function healthCheck(net: Network): Issue[] {
     }
     if (n.tank && n.tank.topElev <= n.tank.bottomElev) out.push({ level: 'error', title: `Tank ${n.id}: top must be above the bottom`, ref: r, fix: { label: 'Top 5 m above the bottom', apply: mapNode(n.id, (x) => ({ ...x, tank: { ...x.tank!, topElev: x.tank!.bottomElev + 5 } })) } });
   }
+
+  if (net.pipes.length < 400) { const h = highEnd(net); if (h) out.push({ level: 'warn', title: `${h.at}: the main runs part full beyond this air valve`, detail: highEndText(h), fix: { label: `End the pressure main at ${h.at}`, apply: (n) => endAtHighPoint(n)?.net ?? n } }); }
 
   const ids = new Set([...net.pumps.map((p) => p.id), ...net.valves.map((v) => v.id)]);
   const evs = allEvents(net);

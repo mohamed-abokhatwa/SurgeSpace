@@ -86,7 +86,7 @@ AUTOPILOT
 • Describe the system in your own words (English or Arabic) and drop the documents. SurgeSpace reads them, asks only what blocks the model, builds and checks it, runs every credible surge case, designs the protection and writes the report in your language.
 
 IMPORT WITH A RECEIPT
-• Open EPANET files, model databases of other surge programs, Excel schedules, and DWG or DXF long sections.
+• Open EPANET, WaterGEMS and KYPipe models, Excel schedules, and long sections from DWG (AutoCAD 2000 to today) or DXF drawings.
 • A receipt lists what was read, what was assumed and what the file holds that was not read. Protection is designed only after you have confirmed it.
 
 BUILD THE MODEL FROM YOUR DOCUMENTS
@@ -143,7 +143,7 @@ SurgeSpace 3.2: results you can trust.
 • Every run is now calculated a second time by a separate program. Each result says Verified, Check this (with the reason), or Outside what has been tested.
 • Protection designs compared: vessels, dipping-tube tanks, one-way tanks, air valves and flywheels are sized, tested in every case, costed and ranked. You set the lowest pressure allowed and the margin.
 • Runs find their own length and prove their accuracy; water in, out and stored must balance.
-• Import with a receipt: model databases of other surge programs, EPANET, Excel, DWG and DXF long sections, with what was read, assumed and left out.
+• Import with a receipt: WaterGEMS and KYPipe models, EPANET, Excel, DWG and DXF long sections, with what was read, assumed and left out.
 • New elements: submersible pumps in their wet well, control valves that work with the pump, speed and torque laws, slow-opening check valves, outlets that close, overflow weirs.
 • New drawing style and symbols, pressure map over distance and time, stacked graphs, pipe forces, filling and draining, what-if study.
 • Live report, and one page for the client that plays the surge in any browser.
@@ -166,7 +166,7 @@ SurgeSpace 3.2: results you can trust.
 14. Two surge engines: wave (column separation) and rigid column for large networks
 15. Filling and draining, pipe forces, what-if and uncertainty studies
 16. Daily operation: tanks, patterns, controls, leakage, energy and water quality
-17. EPANET, model databases, Excel, GIS (QGIS, ArcGIS Pro) and CAD (DWG, DXF, AutoCAD) exchange
+17. EPANET, WaterGEMS and KYPipe models, Excel, GIS (QGIS, ArcGIS Pro) and CAD (DWG, DXF, AutoCAD) exchange
 18. Live plant data (MQTT, OPC UA, Modbus) and calibration to field data
 19. Live report in PDF, Word or web page, and a client page that plays the surge
 20. English and Arabic, SI and US units, light and dark

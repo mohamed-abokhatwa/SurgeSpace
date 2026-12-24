@@ -254,6 +254,17 @@ else {
   const B = longSections(b)[0]; t('rows of uneven height keep their own numbers, and an ARV chamber is an air valve', B?.points.length === chs.length && near(B.points[4].il!, 654.615, 1e-3) && near(B.points[4].gl!, 656.615, 1e-3) && B.points[4].dn === 400 && B.items.some((q) => q.type === 'airValve' && near(q.ch, 211.4, 1e-6)), B);
 }
 
+// ── a main that runs part full beyond its high point ──
+{
+  const { endAtHighPoint } = await import('../src/app/partFull'), P = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.3, roughness: 140, wavespeed: 625, pressureClass: 160 });
+  const net = (outlet: number) => ({ name: 'h', nodes: [{ id: 'S', kind: 'reservoir', x: 0, y: 0, elev: 649, head: 650.7 }, { id: 'D', kind: 'junction', x: 1, y: 0, elev: 655 }, { id: 'A', kind: 'junction', x: 1000, y: 0, elev: 653 }, { id: 'AV', kind: 'junction', x: 1987, y: 0, elev: 660.1, airValve: { inDiameter: 0.08, outDiameter: 0.08, type: 'double' } }, { id: 'B', kind: 'junction', x: 2080, y: 0, elev: 658.3 }, { id: 'E', kind: 'reservoir', x: 2217, y: 0, elev: outlet - 1, head: outlet }], pipes: [P('1', 'D', 'A', 990), P('2', 'A', 'AV', 987), P('3', 'AV', 'B', 96), P('4', 'B', 'E', 134)], pumps: [{ id: 'P', from: 'S', to: 'D', curve: [[0, 29.63], [0.063, 21], [0.07561, 17.2]], efficiency: 0.73, speed: 1778, inertia: 1, checkValve: true, on: true }], valves: [], event: { kind: 'pumpTrip', targets: ['P'], start: 1 }, settings: { ...defaultSettings(), friction: 'HW' } }) as unknown as Parameters<typeof endAtHighPoint>[0];
+  const h = endAtHighPoint(net(656.9)), q = (n: Parameters<typeof endAtHighPoint>[0]) => solveSteady(n).flows.get('P')!;
+  t('a main that falls beyond its high point ends at the air valve, and the pumps give less than with a siphon', h?.at === 'AV' && near(h.level, 660.4, 1e-6) && h.net.pipes.length === 2 && near(h.length, 230, 1e-6) && q(h.net) < 0.96 * q(net(656.9)), h && [q(h.net), q(net(656.9))]);
+  t('a main under pressure all along is left alone', endAtHighPoint(net(666)) === null);
+  const doc = { id: 'd', name: 'x.dwg', kind: 'dxf', pages: [], dxf: { layers: [], blocks: [], raw: '', texts: [...['GROUND LEVEL', 'INVERT LEVEL', 'DIAMETER', 'CHAINAGE'].map((s1, k) => ({ layer: 'T', s: s1, x: -50, y: 100 - 10 * k, h: 3 })), ...[0, 50, 100, 150, 200].flatMap((c) => [['132', 100], ['130', 90], ['300', 80], [`0+${String(c).padStart(3, '0')}`, 70]].map(([s1, y]) => ({ layer: 'T', s: String(s1), x: c, y: +y, h: 3 }))), { layer: 'T', s: '%%C 300 mm (GRP Pipes)', x: 50, y: 50, h: 3 }, { layer: 'T', s: '%%C 400 uPVC pipe', x: 90, y: 50, h: 3 }] } } as unknown as IntakeDoc;
+  t('the material written beside the size of the main is read from the drawing', ruleEvidence(doc).items.some((e) => e.type === 'pipe' && e.values.material === 'GRP'), ruleEvidence(doc).items.filter((e) => e.type === 'pipe'));
+}
+
 // ── a KYPipe model, written here cell by cell ─────────────────────────
 {
   const { importKypipe } = await import('../src/app/kypipe'); const b: number[] = [0x09, 0, 6, 0x10, 0, 6]; const u16 = (x: number) => b.push(x & 255, (x >> 8) & 255), f64 = (x: number) => b.push(...new Uint8Array(new Float64Array([x]).buffer));

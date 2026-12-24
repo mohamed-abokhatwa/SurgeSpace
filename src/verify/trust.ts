@@ -3,6 +3,7 @@
 //  check     something about this run or its data needs an engineer's look, and it is said what;
 //  outside   the model has something the second calculation does not cover, or values beyond those the program was tested with.
 import { countAssumed } from '../app/guess';
+import { endAtHighPoint, highEndText, type HighEnd } from '../app/partFull';
 import { solveSteady } from '../engine/steady';
 import { runTooShort, type TransientResult } from '../engine/transient';
 import { fixedHead, HB, type Network } from '../engine/types';
@@ -46,12 +47,14 @@ export function ownChecks(net: Network, r: TransientResult): TrustLine[] {
 }
 
 /** What depends on the data as they stand now, and on the results of another program kept with the model. */
+const seenHigh = new WeakMap<Network, HighEnd | null>(), highEnd = (n: Network) => { if (!seenHigh.has(n)) seenHigh.set(n, endAtHighPoint(n)); return seenHigh.get(n) ?? null; };
 export function dataChecks(net: Network, r: Pick<TransientResult, 'envelopes'>): TrustLine[] {
   const out: TrustLine[] = [], n = countAssumed(net), open = openReceipt(net), a = net.reference ? against(net.reference, r) : null;
   if (n) out.push({ state: 'check', text: 'Values that were assumed and not confirmed', detail: String(n) });
   if (open) out.push({ state: 'check', text: 'Items of the import that were not confirmed', detail: String(open) });
   const beyond = net.nodes.filter((q) => q.airValve?.type === 'curve' && !q.airValve.treatAsJunction).map((q) => { const v = q.airValve!, A = (Math.PI / 4) * Math.max(v.inDiameter, v.outDiameter) ** 2, pa = 101325; return { id: q.id, x: Math.max(0, ...(v.inCurve ?? []).filter(([dp]) => dp > 1).map(([dp]) => curveMassFlow(v.inCurve, dp) / orificeMassFlow(A, pa, Math.max(pa - dp * 1000, 1)))) }; }).filter((q) => q.x > 1.1).sort((x, y) => y.x - x.x);
   if (beyond.length) out.push({ state: 'check', text: 'The curve of an air valve lets in more air than its opening can pass', detail: `${beyond.slice(0, 3).map((q) => `${q.id}: ${q.x.toFixed(1)} ×`).join(', ')}${beyond.length > 3 ? ` (${beyond.length})` : ''}` });
+  { const h = highEnd(net); if (h) out.push({ state: 'check', text: 'The main runs part full beyond an air valve that stands open before the event', detail: highEndText(h) }); }
   if (net.reference && !a) out.push({ state: 'check', text: 'The results kept with the model name none of its pipes', detail: net.reference.file });
   if (a) { const ok = Math.abs(a.highest[0] - a.highest[1]) < Math.max(2, 0.04 * Math.abs(a.highest[1])) && Math.abs(a.lowest[0] - a.lowest[1]) < 1.5 && a.high.mean < 2 && a.low.mean < 2; out.push({ state: ok ? 'ok' : 'check', text: ok ? 'The results of the other program kept with the model are the same' : 'The results of the other program kept with the model differ', detail: `${m1(a.highest[0])} / ${m1(a.highest[1])}, ${m1(a.lowest[0])} / ${m1(a.lowest[1])}` }); }
   return out;

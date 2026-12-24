@@ -256,12 +256,19 @@ export function sheetEvidence(doc: IntakeDoc): Evidence[] {
 }
 
 // ── long sections in CAD drawings, by rule ──
+/** What the pipe is made of, as the drawing says it beside a diameter: the size of the main counts first, then the words used most. */
+function pipeText(texts: DxfSummary['texts'], dn?: number): { material: string; s: string } | null {
+  const found = texts.flatMap((x) => { const m = /\b(GRP|GRE|HDPE|PE ?100|u?PVC(?:-?[UO])?|ductile(?: iron)?|D\.?I\.?|(?:carbon |mild )?steel|RCC|PCCP)\b/i.exec(x.s), d = /(?:%%c|Ø|ø|\bDN ?|\u00d8)\s*(\d{2,4})/i.exec(x.s); return m && (d || /pipe|main|مواسير|ماسورة/i.test(x.s)) && x.s.length < 80 ? [{ material: /^d\.?i/i.test(m[1]) || /^duct/i.test(m[1]) ? 'Ductile iron' : m[1], d: d ? +d[1] : undefined, s: x.s }] : []; });
+  const fits = found.filter((f) => dn && f.d === dn), pool = fits.length ? fits : found.filter((f) => !f.d), n = new Map<string, number>(); for (const f of pool) n.set(f.material, (n.get(f.material) ?? 0) + 1);
+  const top = [...n].sort((a, b) => b[1] - a[1])[0]; return top ? pool.find((f) => f.material === top[0])! : null;
+}
 export function sectionEvidence(doc: IntakeDoc): Evidence[] {
   if (!doc.dxf) return [];
   const base = doc.name.replace(/\.\w+$/, '').replace(/[_&+-]+/g, ' ').replace(/\b(force ?main|forcemain|plan|prof|profile|long|section|drawing|dwg|rev|final|route)\b/gi, ' ').replace(/(^|\s)(البيانات|بيانات|الطبوغرافية|طبوغرافية|قطاع|القطاع|طولي|الطولي|مسقط|المسقط|أفقي|الأفقي|مخطط|لخط|خط|رسومات)(?=\s|$)/g, ' ').replace(/(^|\s)(البيانات|بيانات|الطبوغرافية|طبوغرافية|قطاع|القطاع|طولي|الطولي|مسقط|المسقط|أفقي|الأفقي|مخطط|لخط|خط|رسومات)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || 'Main line';
   return longSections(doc.dxf.texts).flatMap((s, k) => {
-    const line = k ? `${base} (${k + 1})` : base, src = { doc: doc.id, how: 'cad' as const };
+    const line = k ? `${base} (${k + 1})` : base, src = { doc: doc.id, how: 'cad' as const }, dn = s.points.find((p) => p.dn)?.dn, made = k ? null : pipeText(doc.dxf!.texts, dn);
     return [
+      ...(made ? [{ id: newId(), type: 'pipe', label: made.s.slice(0, 60), values: { material: made.material, ...(dn ? { diameter_mm: dn } : {}) }, source: src, confidence: 0.85, status: 'proposed' } as Evidence] : []),
       ...s.points.map((p): Evidence => ({ id: newId(), type: 'profilePoint', values: { chainage_m: p.ch, level_m: +(p.il ?? p.tl! - (p.dn ?? 0) / 1000).toFixed(3), line, ...(p.dn ? { diameter_mm: p.dn } : {}), ...(p.gl !== undefined ? { ground_m: p.gl } : {}) }, source: src, confidence: 0.9, status: 'proposed' })),
       ...s.items.map((i): Evidence => ({ id: newId(), type: i.type, label: i.label.slice(0, 60), values: { chainage_m: i.ch, line, ...(i.dn ? { diameter_mm: i.dn } : {}) }, source: src, confidence: 0.8, status: 'proposed' })),
       ...(s.fixes ?? []).map((f): Evidence => ({ id: newId(), type: 'note', label: `${formatStation(f.ch)}: the ${f.what} level ${f.was} m cannot be right (${f.cover < 0 ? `the pipe would stand ${(-f.cover).toFixed(1)} m above the ground` : `${f.cover.toFixed(1)} m of cover`}); read as ${f.now} m. Check the drawing.`, values: { levelFix: f.ch, line }, source: src, confidence: 0.7, status: 'proposed' })),
@@ -646,6 +653,10 @@ function proposalOf(v: Record<string, number | string>, net: Network): Network['
 
 /** Build the model from the basis: the wizard lays out the line, then devices from the drawings go in by chainage. */
 export async function buildFromBasis(b: BuildBasis, name: string): Promise<{ net: Network; notes: string[] }> {
+  const out = await buildFull(b, name); if (b.kind !== 'pumped') return out;
+  const { endAtHighPoint, highEndText } = await import('./partFull'), h = endAtHighPoint(out.net); return h ? { net: h.net, notes: [...out.notes, highEndText(h)] } : out;
+}
+async function buildFull(b: BuildBasis, name: string): Promise<{ net: Network; notes: string[] }> {
   if (b.lines) {
     const { buildLines } = await import('./lines');
     const out = buildLines({ name, lines: b.lines, startLevel: b.startLevel, endLevels: b.endLevels ?? {}, kind: b.kind, diameterMm: b.diameterMm, material: materialId(b.material), wallMm: b.wallMm, hwC: b.hwC, classM: b.classM, pumps: Math.max(1, b.pumps), curve: b.curve, dutyLps: b.flowLps, dutyHead: b.dutyHead, speedRpm: b.speedRpm, inertia: b.inertia, airValveDn: b.airValveDn });
