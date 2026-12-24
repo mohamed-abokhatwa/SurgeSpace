@@ -167,6 +167,8 @@ export function OutletEditor({ n, setOutlet }: { n: NetNode; setOutlet: (p: Part
           : <Num label="Bursting pressure (m)" value={o.burstHead} onChange={(x) => setOutlet({ burstHead: x })} />}
         <Num label="Opening time (s)" value={o.openTime ?? 0} step={0.1} onChange={(x) => setOutlet({ openTime: Math.max(x ?? 0, 0) })} />
       </div>
+      <label className="row small"><input type="checkbox" checked={!!o.curve} onChange={(e) => setOutlet({ curve: e.target.checked ? [[0, 0], [10, 0.02], [40, 0.04]] : undefined })} /> By a rating curve instead of an opening</label>
+      {o.curve && <PairsField label="Pressure (m), flow (L/s) — fully open" value={o.curve.map(([p, q]) => [p, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => setOutlet({ curve: t.map(([p, q]) => [p, q / 1000] as [number, number]) })} rows={4} />}
       <p className="muted dev-note">Closed in the steady state. Discharges to air: Q = Cd·A·opening·√(2g·p). A burst disc stays open once it bursts.</p>
     </>
   );

@@ -26,6 +26,8 @@ export interface ReportOptions {
   lang?: 'en' | 'ar';
   /** Parts to print (all by default). The summary, method and checks are always there. */
   include?: { inputs?: boolean; results?: boolean; histories?: boolean };
+  /** What the second calculation and the program's own checks say about this run. */
+  trust?: import('../verify/trust').Trust | null;
   /** Only the title page and the summary, for the on-screen preview of the Free plan. */
   preview?: boolean;
 }
@@ -284,6 +286,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
     ['Wave-speed adjustment', `at most ${f(r.maxAdjust * 100, 3)} %${r.grid ? ` (mean ${f(r.grid.adjust.mean * 100, 3)}, RMS ${f(r.grid.adjust.rms * 100, 3)})` : ''} (limit ${f(st.maxAdjust * 100, 2)} %); pipe lengths unchanged${r.rigidPipes.length ? `; ${r.rigidPipes.length} short pipe(s) as rigid columns` : ''}`],
     ['Simulation length', r.settle?.watch ? `${Math.round(r.settle.watch.at)} s, chosen by the program (${st.duration} to ${st.maxDuration ?? 3600} s allowed): the extremes last changed at ${Math.round(r.settle.watch.calm)} s${r.settle.watch.pending.length || r.settle.watch.beyond.length ? `. Still open: ${esc([...r.settle.watch.pending, ...r.settle.watch.beyond].join('; '))}` : ' and nothing still to come can change them'}` : `${st.duration} s (fixed)`],
     ...(r.accuracy ? [['Accuracy', `${{ auto: 'Automatic', quick: 'Quick', standard: 'Standard', high: 'High', exact: 'Exact geometry', custom: 'Custom' }[r.accuracy.level]}${r.accuracy.rows.length > 1 ? `: ${r.accuracy.rows.map((q) => `step ${f(q.dt, 4)} s: ${Px(q.high, 1)} / ${Px(q.low, 1)} ${uP}`).join('; ')} (highest / lowest pressure)` : ', one run'}`]] : []),
+    ['Verification', opt.trust ? `<b>${{ verified: 'Verified', check: 'To be checked', outside: 'Outside what was tested' }[opt.trust.verdict]}</b>. ${opt.trust.lines.map((l) => `${esc(l.text)}${l.detail ? ` (${esc(l.detail)})` : ''}`).join('. ')}.` : 'Not made for this run'],
     ['Demands', st.pressureDependentDemand ? 'Pressure-dependent during the transient' : 'Fixed'],
     ['Minimum pressure limit', `${Px(st.minPressure, 1)} ${uP}`],
     ['Liquid', `${st.fluid?.name ?? 'Water 20 °C'}${st.siteElevation ? `, site ${Lx(st.siteElevation, 0)} ${uL} above sea level` : ''}`],

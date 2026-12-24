@@ -1,0 +1,338 @@
+// The second calculation. The surge run follows the waves along their characteristics; this one divides every pipe into short
+// volumes and keeps account of the water and the momentum in each, with what passes from one to the next (a finite-volume scheme
+// of the Godunov type). Nodes, pumps, valves and devices are written again here from their equations, and nothing is taken from
+// the engine but the physical constants and the steady state, which is checked before it is used. An error in one of the two
+// programs therefore shows as a difference between them.
+import { G, HB, HV, NU, RHO, applyFluid, type Network, type NetNode, type Pipe, type Pump, type TransientEvent, type Valve } from '../engine/types';
+import { partPumps } from '../engine/prepare';
+
+const PI4 = Math.PI / 4, AIR = 287.1 * 293.15; // R·T of air at 20 °C, J/kg
+
+export interface SecondInput { heads: Map<string, number>; flows: Map<string, number>; openings?: Map<string, number>; speeds?: Map<string, number>; outflow?: Map<string, number>; emitterFlow?: Map<string, number> }
+export interface SecondResult {
+  dt: number; steps: number; ms: number;
+  nodeMax: Record<string, number>; nodeMin: Record<string, number>;
+  /** Nodes with a pipe long enough for its waves to be followed; at the others only the slow part of the pressure is meaningful. */
+  resolved: string[];
+  /** Highest and lowest head along each pipe, in the middle of equal lengths from its `from` end. */
+  pipes: Record<string, { max: Float64Array; min: Float64Array }>;
+  /** Largest opening of a vapour cavity, m³. */
+  cavity: number;
+  /** Largest gaps found in the steady state: water that does not balance at a node, m³/s, and head along a link, m. */
+  steady: { mass: number; node: string; head: number; link: string };
+}
+
+/** What this program does not calculate. With any of these the run has no second opinion. */
+export function notCovered(net: Network): string[] {
+  const out = new Set<string>(), ev = [net.event, ...(net.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
+  const real = (s?: { mode: string }) => !!s && s.mode !== 'ideal';
+  for (const n of net.nodes) {
+    if (n.topInlet !== undefined && n.kind === 'reservoir' && n.topInlet >= (n.head ?? n.elev)) out.add('a tank filled from the top');
+    if (n.vessel?.dipTube && n.vessel.dipTube.length > 0) out.add('a dipping-tube tank');
+    if (n.airValve?.closeTime && !n.airValve.treatAsJunction) out.add('an air valve that closes slowly');
+    if (n.tank?.differential) out.add('a differential surge tank');
+  }
+  for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); if (real(p.checkValve)) out.add('a check valve that closes late'); }
+  for (const p of net.pumps) {
+    if (p.fourQuadrant) out.add('a pump that turns backwards'); if (p.checkValve && real(p.checkSpec)) out.add('a check valve that closes late');
+    if (!p.checkValve) out.add('a pump without a check valve'); if (p.vsd && p.vsd.active !== false) out.add('a pump that holds a pressure by its speed'); if (p.motor && ev.some((e) => e.pumpMode === 'start' && e.targets.includes(p.id))) out.add('a motor start by its torque curve'); if (p.power) out.add('a constant-power pump');
+  }
+  for (const v of net.valves) { if (v.control?.active) out.add('a control valve that keeps acting'); if (v.turbine) out.add('a turbine'); if (real(v.checkSpec)) out.add('a check valve that closes late'); }
+  if (net.settings.engine === 'rigid') out.add('a run with rigid water columns');
+  return [...out];
+}
+
+// ── the small relations, written again ─────────────────────────────────
+const line = (tab: [number, number][], x: number) => { let i = 1; if (x <= tab[0][0]) return tab[0][1]; while (i < tab.length && tab[i][0] < x) i++; if (i >= tab.length) return tab[tab.length - 1][1]; const [a, b] = tab[i - 1], [c, d] = tab[i]; return c > a ? b + ((d - b) * (x - a)) / (c - a) : d; };
+const byX = (t: [number, number][]) => [...t].sort((p, q) => p[0] - q[0]) as [number, number][];
+
+/** Darcy factor: laminar, Colebrook–White, and a straight join between them; or the factor that gives the Hazen–Williams loss. */
+function factor(q: number, d: number, rough: number, hw: boolean, last: number): number {
+  const Q = Math.max(Math.abs(q), 1e-7), A = PI4 * d * d;
+  if (hw) return (10.67 * Q ** -0.148 * 2 * G * A * A) / (rough ** 1.852 * d ** 3.87);
+  const re = (Q / A) * (d / NU), e = rough / 1000 / (3.7 * d);
+  const col = (r: number) => { let x = 1 / Math.sqrt(last > 0 ? last : 0.02); for (let k = 0; k < (last > 0 ? 2 : 12); k++) x = -2 * Math.log10(e + (2.51 * x) / r); return 1 / (x * x); };
+  if (re < 2000) return 64 / Math.max(re, 1); if (re > 4000) return col(re);
+  return 0.032 + ((col(4000) - 0.032) * (re - 2000)) / 2000;
+}
+
+/** Relative flow area of a valve at a stroke. */
+const SHAPE: Record<string, number[]> = { globe: [0, 12, 22, 33, 43, 53, 63, 73, 82, 91, 100], ball: [0, 1, 3, 6, 11, 18, 28, 42, 60, 80, 100], butterfly: [0, 1.8, 5, 10, 17, 26, 40, 57, 75, 92, 100], needle: [0, 12, 24, 35, 46, 56, 66, 75, 84, 92, 100] };
+const GATE = [0, 0.00334, 0.00626, 0.01112, 0.02, 0.034, 0.0666, 0.125, 0.25, 0.5, 1]; // share of 1/K
+function openArea(v: Valve, s0: number): number {
+  const s = Math.min(1, Math.max(0, s0)), i = Math.min(9, Math.floor(s * 10)), f = s * 10 - i;
+  if (v.law === 'curve' && (v.lawCurve?.length ?? 0) >= 2) return Math.min(1, Math.max(0, line(byX(v.lawCurve!), s)));
+  if (v.law === 'gate') return Math.sqrt(GATE[i] + (GATE[i + 1] - GATE[i]) * f);
+  const t = v.law ? SHAPE[v.law] : undefined; return t ? (t[i] + (t[i + 1] - t[i]) * f) / 100 : s;
+}
+const strokeFor = (v: Valve, a: number) => { let lo = 0, hi = 1; for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2; if (openArea(v, m) < a) lo = m; else hi = m; } return (lo + hi) / 2; };
+
+/** A pump at relative speed w: head lost or gained at a flow, its inverse, and the torque of the water on the rotor. */
+interface Rotor { head: (q: number, w: number) => number; flow: (dh: number, w: number) => number; torque: (q: number, w: number) => number; Jw: number }
+function rotor(p: Pump): Rotor {
+  const pts = byX(p.curve), one = pts.length === 1, three = pts.length === 3 && pts[0][0] === 0 && pts[0][1] > pts[1][1] && pts[1][1] > pts[2][1];
+  let full: (q: number) => number, end: number, qr: number;
+  if (one) { const [q, h] = pts[0]; full = (x) => h * (4 / 3 - (x / q) ** 2 / 3); end = 2 * q; qr = q; }
+  else if (three) { const [[, a], [q1, h1], [q2, h2]] = pts, n = Math.log((a - h2) / (a - h1)) / Math.log(q2 / q1); full = (x) => a - (a - h1) * (Math.max(x, 0) / q1) ** n; end = q2; qr = q1; }
+  else {
+    full = (x) => line(pts, x); end = pts[pts.length - 1][0];
+    if (pts.length < 3) qr = pts[Math.min(1, pts.length - 1)][0]; else { const want = p.bepFlow ?? 0.75 * end; qr = pts[1][0]; for (const [q] of pts.slice(1, -1)) if (Math.abs(q - want) < Math.abs(qr - want)) qr = q; }
+  }
+  const d = end * 1e-4, fall = Math.min((full(end) - full(end - d)) / d, 0), hEnd = full(end), start = pts.length > 1 && !three ? (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) : 0;
+  const rated = full(qr), rest = (0.556 * Math.max(rated, 1e-3)) / qr ** 2;
+  const head = (q: number, w: number) => {
+    if (w < 1e-6) return -rest * q * Math.abs(q);
+    const x = q / w, h = x > end ? hEnd + fall * (x - end) : !one && !three && x < pts[0][0] ? pts[0][1] + start * (x - pts[0][0]) : full(x), over = q - w * end;
+    return w * w * h - (over > 0 && w < 1 ? rest * (1 - w) * over * over : 0);
+  };
+  const flow = (dh: number, w: number) => { // forward flow only: the pumps here have a check valve
+    if (head(0, w) <= dh && head(end * w * 0.2, w) <= dh) return 0;
+    let lo = 0, hi = Math.max(end * w, qr * 0.01); while (head(hi, w) > dh && hi < 100 * end) hi *= 1.6;
+    for (let k = 0; k < 60 && hi - lo > 1e-12 * end; k++) { const m = (lo + hi) / 2; if (head(m, w) > dh) lo = m; else hi = m; } return (lo + hi) / 2;
+  };
+  // torque: rated power over the speed at the rated flow; the published shape past it; at shut-off, what fits the curve and the efficiency
+  const Om = (2 * Math.PI * p.speed) / 60, Tr = (RHO * G * qr * Math.max(rated, 0)) / (Math.max(p.efficiency, 0.05) * Om);
+  let a = 0, b = 0; for (let k = 1; k <= 24; k++) { const x = k / 20, eta = Math.max(0.05, p.efficiency * x * (2 - x)), t = (RHO * G * x * qr * Math.max(full(x * qr) , 0)) / (eta * Om * Math.max(Tr, 1e-9)); a += (1 - x) * (t - 1.372 * x + 0.372 * x * x); b += (1 - x) ** 2; }
+  const T0 = Math.min(1.4, Math.max(0.1, a / b));
+  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; return Tr * (T0 * w * w + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
+}
+
+/** Air through an orifice, kg/s, from absolute pressure a to b, Pa. */
+const orifice = (cda: number, a: number, b: number) => { if (a <= b || cda <= 0) return 0; const r = Math.max(b / a, 0.528), k = r > 0.528 ? Math.sqrt(7 * (r ** (2 / 1.4) - r ** (2.4 / 1.4))) : 0.686; return (cda * a * k) / Math.sqrt(AIR); };
+
+/** Water depth in a tank for a volume of water in it. */
+function depths(shape: string, D: number, L: number, V: number): (w: number) => number {
+  const H = shape === 'vertical' ? L : D; if (shape === 'vertical') return (w) => w / (PI4 * D * D);
+  const fill = (h: number) => (shape === 'sphere' ? Math.PI * h * h * (D / 2 - h / 3) : L * ((D * D) / 4) * (Math.acos(1 - (2 * h) / D) - (1 - (2 * h) / D) * Math.sqrt(Math.max(0, 1 - (1 - (2 * h) / D) ** 2))));
+  const N = 400, t: [number, number][] = []; for (let k = 0; k <= N; k++) { const h = (H * (1 - Math.cos((Math.PI * k) / N))) / 2; t.push([fill(h), h]); }
+  return (w) => (w >= V ? H : line(t, Math.max(w, 0)));
+}
+
+// ── the run ────────────────────────────────────────────────────────────
+/** A store of water: how high the water stands in it for the volume it holds. Volumes count from the vapour limit. */
+interface Store { S: number; head: (S: number) => number; ins: number; ids: number[]; wave: boolean; fixed: boolean; after?: (H: number) => void; out?: (H: number) => number; q0: number }
+interface Link { i: number; j: number; Q: number; th: number; flow: (dh: number, Hi: number, Hj: number) => number; after?: (Q: number, dh: number) => void }
+
+/** A pipe with a check valve at its start: the valve, a joint behind it, and the pipe. */
+function partValves(net: Network, st: SecondInput): { net: Network; st: SecondInput } {
+  const cv = net.pipes.filter((p) => p.checkValve && !p.closed); if (!cv.length) return { net, st };
+  const nodes = [...net.nodes], valves = [...net.valves], heads = new Map(st.heads), flows = new Map(st.flows);
+  const pipes = net.pipes.map((p) => {
+    if (!p.checkValve || p.closed) return p; const a = net.nodes.find((n) => n.id === p.from)!, id = `${p.id}|after the valve`, k = p.checkValve.kOpen ?? 1, D = p.checkValve.diameter ?? p.diameter, q = Math.max(0, st.flows.get(p.id) ?? 0);
+    nodes.push({ id, kind: 'junction', x: a.x, y: a.y, elev: a.elev }); valves.push({ id, from: p.from, to: id, diameter: D, k0: Math.max(k, 1e-3), opening: 1, check: true });
+    heads.set(id, q > 1e-9 ? st.heads.get(p.from)! - (Math.max(k, 1e-3) * q * q) / (2 * G * (PI4 * D * D) ** 2) : st.heads.get(p.to)!); flows.set(id, q); flows.set(p.id, q);
+    return { ...p, from: id, checkValve: undefined };
+  });
+  return { net: { ...net, nodes, valves, pipes }, st: { ...st, heads, flows } };
+}
+
+export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number }): SecondResult | null {
+  const t00 = Date.now(), { net: net0, st } = partValves(partPumps(netIn), stIn); applyFluid(net0.settings);
+  const hw = net0.settings.friction === 'HW', set = net0.settings, evs = [net0.event, ...(net0.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
+  const nodes = net0.nodes, at = new Map(nodes.map((n, i) => [n.id, i])), live = net0.pipes.filter((p) => !p.closed), dt = opt.dt, vap = HV - HB;
+  const H0 = nodes.map((n) => st.heads.get(n.id)!);
+
+  // the steady state, checked: water in = water out at every node, and the head along every link
+  const sum = nodes.map(() => 0), chk = { mass: 0, node: '', head: 0, link: '' };
+  const all: { id: string; from: string; to: string }[] = [...live, ...net0.pumps, ...net0.valves];
+  for (const l of all) { const q = st.flows.get(l.id) ?? 0; sum[at.get(l.from)!] -= q; sum[at.get(l.to)!] += q; }
+  const want = nodes.map((n) => (n.kind === 'reservoir' ? 0 : st.outflow?.get(n.id) ?? n.demand ?? 0));
+  nodes.forEach((n, i) => { if (n.kind === 'reservoir') return; const e = Math.abs(sum[i] - want[i]); if (e > chk.mass) { chk.mass = e; chk.node = n.id; } });
+  const gapAt = (id: string, g: number) => { if (Math.abs(g) > Math.abs(chk.head)) { chk.head = g; chk.link = id; } };
+
+  const stores: Store[] = nodes.map((n, i) => ({ S: 0, head: () => H0[i], ins: 0, ids: [], wave: false, fixed: n.kind === 'reservoir', q0: 0 }));
+  const comp = nodes.map(() => 0); // m³ per m of head held at a node by the pipe ends around it
+  const links: Link[] = [];
+  const add = (l: Link) => { stores[l.i].ids.push(links.length); stores[l.j].ids.push(links.length); links.push(l); };
+  /** Flow through a loss K (m per (m³/s)²), one for each direction. */
+  const loss = (kf: number, kb: number) => (dh: number) => { const k = dh >= 0 ? kf : kb, m = 1e-3 * Math.sqrt(k); return (Math.sign(dh) * 2 * Math.abs(dh)) / (m + Math.sqrt(m * m + 4 * k * Math.abs(dh))); };
+
+  // pipes
+  interface Wave { p: Pipe; N: number; i: number; j: number; B: number; c: number; gain: number; Q: Float64Array; y: Float64Array; H: Float64Array; z: Float64Array; r: Float64Array; /** Flow the resistance was worked out for. */ f: Float64Array; hi: Float64Array; lo: Float64Array; cal: number; k: number; q0: number; qN: number }
+  const wave: Wave[] = [], ends: { w: Wave; first: boolean }[][] = nodes.map(() => []);
+  for (const p of live) {
+    const A = PI4 * p.diameter ** 2, i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0, N0 = p.length / (p.wavespeed * dt), N = Math.round(N0);
+    const f0 = factor(q, p.diameter, p.roughness, hw, 0), rm = (p.minorLoss ?? 0) / (2 * G * A * A), own = ((f0 * p.length) / (2 * G * p.diameter * A * A) + rm) * q * Math.abs(q), true_ = H0[i] - H0[j];
+    gapAt(p.id, own - true_);
+    const cal = Math.abs(own) > 1e-6 ? Math.min(1.5, Math.max(0.67, true_ / own)) : 1;
+    if (N < 1) {
+      const I = p.length / (G * A), C = (G * A * p.length) / p.wavespeed ** 2 / 2, l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
+      l.flow = (dh) => { const r = (cal * factor(l.Q, p.diameter, p.roughness, hw, 0) * p.length) / (2 * G * p.diameter * A * A) + cal * rm, a = I / dt, b = dh + a * l.Q, x = (Math.sign(b) * 2 * Math.abs(b)) / (a + Math.sqrt(a * a + 4 * r * Math.abs(b))); return x; };
+      add(l); comp[i] += C; comp[j] += C; continue;
+    }
+    const dx = p.length / N, a = dx / dt, B = a / (G * A), prof = byX([[0, nodes[i].elev], ...(p.profile ?? []).filter((v) => v.s > 0 && v.s < p.length).map((v) => [v.s, v.z] as [number, number]), [p.length, nodes[j].elev]]);
+    const mid = (k: number) => (k + 0.5) / N, z = Float64Array.from({ length: N }, (_, k) => line(prof, mid(k) * p.length)), H = Float64Array.from({ length: N }, (_, k) => H0[i] + (H0[j] - H0[i]) * mid(k)), re = ((Math.abs(q) / A) * p.diameter) / NU;
+    stores[i].wave = stores[j].wave = true;
+    const kv = set.unsteadyFriction && q !== 0 ? Math.sqrt(re < 2300 ? 0.00476 : 7.41 / re ** Math.log10(14.3 / re ** 0.05)) / 2 : 0;
+    // the flow of a volume stands below that of its faces by what friction takes across half of it, so that the steady flow stays as it is
+    const w: Wave = { p, N, i, j, B, c: (G * A * dx) / (a * a), gain: (G * A * dt) / dx, Q: new Float64Array(N).fill(q - (H0[i] - H0[j]) / N / (2 * B)), y: Float64Array.from(H, (h, k) => h - z[k] - vap), H, z, r: new Float64Array(N).fill(cal * ((f0 * dx) / (2 * G * p.diameter * A * A) + rm / N)), f: new Float64Array(N).fill(Math.abs(q)), hi: H.slice(), lo: H.slice(), cal, k: kv, q0: q, qN: q };
+    wave.push(w); ends[i].push({ w, first: true }); ends[j].push({ w, first: false }); comp[i] += (1e-3 * dt) / B; comp[j] += (1e-3 * dt) / B;
+  }
+
+  // what is at the nodes
+  let cavity = 0;
+  const sched = (n: NetNode, t: number) => { const s = n.headSchedule!; if (s.mode === 'sine') return (s.amplitude ?? 0) * (Math.sin((2 * Math.PI * t) / Math.max(s.period ?? 10, 1e-6) + ((s.phase ?? 0) * Math.PI) / 180) - Math.sin(((s.phase ?? 0) * Math.PI) / 180)); return s.table?.length ? line(byX(s.table), t) : 0; };
+  const moving: ((t: number) => void)[] = [];
+  nodes.forEach((n, i) => {
+    const s = stores[i];
+    if (n.kind === 'reservoir') {
+      if (n.headSchedule) moving.push((t) => { const h = H0[i] + sched(n, t); s.head = () => h; });
+      else if (n.surface && n.surface.diameter > 0) { const A = PI4 * n.surface.diameter ** 2; let h = H0[i]; const come = n.surface.inflow ?? 0, lo = Math.min(n.surface.bottom, h), hi = Math.max(n.surface.top, h); s.head = () => h; s.after = () => { h = Math.min(hi, Math.max(lo, h + ((s.q0 + come) * dt) / A)); }; }
+      return;
+    }
+    if (comp[i] < 1e-9) comp[i] = 1e-7;
+    const C = comp[i], floor = n.elev + vap; let e = n.elev; e = floor;
+    s.S = C * (H0[i] - e); s.head = (S) => (S > 0 ? e + S / C : e);
+    // what leaves the system here
+    const outs: ((H: number) => number)[] = [], D = Math.max(want[i] - (st.emitterFlow?.get(n.id) ?? 0), want[i] < 0 ? want[i] : 0), p0 = H0[i] - n.elev;
+    if (D) { if (set.pressureDependentDemand && D > 0 && p0 > 0.5) outs.push((H) => D * Math.sqrt(Math.max(H - n.elev, 0) / p0)); else outs.push(() => D); }
+    if (n.flowSchedule) { const f = { ...n, headSchedule: n.flowSchedule } as NetNode; let now = 0; outs.push(() => sched(f, now + dt)); const prev = s.after; s.after = (H) => { prev?.(H); now += dt; }; }
+    if ((n.emitter ?? 0) > 0) { const g = Math.max(set.emitterExp ?? 0.5, 0.05); outs.push((H) => n.emitter! * Math.max(H - n.elev, 0) ** g); }
+    if (n.relief) { const r = n.relief; outs.push((H) => { const p = H - n.elev; if (p <= r.setHead) return 0; if (r.diameter) { const acc = r.accumulation && r.accumulation > 0 ? r.accumulation : Math.max(0.1 * r.setHead, 0.5); return (r.cd ?? 0.7) * PI4 * r.diameter ** 2 * Math.min(1, (p - r.setHead) / acc) * Math.sqrt(2 * G * p); } return r.capacity * Math.sqrt((p - r.setHead) / 10); }); }
+    if (n.sav) {
+      const v = n.sav, all_ = v.openTime + v.holdTime + v.closeTime; let t0 = -1, now = 0, open = 0; outs.push((H) => (v.cd ?? 0.6) * PI4 * v.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)));
+      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (t0 >= 0 && now - t0 >= all_) t0 = -1; if (t0 < 0 && (p < v.lowSet || ((v.highSet ?? 0) > 0 && p > v.highSet!))) t0 = now; const x = t0 < 0 ? -1 : now + dt - t0; open = x < 0 ? 0 : x < v.openTime ? x / v.openTime : x < v.openTime + v.holdTime ? 1 : Math.max(0, 1 - (x - v.openTime - v.holdTime) / Math.max(v.closeTime, 1e-6)); };
+    }
+    if (n.outlet) {
+      const o = n.outlet; let now = 0, t0 = o.trigger === 'time' ? o.time ?? 0 : Infinity; outs.push((H) => { const x = now + dt - t0, open = x < 0 ? 0 : (o.openTime ?? 0) > 0 ? Math.min(1, x / o.openTime!) : 1; return o.curve && o.curve.length > 1 ? (H > n.elev ? open * Math.max(0, line(byX(o.curve), H - n.elev)) : 0) : (o.cd ?? 0.6) * PI4 * o.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)); });
+      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; if (o.trigger === 'pressure' && t0 === Infinity && o.burstHead !== undefined && H - n.elev >= o.burstHead) t0 = now; };
+    }
+    // the ends of the pipes: what passes follows from the volume next to the node and the head here
+    if (ends[i].length) { const E = ends[i]; outs.push((H) => { let x = 0; for (const { w, first } of E) x += first ? w.Q[0] + (H - w.H[0]) / w.B : -w.Q[w.N - 1] - (w.H[w.N - 1] - H) / w.B; return x; }); }
+    if (outs.length) s.out = outs.length === 1 ? outs[0] : (H) => outs.reduce((x, f) => x + f(H), 0);
+    // air valve: the air inside lies on top of the water of the node, S = C (H − limit) − volume of the air
+    const av = n.airValve;
+    if (av && !av.treatAsJunction) {
+      const type = av.type ?? 'double', pa = RHO * G * HB, big = (av.cdOut ?? 0.6) * PI4 * av.outDiameter ** 2, small = (av.cdOut ?? 0.6) * PI4 * (av.smallDiameter ?? (type === 'threeStage' || type === 'releaseOnly' ? Math.max(av.outDiameter / 10, 0.002) : 0)) ** 2, inA = (av.cdIn ?? 0.6) * PI4 * av.inDiameter ** 2, sw = RHO * G * (av.switchHead ?? 0.3);
+      const table = (c: [number, number][] | undefined, kPa: number) => { if (!c?.length || kPa <= 0) return 0; const t = byX(c), all2 = t[0][0] > 0 ? ([[0, 0], ...t] as [number, number][]) : t, [x, y] = all2[all2.length - 1]; return ((kPa >= x && x > 0 ? y * Math.sqrt(kPa / x) : line(all2, kPa)) * 1.293) / 3600; };
+      const rate = (p: number, m: number) => { // kg/s into the pipe
+        if (p < pa) return type === 'releaseOnly' ? 0 : type === 'curve' ? table(av.inCurve, (pa - p) / 1000) : orifice(inA, pa, p);
+        if (m <= 0 || type === 'vacuumBreaker') return 0; const late = av.switchVolume ? (m * AIR) / p < av.switchVolume : p - pa > sw;
+        if (type === 'curve') return -table(av.slamCurve && late ? av.slamCurve : av.outCurve, (p - pa) / 1000);
+        return -orifice(type === 'releaseOnly' ? small : type === 'threeStage' ? (late ? small : big) : big + small, p, pa);
+      };
+      let m = av.initialAir ? (RHO * G * Math.max(H0[i] - n.elev + HB, 0.1) * av.initialAir) / AIR : 0; const massAt = (H: number) => { const p = RHO * G * Math.max(H - e - 0, 1e-6) + RHO * G * HV; return Math.max(0, m + dt * rate(p, m)); };
+      const vol = (H: number) => (massAt(H) * AIR) / (RHO * G * Math.max(H - e, 1e-6) + RHO * G * HV);
+      const plain = s.head;
+      s.head = (S) => { if (m <= 0 && plain(S) >= n.elev) return plain(S); let lo = e, hi = Math.max(e + 1, plain(S), n.elev) + 1; const g = (H: number) => C * (H - e) - vol(H) - S; while (g(hi) < 0 && hi < 1e5) hi = e + (hi - e) * 2; if (g(lo + 1e-9) >= 0) return lo; for (let k = 0; k < 70; k++) { const x = (lo + hi) / 2; if (g(x) < 0) lo = x; else hi = x; } return (lo + hi) / 2; };
+      if (m > 0) s.S = C * (H0[i] - e) - av.initialAir!;
+      const prev = s.after; s.after = (H) => { prev?.(H); m = massAt(H); };
+    }
+    // a closed tank with a gas cushion: its own store behind the connection
+    const ve = n.vessel;
+    if (ve) {
+      const shape = ve.shape ?? 'vertical', V = ve.volume, D_ = shape === 'sphere' ? Math.cbrt((6 * V) / Math.PI) : ve.diameter && ve.diameter > 0 ? ve.diameter : Math.cbrt((shape === 'vertical' ? 2 : 4 / 3) * V / Math.PI), L_ = V / (PI4 * D_ * D_), depth = depths(shape, D_, L_, V), bottom = ve.bottomElev ?? n.elev;
+      const abs = (g: number) => H0[i] - bottom - depth(V - g) + HB; let gas = Math.min(ve.gasVolume, V);
+      if (ve.gasInput === 'precharge') for (let k = 0; k < 200; k++) gas = 0.5 * gas + 0.5 * Math.min(V, (V * ((ve.prechargeHead ?? 0) + HB)) / Math.max(abs(gas), 1e-3));
+      const K0 = Math.max(abs(gas), 0.5) * gas ** ve.n, keep = Math.min(ve.dipTubeHeight && ve.dipTubeHeight > 0 ? (() => { let lo = 0, hi = V; for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2; if (depth(m) < ve.dipTubeHeight!) lo = m; else hi = m; } return lo; })() : 0, V - gas);
+      const k = stores.length, Ac = PI4 * ve.connDiameter ** 2, by = ve.inlet === 'checkBypass' && ve.bypassDiameter ? PI4 * ve.bypassDiameter ** 2 : 0, kin = by ? (ve.bypassK ?? 1) / (2 * G * by * by) : ve.kIn / (2 * G * Ac * Ac), kout = ve.kOut / (2 * G * Ac * Ac), I = (ve.connLength ?? 0) / (G * Ac);
+      stores.push({ S: V - gas, wave: false, fixed: false, ins: 0, ids: [], q0: 0, head: (S) => { const w = Math.max(S, keep), g = Math.max(V - w, V * 1e-6); return bottom + depth(w) + K0 / g ** ve.n - HB - (S < keep ? ((keep - S) / V) * 1e6 : 0); } });
+      const l: Link = { i, j: k, Q: 0, th: 1, flow: loss(Math.max(kin, 1e-6), Math.max(kout, 1e-6)) }; if (I > 0) l.flow = (dh) => { const r = l.Q >= 0 ? kin : kout, b = dh + (I / dt) * l.Q, rr = b >= 0 ? kin : kout; void r; return (Math.sign(b) * 2 * Math.abs(b)) / (I / dt + Math.sqrt((I / dt) ** 2 + 4 * rr * Math.abs(b))); }; add(l);
+    }
+    const tk = n.tank;
+    if (tk) {
+      const k = stores.length, Ac = PI4 * tk.connDiameter ** 2, curve = tk.areaCurve && tk.areaCurve.length > 1 ? byX(tk.areaCurve) : null, z0 = tk.oneWay ? tk.initialLevel ?? tk.bottomElev + 0.9 * (tk.topElev - tk.bottomElev) : Math.min(tk.topElev, Math.max(tk.bottomElev, H0[i])), A = PI4 * tk.diameter ** 2;
+      // volume against level, by thin slices
+      const N = curve ? 2000 : 1, T: [number, number][] = [[0, tk.bottomElev]]; for (let q = 1; q <= N; q++) { const h0 = tk.bottomElev + ((tk.topElev - tk.bottomElev) * (q - 0.5)) / N, h1 = tk.bottomElev + ((tk.topElev - tk.bottomElev) * q) / N; T.push([T[q - 1][0] + ((curve ? line(curve, h0) : A) * (tk.topElev - tk.bottomElev)) / N, h1]); }
+      const inv: [number, number][] = T.map(([v, h]) => [h, v]), full = T[N][0], s2: Store = { S: line(inv, z0), wave: false, fixed: false, ins: 0, ids: [], q0: 0, head: (S) => (S < 0 ? tk.bottomElev + (S / full) * 1e6 : line(T, S)) }; s2.after = () => { if (s2.S > full) s2.S = full; };
+      stores.push(s2); const f = loss(Math.max(tk.kIn / (2 * G * Ac * Ac), 1e-6), Math.max(tk.kOut / (2 * G * Ac * Ac), 1e-6)); add({ i, j: k, Q: 0, th: 1, flow: tk.oneWay ? (dh) => (dh < 0 ? f(dh) : 0) : f });
+    }
+  });
+
+  // operations: each element obeys the last one that has begun
+  const acts = (kind: 'pump' | 'valve', id: string) => evs.filter((e) => e.targets.includes(id) && (kind === 'pump' ? e.kind === 'pumpTrip' : e.kind === 'valveClose' || e.kind === 'valveOpen')).map((e) => ({ e, t0: e.when ? Infinity : e.start })).sort((a, b) => a.e.start - b.e.start);
+  const headNow = Float64Array.from({ length: stores.length }, (_, i) => (i < nodes.length ? H0[i] : 0)); let now = 0;
+  const watch = (a: { e: TransientEvent; t0: number }) => { const w = a.e.when; if (!w || a.t0 < Infinity || now < a.e.start) return; const i = at.get(w.node); if (i === undefined) return; const p = headNow[i] - nodes[i].elev; if ((w.above !== undefined && p >= w.above) || (w.below !== undefined && p <= w.below)) a.t0 = now - dt + (w.delay ?? 0); };
+  const before: (() => void)[] = [];
+  for (const p of net0.pumps) {
+    const R = rotor(p), A = acts('pump', p.id), i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0; const w0 = st.speeds?.get(p.id) ?? 1; let w = q > 1e-9 ? w0 : 0, on = q > 1e-9, cur: (typeof A)[number] | null = null, wAt = w; const l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
+    if (on) gapAt(p.id, R.head(q, w) - (H0[j] - H0[i]));
+    if (!on && !A.some((a) => a.e.pumpMode === 'start')) continue;
+    l.flow = (dh) => (on ? R.flow(-dh, w) : 0);
+    before.push(() => {
+      for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { cur = a; wAt = w; } }
+      if (!cur) return; const x = now - cur.t0, m = cur.e.pumpMode ?? 'trip', T = cur.e.duration ?? 0;
+      if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, half = Math.max(0, w + (dt / 2) * f(w)); w = Math.max(0, w + Math.min(dt, x) * f(half)); }
+      else if (m === 'ramp') w = T > 0 ? Math.max(0, wAt * (1 - x / T)) : 0; else { on = true; w = T > 0 ? Math.min(w0, Math.max(0, (w0 * x) / T)) : w0; }
+    });
+    add(l);
+  }
+  for (const v of net0.valves) {
+    const Av = PI4 * v.diameter ** 2, i = at.get(v.from)!, j = at.get(v.to)!, q = st.flows.get(v.id) ?? 0, A = acts('valve', v.id), a0 = st.openings?.get(v.id) ?? openArea(v, v.opening); let k0 = v.k0 / (2 * G * Av * Av), open = a0; const dH = H0[i] - H0[j];
+    if (Math.abs(q) > 1e-9 && a0 > 0) { if (v.pbv !== undefined || v.gpv?.length) k0 = Math.max((a0 * a0 * Math.abs(dH)) / (q * q), 1e-9); else if (!v.control) gapAt(v.id, (k0 / (a0 * a0)) * q * Math.abs(q) - dH); }
+    let s = v.control ? strokeFor(v, a0) : v.opening, cur: (typeof A)[number] | null = null, sAt = s;
+    const l: Link = { i, j, Q: q, th: 1, flow: (dh) => (open <= 0 ? 0 : v.check && dh <= 0 ? 0 : loss(k0 / (open * open), k0 / (open * open))(dh)) };
+    if (A.length) before.push(() => {
+      for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { sAt = cur ? s : sAt; cur = a; } }
+      if (!cur) return; const e = cur.e;
+      if (e.hold !== undefined) { const up = headNow[i] >= headNow[j] ? i : j; if (headNow[up] - nodes[up].elev >= e.hold && s > 1e-6) { cur.t0 += dt; return; } }
+      const x = now - cur.t0, tf = e.finalOpening ?? (e.kind === 'valveClose' ? 0 : 1);
+      if (e.curve?.length) { const c = byX(e.curve); s = x < c[0][0] ? sAt : line(c, x); } else { const T = e.duration ?? 0, y = T > 0 ? Math.min(1, x / T) : 1; s = tf + (sAt - tf) * (1 - y) ** (e.exponent ?? 1); }
+      open = openArea(v, s);
+    });
+    add(l);
+  }
+
+  // stores joined by links are solved together
+  const root = stores.map((_, i) => i), find = (x: number): number => (root[x] === x ? x : (root[x] = find(root[x])));
+  for (const l of links) if (!stores[l.i].fixed && !stores[l.j].fixed) root[find(l.i)] = find(l.j);
+  const groups = new Map<number, { s: number[]; l: Set<number> }>(); stores.forEach((s, i) => { if (s.fixed) return; const r = find(i), g = groups.get(r) ?? { s: [], l: new Set<number>() }; g.s.push(i); s.ids.forEach((k) => g.l.add(k)); groups.set(r, g); });
+  const G_ = [...groups.values()].map((g) => ({ s: g.s, l: [...g.l] })), pos = new Int32Array(stores.length).fill(-1);
+
+  const hNow = (i: number) => stores[i].head(stores[i].S); stores.forEach((_, i) => { headNow[i] = hNow(i); });
+  const hi = headNow.slice(), lo = headNow.slice(), steps = Math.ceil(opt.duration / dt), HN = new Float64Array(Math.max(1, ...wave.map((w) => w.N)));
+
+  const solveGroup = (g: { s: number[]; l: number[] }): boolean => {
+    const n = g.s.length; g.s.forEach((i, k) => (pos[i] = k));
+    const base = g.s.map((i) => stores[i].S + stores[i].ins * dt - 0); for (const k of g.l) { const l = links[k], q = l.Q * (1 - l.th) * dt; if (!stores[l.i].fixed) base[pos[l.i]] -= q; if (!stores[l.j].fixed) base[pos[l.j]] += q; }
+    let S = g.s.map((i) => stores[i].S);
+    const Hof = (i: number, x: number[]) => (stores[i].fixed ? headNow[i] : stores[i].head(x[pos[i]]));
+    const eval_ = (x: number[]) => { const H = g.s.map((i, k) => stores[i].head(x[k])), R = x.map((v, k) => v - base[k] + (stores[g.s[k]].out ? dt * stores[g.s[k]].out!(H[k]) : 0)); for (const k of g.l) { const l = links[k], a = stores[l.i].fixed ? headNow[l.i] : H[pos[l.i]], b = stores[l.j].fixed ? headNow[l.j] : H[pos[l.j]], q = l.flow(a - b, a, b) * l.th * dt; if (!stores[l.i].fixed) R[pos[l.i]] += q; if (!stores[l.j].fixed) R[pos[l.j]] -= q; } return { R, H }; };
+    const norm = (r: number[]) => r.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    let e = eval_(S), nr = norm(e.R); const tol = 1e-10;
+    for (let it = 0; it < 60 && nr > tol; it++) {
+      const J = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_x, c) => (r === c ? 1 : 0)));
+      const dHdS = S.map((v, k) => { const h = Math.max(1e-9, Math.abs(v) * 1e-7); return (stores[g.s[k]].head(v + h) - stores[g.s[k]].head(v - h)) / (2 * h); });
+      g.s.forEach((i, k) => { const o = stores[i].out; if (o) J[k][k] += (dt * (o(e.H[k] + 1e-4) - o(e.H[k] - 1e-4)) / 2e-4) * dHdS[k]; });
+      for (const k of g.l) { const l = links[k], a = stores[l.i].fixed ? headNow[l.i] : e.H[pos[l.i]], b = stores[l.j].fixed ? headNow[l.j] : e.H[pos[l.j]], d = 1e-5, c = Math.max(0, (l.flow(a - b + d, a + d, b) - l.flow(a - b - d, a - d, b)) / (2 * d)) * l.th * dt; if (!stores[l.i].fixed) { const r = pos[l.i]; J[r][r] += c * dHdS[r]; if (!stores[l.j].fixed) J[r][pos[l.j]] -= c * dHdS[pos[l.j]]; } if (!stores[l.j].fixed) { const r = pos[l.j]; J[r][r] += c * dHdS[r]; if (!stores[l.i].fixed) J[r][pos[l.i]] -= c * dHdS[pos[l.i]]; } }
+      const x = e.R.map((v) => -v); // elimination
+      for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(J[r][c]) > Math.abs(J[p][c])) p = r; if (p !== c) { [J[p], J[c]] = [J[c], J[p]]; [x[p], x[c]] = [x[c], x[p]]; } const d = J[c][c] || 1e-30; for (let r = c + 1; r < n; r++) { const f = J[r][c] / d; if (f) { for (let q = c; q < n; q++) J[r][q] -= f * J[c][q]; x[r] -= f * x[c]; } } }
+      for (let c = n - 1; c >= 0; c--) { for (let q = c + 1; q < n; q++) x[c] -= J[c][q] * x[q]; x[c] /= J[c][c] || 1e-30; }
+      let f = 1, best: typeof e | null = null, bx = S; for (let k = 0; k < 14; k++, f *= 0.5) { const y = S.map((v, q) => v + f * x[q]), t = eval_(y), m = norm(t.R); if (m < nr * (1 - 1e-4 * f)) { best = t; bx = y; nr = m; break; } }
+      if (!best) break; S = bx; e = best;
+    }
+    if (nr > 1e-5) { // one store at a time, each by halving: slow and safe
+      for (let sweep = 0; sweep < 200 && nr > 1e-7; sweep++) { g.s.forEach((_, k) => { const f = (v: number) => { const y = S.slice(); y[k] = v; return eval_(y).R[k]; }; let a = S[k], b = S[k], w = Math.max(1e-6, Math.abs(S[k]) * 0.01); while (f(a) > 0 && w < 1e9) { a -= w; w *= 2; } w = Math.max(1e-6, Math.abs(S[k]) * 0.01); while (f(b) < 0 && w < 1e9) { b += w; w *= 2; } for (let q = 0; q < 60; q++) { const m = (a + b) / 2; if (f(m) < 0) a = m; else b = m; } S[k] = (a + b) / 2; }); nr = norm(eval_(S).R); }
+    }
+    g.s.forEach((i, k) => (stores[i].S = S[k])); void Hof;
+    return Number.isFinite(nr);
+  };
+
+  for (let step = 1; step <= steps; step++) {
+    now = step * dt; for (const f of moving) f(now); for (const f of before) f();
+    for (const s of stores) s.ins = 0;
+    // the nodes first: the head that holds during this step, with the volumes next to them as they are
+    for (const g of G_) if (!solveGroup(g)) return null;
+    for (let i = 0; i < stores.length; i++) { const s = stores[i]; headNow[i] = s.head(s.S); if (!s.fixed && i < nodes.length && headNow[i] <= nodes[i].elev + vap + 1e-9 && !nodes[i].airValve) cavity = Math.max(cavity, -s.S); }
+    // then the pipes: what passes every face, and what is left in every volume
+    for (const w of wave) {
+      const { Q, H, y, z, N, B, gain, r, k, p } = w, A = PI4 * p.diameter ** 2, inv = 1 / (2 * B);
+      { const c = (w.cal * p.length) / N / (2 * G * p.diameter * A * A), m = (w.cal * (p.minorLoss ?? 0)) / (2 * G * A * A) / N, F = w.f; for (let c0 = 0; c0 < N; c0++) { const q = Math.abs(Q[c0]); if (Math.abs(q - F[c0]) < 0.04 * F[c0]) continue; F[c0] = q; r[c0] = c * factor(q, p.diameter, p.roughness, hw, 0) + m; } }
+      let hL = headNow[w.i], qL = Q[0] + (hL - H[0]) / B; w.q0 = qL;
+      for (let c = 0; c < N; c++) {
+        const q = Q[c], last = c === N - 1, hR = last ? headNow[w.j] : 0.5 * (H[c] + H[c + 1]) + 0.5 * B * (q - Q[c + 1]), qR = last ? q + (H[c] - hR) / B : 0.5 * (q + Q[c + 1]) + (H[c] - H[c + 1]) * inv, qm = 0.5 * (qL + qR);
+        let dq = gain * (hL - hR - r[c] * qm * Math.abs(qm)); if (k > 0) dq = (dq - k * Math.sign(qm) * Math.abs(qR - qL)) / (1 + k);
+        Q[c] = q + dq; const v = y[c] + B * (qL - qR); y[c] = v; HN[c] = z[c] + vap + (v > 0 ? v : 0); if (v < 0 && -v * w.c > cavity) cavity = -v * w.c; hL = hR; qL = qR;
+      }
+      for (let c = 0; c < N; c++) { const h = (H[c] = HN[c]); if (h > w.hi[c]) w.hi[c] = h; if (h < w.lo[c]) w.lo[c] = h; } w.qN = qL;
+      if (stores[w.i].fixed) stores[w.i].ins -= w.q0; if (stores[w.j].fixed) stores[w.j].ins += w.qN;
+    }
+    for (const l of links) { const a = headNow[l.i], b = headNow[l.j], q = l.flow(a - b, a, b); if (stores[l.i].fixed) stores[l.i].ins -= l.th * q + (1 - l.th) * l.Q; if (stores[l.j].fixed) stores[l.j].ins += l.th * q + (1 - l.th) * l.Q; l.Q = q; }
+    stores.forEach((s, i) => { if (s.fixed) s.q0 = s.ins; s.after?.(headNow[i]); if (headNow[i] > hi[i]) hi[i] = headNow[i]; if (headNow[i] < lo[i]) lo[i] = headNow[i]; });
+    if (opt.budget && step % 64 === 0 && Date.now() - t00 > opt.budget) return null;
+  }
+  const nodeMax: Record<string, number> = {}, nodeMin: Record<string, number> = {}, pipes: SecondResult['pipes'] = {};
+  nodes.forEach((n, i) => { nodeMax[n.id] = hi[i]; nodeMin[n.id] = lo[i]; });
+  for (const w of wave) { pipes[w.p.id] = { max: w.hi, min: w.lo }; }
+  return { dt, steps, ms: Date.now() - t00, resolved: nodes.filter((n, i) => !/[|~]/.test(n.id) && ends[i].some((e) => e.w.N >= 4)).map((n) => n.id), nodeMax, nodeMin, pipes, cavity, steady: chk };
+}

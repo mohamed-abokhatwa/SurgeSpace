@@ -2,6 +2,7 @@
 // costed with editable unit rates and ranked — cheapest option that passes every case first, then by margin.
 // The recommended option gets an uncertainty check (wave speed, stroke, inertia, time step).
 import { extremes } from '../../engine/accuracy';
+import { verify } from '../../verify/trust';
 import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
@@ -50,6 +51,8 @@ export interface ProtectionStudy {
   robustness?: { pass: boolean; minPressure: number; maxRatio: number; variants: string[] };
   /** Change of the lowest and highest pressure when the recommended design is run with half the time step, m. */
   accuracy?: { lowest: number; highest: number };
+  /** The governing case of the recommended design, calculated a second time by the separate program. */
+  trust?: import('../../verify/trust').Trust;
   /** Shortest safe closing time of the inlet valve of each tank, on the recommended design. */
   closing?: ClosingResult[];
   /** The recommended design on the governing case at every moment of the demands (irrigation blocks) kept in the project. */
@@ -580,7 +583,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     say(`${c.name} does not hold at full accuracy; trying the next one.`);
   }
   ranked.sort((a, b) => (a === best ? -1 : b === best ? 1 : a.pass !== b.pass ? (a.pass ? -1 : 1) : 0));
-  let robustness: ProtectionStudy['robustness'], accuracy: ProtectionStudy['accuracy'];
+  let robustness: ProtectionStudy['robustness'], accuracy: ProtectionStudy['accuracy'], trust: ProtectionStudy['trust'];
   if (best) {
     say(`Recommended: ${best.name}. Checking it against uncertain inputs (wave speed, closure time, inertia)…`);
     const sized = (o: ProtectionOption) => o.id !== 'proposed' && o.items.some((it) => /^(Dipping-tube tank|Air vessel) at /.test(it.what));
@@ -640,8 +643,11 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     { const tk = best.net.nodes.filter((x) => tanksOf(best!).has(x.id) && x.vessel?.dipTube); if (tk.length) best.description = `${best.description.replace(/The tube \([\d.]+ m\)/, 'The tube')} Size: ${tk.map((x) => { const v = x.vessel!, D = v.diameter!; return `Ø${D.toFixed(2)} × ${((4 * v.volume) / (Math.PI * D * D)).toFixed(2)} m, tube ${v.dipTube!.length.toFixed(2)} m of ${Math.round(v.dipTube!.diameter * 1000)} mm, bottom at ${v.bottomElev!.toFixed(2)} m`; }).join('; ')}.`; }
     say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${robustness.minPressure.toFixed(1)} m and the highest ${Math.round(robustness.maxRatio * 100)} % of class: allow a margin.`);
     if (accuracy) say(`Half the time step changes the lowest pressure by ${(accuracy as { lowest: number }).lowest.toFixed(1)} m and the highest by ${(accuracy as { highest: number }).highest.toFixed(1)} m.`);
+    say('Calculating the governing case again with the second, separate program…');
+    try { const n = scenarioNet(best.net, best.events?.[gov.id] ? { ...gov, events: best.events[gov.id] } : gov); trust = verify(n, runSettled(n, { steady: solveSteady(n), envelopeOnly: true })); } catch { /* told as missing */ }
+    if (trust) say(trust.verdict === 'verified' ? 'The second program gives the same pressures: the design is verified.' : `The design is not verified: ${trust.lines.filter((l) => l.state !== 'ok').map((l) => l.text.toLowerCase()).join('; ')}.`);
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
-  return { base, ...(operate.length ? { operate } : {}), aim: { ...(missed ? aimOf(net0) : aim), skip: undefined }, options: ranked, best, robustness, accuracy, log };
+  return { base, ...(operate.length ? { operate } : {}), aim: { ...(missed ? aimOf(net0) : aim), skip: undefined }, options: ranked, best, robustness, accuracy, trust, log };
 }
 
 /** The recommended design set up for its governing case (with the option's own operation, e.g. a slower closure),

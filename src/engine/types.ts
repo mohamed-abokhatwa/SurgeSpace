@@ -116,6 +116,12 @@ export interface AirValve {
   cdOut?: number;
   /** Three-stage: overpressure head (m) at which outflow switches to the small orifice (default 0.3 m ≈ 3 kPa). */
   switchHead?: number;
+  /** Three-stage: the change happens instead when less than this volume of air is left, m³. */
+  switchVolume?: number;
+  /** Air already in the pipe at the valve before the event, m³ (at the pressure there). */
+  initialAir?: number;
+  /** The outlet closes slowly once the air is out, s: some water follows it and softens the slam. */
+  closeTime?: number;
   /** Manufacturer curves: [pressure difference kPa, free air flow Nm³/h], inflow and outflow. */
   inCurve?: [number, number][];
   outCurve?: [number, number][];
@@ -218,7 +224,9 @@ export interface NetNode extends Guessed {
   topInlet?: number;
   /** Tanks and standpipes: the water surface moves during the surge with what flows in and out, between the bottom and the
    *  overflow. Without it the level is held (right for large tanks). */
-  surface?: { /** Internal diameter, m. */ diameter: number; /** Lowest and highest water level, m. */ bottom: number; top: number };
+  surface?: { /** Internal diameter, m. */ diameter: number; /** Lowest and highest water level, m. */ bottom: number; top: number; /** Water that keeps coming in from elsewhere (a wet well), m³/s. */ inflow?: number };
+  /** Junctions: what leaves here changes during the surge, m³/s added to the demand (a consumer that shuts, a second station that starts). */
+  flowSchedule?: HeadSchedule;
   /** Reservoirs: head varies with time during the transient. */
   headSchedule?: HeadSchedule;
   /** Free text label shown on the drawing. */
@@ -418,6 +426,8 @@ export interface Outlet {
   openTime?: number;
   /** 'pressure': bursting pressure head, m. */
   burstHead?: number;
+  /** Rating curve instead of an orifice: [pressure head m, flow m³/s] fully open. */
+  curve?: [number, number][];
 }
 
 export interface Pump extends Guessed {
@@ -442,6 +452,10 @@ export interface Pump extends Guessed {
   on: boolean;
   /** Constant-power pump (EPANET POWER), kW. The head curve is then H = P / (ρ g Q). */
   power?: number;
+  /** Valve on the discharge that is driven with the pump: it opens when the pump starts and closes when it stops. */
+  controlValve?: PumpControlValve;
+  /** The pump hangs in the water of the tank or well it draws from: no suction pipe, a short rotor and little inertia. */
+  submersible?: boolean;
   /** Four-quadrant behaviour in the surge run: reverse flow and reverse rotation (turbining) after a trip,
    *  for pumps without a non-return valve or with a slow one. 'generic' derives the four quadrants from the pump
    *  curve; 'suter' uses the manufacturer's or a published Suter characteristic. */
@@ -453,6 +467,19 @@ export interface Pump extends Guessed {
   vsd?: VSDControl;
   /** Motor for a pump start: the speed then follows the motor torque curve and the inertia instead of a set ramp. */
   motor?: MotorStart;
+}
+
+/** Pump control valve (hydraulic or motor driven), part of the pump. */
+export interface PumpControlValve {
+  /** Closing time when the pump stops, s, and the wait before it begins (default 0). */
+  closeTime: number; closeDelay?: number;
+  /** Opening time when the pump starts, s (default: as closing), and the wait from the start of the pump (default: until it is at speed). */
+  openTime?: number; openDelay?: number;
+  /** Controlled stop: the valve closes first, the pump is switched off once it is shut. A power failure cannot wait for that. */
+  valveFirst?: boolean;
+  law?: ValveLaw;
+  /** Bore, m (default: the discharge pipe) and loss coefficient fully open (default 1.5). */
+  diameter?: number; kOpen?: number;
 }
 
 /** Induction motor start-up: torque–speed curve and the starter. */
@@ -695,6 +722,10 @@ export interface Network {
   /** Basis of the model when it was built from documents: each value and where it came from (document, page or
    *  cell, the engineer, or an assumed typical value). Shown in the report. */
   sources?: { what: string; value: string; from: string }[];
+  /** What the import of the model's file read, put in and left out (app/receipt.ts). */
+  receipt?: import('../app/receipt').Receipt;
+  /** Extreme heads another program found for this model, kept to compare with (app/otherResults.ts). */
+  reference?: import('../app/otherResults').OtherResults;
   /** Named selection sets (from queries or picks). */
   selectionSets?: { name: string; query?: string; refs: { type: 'node' | 'pipe' | 'pump' | 'valve'; id: string }[] }[];
   /** AI copilot conversation kept with the project (text only). */

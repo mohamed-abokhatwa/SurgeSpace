@@ -45,7 +45,7 @@ try {
   await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 120000 }) // runs lengthen until the surge has settled;
   t('run screen shows the stages, then clears', rs === 1);
   // a run started by the user plays out from t = 0: the long section shows the building envelope, not the final one
-  t('after a run the results stage opens with the summary', (await p.locator('.stage.on').textContent()).includes('Run & Results') && (await p.locator('.kpis .kpi').count()) === 5);
+  t('after a run the results stage opens with the summary', (await p.locator('.stage.on').textContent()).includes('Run & Results') && (await p.locator('.kpis .kpi').count()) === 6);
   await p.waitForTimeout(1500);
   t('the long section and the pressure over time are open after a run', (await p.locator('.dtab.on', { hasText: 'Long section' }).count()) === 1 && (await p.locator('.duo-b .chart-svg').count()) === 1);
   const legend = await p.locator('.dock .chart-legend, .chart-legend').first().textContent().catch(() => '') ?? '';

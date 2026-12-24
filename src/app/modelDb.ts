@@ -4,6 +4,7 @@ import { PIPE_MATERIALS, typicalWall } from './catalogues';
 import { dutyCurve } from './guess';
 import { solveSteady } from '../engine/steady';
 import { valveArea } from '../engine/devices';
+import { leftBehind, Ledger, receiptFromNotes } from './receipt';
 import { SqliteFile, type Row } from './sqliteRead';
 import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type TransientEvent, type Valve } from '../engine/types';
 
@@ -16,7 +17,9 @@ export interface DbScenario { id: number; label: string }
 export interface DbMoment { time: number; label: string; flow: number }
 /** `scenario`: the one to open (default: the last one made that others do not build on). */
 export function importModelDb(data: Uint8Array, name: string, o: { scenario?: number; /** Moment of the demand patterns, s from their start. */ time?: number } = {}): { network: Network; notes: string[]; scenarios: DbScenario[]; scenario: number; moments: DbMoment[]; time: number } {
-  const db = new SqliteFile(data), notes: string[] = [];
+  const raw = new SqliteFile(data), led = new Ledger(), asked = new Map<string, Row[]>(), notes: string[] = [];
+  // every row remembers what was looked at, so that what the file holds and nobody asked for can be told
+  const db = { has: (t: string) => raw.has(t), rows: (t: string) => { const q = raw.rows(t); asked.set(t, q); return led.watch(t, q); } };
   if (!db.has('IdahoPipe_Physical_Data') || !db.has('HMIModelingElement')) throw new Error('This database does not hold a water model.');
   // the scenario: its alternatives, each falling back to its parent
   const scen = db.rows('HMIScenario').filter((s) => !s.IsDeleted), parents = new Set(scen.map((s) => N(s.ParentID))), leaf = scen.filter((s) => !parents.has(N(s.ScenarioID)));
@@ -54,7 +57,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   const factor = (k: number, t: number) => { let v = begin.get(k) ?? 1; for (const [at, m] of curve.get(k) ?? []) if (at <= t + 1e-6) v = m; return v; };
   const draws = [...list('IdahoDemandNode_Demand_DemandCollection')].flatMap(([id, a]) => a.map((x) => ({ id, q: N(x.DemandCollection_BaseFlow) * CFS, k: N(x.DemandCollection_DemandPattern) }))), when = o.time ?? 0;
   const demand = new Map<number, number>(); for (const d of draws) demand.set(d.id, (demand.get(d.id) ?? 0) + d.q * (d.k ? factor(d.k, when) : 1));
-  const T = Object.fromEntries(['IdahoTank_Physical_Data', 'ConventionalTank_Physical_Data', 'ConventionalTank_InitialSettings_Data', 'AirValve_Hammer_Data', 'HydropneumaticTank_Hammer_Data', 'HydropneumaticTank_Physical_Data', 'SurgeTank_Hammer_Data', 'BaseDirectedNode_HMIDataSetTopology_Data', 'BaseLink_HMIDataSetTopology_Data', 'BaseLink_Physical_Data', 'IdahoPipe_Physical_Data', 'IdahoPipe_Hammer_Data', 'IdahoPipe_InitialSettings_Data', 'StandardPump_Physical_Data', 'BasePump_InitialSettings_Data', 'BasePump_Hammer_Data', 'BaseValve_Physical_Data', 'BaseValve_InitialSettings_Data', 'BaseValve_Hammer_Data', 'TCV_Hammer_Data', 'TCV_Physical_Data', 'TCV_InitialSettings_Data', 'PressureValve_InitialSettings_PressureValveSetting_ValvePressureType', 'PressureValve_InitialSettings_PressureValveSetting_ValveHGLType', 'BaseLink_HmiDataSetGeometry_Data'].map((t) => [t, table(t)])) as Record<string, Map<number, Row>>;
+  const T = Object.fromEntries(['IdahoTank_Physical_Data', 'ConventionalTank_Physical_Data', 'ConventionalTank_InitialSettings_Data', 'AirValve_Hammer_Data', 'CheckValve_Hammer_Data', 'HydropneumaticTank_Hammer_Data', 'HydropneumaticTank_Physical_Data', 'SurgeTank_Hammer_Data', 'BaseDirectedNode_HMIDataSetTopology_Data', 'BaseLink_HMIDataSetTopology_Data', 'BaseLink_Physical_Data', 'IdahoPipe_Physical_Data', 'IdahoPipe_Hammer_Data', 'IdahoPipe_InitialSettings_Data', 'StandardPump_Physical_Data', 'BasePump_InitialSettings_Data', 'BasePump_Hammer_Data', 'BaseValve_Physical_Data', 'BaseValve_InitialSettings_Data', 'BaseValve_Hammer_Data', 'TCV_Hammer_Data', 'TCV_Physical_Data', 'TCV_InitialSettings_Data', 'PressureValve_InitialSettings_PressureValveSetting_ValvePressureType', 'PressureValve_InitialSettings_PressureValveSetting_ValveHGLType', 'BaseLink_HmiDataSetGeometry_Data'].map((t) => [t, table(t)])) as Record<string, Map<number, Row>>;
   const levels = list('HydropneumaticTank_Hammer_VariableLevelCurve');
   // air flow curves of the makers, stored in standard cubic feet a minute (70 °F) and psi: Nm³/h and kPa here
   const airCurves = new Map([...list('AirFlowCurve_AirFlowPressureCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [r(Math.abs(N(x.AirFlowPressureCurve_Pressure)) * 6.894757, 3), r(Math.abs(N(x.AirFlowPressureCurve_Flow)) / 0.6340129, 1)]).sort((p, q) => p[0] - q[0])]));
@@ -77,16 +80,19 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     else if (kind === 'IdahoTank') {
       const p = T.IdahoTank_Physical_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id), i = T.ConventionalTank_InitialSettings_Data.get(id), base = c ? r(N(c.Physical_TankBaseElevation) * FT) : z;
       n.kind = 'reservoir'; n.elev = base; n.head = i ? r(N(i.InitialSettings_TankInitialElevation) * FT) : base; if (n.head < base) n.head = r(base + N(i?.InitialSettings_TankInitialLevel) * FT);
-      const dT = N(c?.CircularTankSectionType_TankDiameter) * FT, hi = N(c?.Physical_TankMaximumElevation) * FT, lo = Math.max(base, N(c?.Physical_TankMinimumElevation) * FT); if (dT > 0 && hi > lo) n.surface = { diameter: r(dT), bottom: r(lo), top: r(Math.max(hi, n.head!)) };
+      const dT = N(c?.TankSection) === 1 && N(c?.NonCircularTankSectionType_TankAverageArea) > 0 ? Math.sqrt((4 * N(c!.NonCircularTankSectionType_TankAverageArea)) / Math.PI) * FT : N(c?.CircularTankSectionType_TankDiameter) * FT, hi = N(c?.Physical_TankMaximumElevation) * FT, lo = Math.max(base, N(c?.Physical_TankMinimumElevation) * FT); if (dT > 0 && hi > lo) n.surface = { diameter: r(dT), bottom: r(lo), top: r(Math.max(hi, n.head!)) };
       if (p?.Physical_TankFillsFromTop) n.topInlet = r(N(p.Physical_InletInvertLevel) * FT);
     } else if (kind === 'AirValve') {
       const a = T.AirValve_Hammer_Data.get(id); if (!a) continue; airs++;
       const inD = N(a.Hammer_AirInflowOrificeDiameter) * FT, out = N(a.Hammer_AirOutflowOrificeDiameter) * FT, small = N(a.Hammer_SmallAirOutflowOrificeDiameter) * FT, large = N(a.Hammer_LargeAirOutflowDiameter) * FT, t = N(a.AirValveType);
       n.airValve = { inDiameter: r(inD, 5), outDiameter: r((t === 2 && large) || out || inD, 5), type: t === 2 ? 'threeStage' : t === 3 ? 'vacuumBreaker' : 'double', ...(small ? { smallDiameter: r(small, 5) } : {}) };
+      // the slow closing of the outlet, the air that is there at the start, and the change of orifice at a volume instead of a pressure
+      const slow = N(a.Hammer_TimeToClose), at0 = N(a.Hammer_InitialAirVolume) * CFS, turn = N(a.Hammer_TransitionVolume) * CFS, more = { ...(slow > 0 && t !== 3 ? { closeTime: r(slow, 3) } : {}), ...(at0 > 0 ? { initialAir: r(at0, 6) } : {}), ...(t === 2 && N(a.AirValveTransitionType) === 0 && turn > 0 ? { switchVolume: r(turn, 6) } : {}) };
       if (N(a.AirFlowCalculationMethod) === 1) { // the maker's curves instead of orifices
         const inC = airCurves.get(N(a.Hammer_AirInflowOrificeAirFlowCurve)), three = t === 2, outC = airCurves.get(N(three ? a.Hammer_LargeAirOutflowOrificeAirFlowCurve : a.Hammer_AirOutflowOrificeAirFlowCurve)), slam = three ? airCurves.get(N(a.Hammer_SmallAirOutflowOrificeAirFlowCurve)) : undefined;
         if (inC?.length && outC?.length) { n.airValve = { inDiameter: r(inD, 5), outDiameter: r(out || inD, 5), type: 'curve', inCurve: inC, outCurve: outC, ...(slam?.length ? { slamCurve: slam, switchHead: r(N(a.Hammer_TransitionPressure) * PSI, 3) } : {}) }; curved++; }
       }
+      Object.assign(n.airValve, more);
     } else if (kind === 'HydropneumaticTank') {
       const h = T.HydropneumaticTank_Hammer_Data.get(id), p = T.HydropneumaticTank_Physical_Data.get(id); if (!h || !p) continue;
       const dip = N(h.HydroTankType) === 2, lv = levels.get(id)?.map((q): [number, number] => [N(q.VariableLevelCurve_LiquidLevel) * FT, N(q.VariableLevelCurve_EquivalentDiameter) * FT]).sort((a, b) => a[0] - b[0]);
@@ -99,7 +105,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       if (dip) { const top = N(h.Hammer_TopElevationDippingTube) * FT, bot = N(h.Hammer_BottomElevationDippingTube) * FT; v.dipTube = { length: r(top - bot), // these three are stored in inches, unlike every other diameter of the database
         diameter: r(N(h.Hammer_DippingTubeDiameter) * FT / 12), ...(N(h.Hammer_HTAirInflowOrificeDiameter) ? { airIn: r(N(h.Hammer_HTAirInflowOrificeDiameter) * FT / 12), airOut: r(N(h.Hammer_HTAirOutflowOrificeDiameter) * FT / 12) } : {}) }; if (v.gasVolume > 0) v.gasInput = 'volume'; vented++; }
       n.vessel = v;
-    } else if (kind === 'SurgeTank') { const h = T.SurgeTank_Hammer_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id); if (h && c) n.tank = { diameter: r(N(c.CircularTankSectionType_TankDiameter) * FT) || 1, bottomElev: r(N(c.Physical_TankBaseElevation) * FT), topElev: r(N(c.Physical_TankMaximumElevation) * FT), connDiameter: r(N(h.Hammer_TankOrificeDiameter) * FT) || 0.1, kIn: N(h.Hammer_SurgeTankHeadlossCoefficient) || 1, kOut: N(h.Hammer_SurgeTankHeadlossCoefficient) || 1, ...(h.SimpleType_HasCheckValve ? { oneWay: true } : {}) }; }
+    } else if (kind === 'SurgeTank') { const h = T.SurgeTank_Hammer_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id); if (h && c) n.tank = { diameter: r(N(c.CircularTankSectionType_TankDiameter) * FT) || 1, bottomElev: r(N(c.Physical_TankBaseElevation) * FT), topElev: r(N(c.Physical_TankMaximumElevation) * FT), connDiameter: r(N(h.Hammer_TankOrificeDiameter) * FT) || 0.1, kIn: r((N(h.Hammer_SurgeTankHeadlossCoefficient) || 1) * (N(h.Hammer_SurgeTankRatioOfLosses) || 1)), kOut: N(h.Hammer_SurgeTankHeadlossCoefficient) || 1, ...(h.SimpleType_HasCheckValve ? { oneWay: true } : {}) }; }
     else if (kind !== 'IdahoJunction' && kind !== 'IdahoHydrant') skipped.set(kind, (skipped.get(kind) ?? 0) + 1);
   }
 
@@ -132,12 +138,14 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       const qd = N(d?.DesignDischarge) * CFS, hd = N(d?.DesignHead) * FT;
       if (curve.length < 3 && qd > 0 && hd > 0) curve = N(d?.ShutoffHead) > 0 && N(d?.MaxOperatingDischarge) > 0 ? [[0, r(N(d!.ShutoffHead) * FT, 3)], [r(qd, 6), r(hd, 3)], [r(N(d!.MaxOperatingDischarge) * CFS, 6), r(N(d!.MaxOperatingHead) * FT, 3)]] : dutyCurve(qd, hd);
       if (curve.length < 3) { curve = dutyCurve(0.05, 50); notes.push(`Pump ${lid} has no head curve that can be read: 50 L/s at 50 m was put in. Enter its curve.`); }
+      // the speed it runs at before the event, by the affinity laws
+      const sf = N(i?.InitialSettings_RelativeSpeedFactor) || 1; if (Math.abs(sf - 1) > 1e-6) { curve = curve.map(([q, hh]): [number, number] => [r(q * sf, 6), r(hh * sf * sf, 3)]); notes.push(`Pump ${lid} runs at ${r(sf * 100, 1)} % of its full speed: its curve was brought to that speed.`); }
       const seen = new Set<number>(); curve = curve.filter(([q]) => !seen.has(q) && !!seen.add(q));
       // the efficiency: a table of points, or the best point
       const eta = (effs.get(did) ?? []).map((x): [number, number] => [N(x.DischargeEfficiencyCurve_Discharge) * CFS, N(x.DischargeEfficiencyCurve_Efficiency)]).sort((p, q) => q[1] - p[1])[0], best = eta && eta[1] > 20 ? eta[1] : bep.get(did) ?? 0, known = best > 20 && best < 99;
       if (!known) notes.push(`Pump ${lid} has no efficiency in the file: 75 % was put in. It sets how fast the pump runs down.`);
       const J = N(d?.IdahoPumpDefinition_PumpAndMotorInertia) * LBFT2;
-      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: r((known ? best : 75) / 100, 4), ...(eta && known && eta[0] > 0 && curve.length > 3 ? { bepFlow: r(eta[0], 6) } : {}), speed: N(d?.IdahoPumpDefinition_FullSpeed) || 1480, inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
+      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: r((known ? best : 75) / 100, 4), ...(eta && known && eta[0] > 0 && curve.length > 3 ? { bepFlow: r(eta[0] * sf, 6) } : {}), speed: r((N(d?.IdahoPumpDefinition_FullSpeed) || 1480) * sf, 1), inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
       if (!(J > 0)) notes.push(`Pump ${lid} has no inertia in the file: 1 kg·m² was put in. Enter the value of pump and motor.`);
       const speeds = pumpRule.get(N(h?.Hammer_OperatingRule)), kindP = N(h?.HammerPumpType);
       if (kindP >= 3 && speeds && speeds.length > 1) { // a speed law: a start or a controlled stop
@@ -166,7 +174,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       } else if (kv > 0) v.k0 = r(kv, 3);
       const rule = closing.get(N(tcv?.Hammer_OperatingRule)); if (rule && rule.length > 1 && Math.max(...rule.map((q) => q[1])) - Math.min(...rule.map((q) => q[1])) > 0.01) { strokes.push({ id: lid, rule }); if (rule[0][1] > 0.999) v.opening = 0; }
     }
-    if (kind === 'CheckValve') { v.check = true; v.k0 = 0.05; }
+    if (kind === 'CheckValve') { v.check = true; v.k0 = 0.05; const c = T.CheckValve_Hammer_Data.get(id), tc = N(c?.Hammer_CheckValveClosureTime), dp = N(c?.Hammer_CheckValveThresholdPressure) * PSI; if (tc > 0 || dp > 0) { v.checkSpec = { mode: 'delay', delay: 0, closeTime: r(tc, 3), ...(dp > 0 ? { openHead: r(dp, 3) } : {}) }; notes.push(`Check valve ${lid}: ${tc > 0 ? `closes in ${r(tc, 2)} s` : ''}${tc > 0 && dp > 0 ? ', ' : ''}${dp > 0 ? `opens at a difference of ${r(dp, 1)} m` : ''}, as in the file.`); } }
     else if (kind === 'PRV' || kind === 'PSV') { const p = N(T.PressureValve_InitialSettings_PressureValveSetting_ValvePressureType.get(id)?.ValvePressureType_ValvePressureSetting) * PSI, g = N(T.PressureValve_InitialSettings_PressureValveSetting_ValveHGLType.get(id)?.ValveHGLType_ValveHGLSetting) * FT; v.control = { type: kind, set: r(p || g - z, 2) } as ControlValve; }
     else if (kind === 'FCV') v.control = { type: 'FCV', set: r(N(T.BaseValve_Hammer_Data.get(id)?.Hammer_ValveFlowSetting) * CFS, 6) } as ControlValve;
     else if (kind === 'OrificeBetweenTwoPipes') v.orifice = true;
@@ -205,5 +213,17 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   if (moments.length > 1) { const m = [...moments].reverse().find((x) => x.time <= when + 1e-6) ?? moments[0]; notes.push(`The demands follow ${used2.length} time patterns with ${moments.length} different moments (${(Math.min(...moments.map((x) => x.flow)) * 1000).toFixed(0)} to ${(Math.max(...moments.map((x) => x.flow)) * 1000).toFixed(0)} L/s). The model stands at ${(when / 3600).toFixed(0)} h: ${m.label}, ${(m.flow * 1000).toFixed(0)} L/s. Study the other moments too: the worst one is not known beforehand.`); }
   // a constant friction factor taken from the flow before the event is zero wherever the water stood still: such results are no yardstick there
   if (steadyF && pipes.length > 20) try { const q = solveSteady(net).flows, idle = pipes.filter((p) => Math.abs(q.get(p.id) ?? 0) / ((Math.PI / 4) * p.diameter ** 2) < 0.02).length; if (idle > 0.1 * pipes.length) notes.push(`In ${idle} of ${pipes.length} pipes the water hardly moves before the event. A program that takes its friction factor from that flow runs them without any friction, so its lows can be metres lower and its spikes higher than here, where friction acts as soon as the water moves.`); } catch { /* the notes do without it */ }
+  // what the file holds for the elements in use and was never read
+  for (const t of ['IdahoFireFlowNode_Physical_Data', 'IdahoDemandNode_Physical_Data', 'CheckValve_Hammer_Data', 'SavSrv_Hammer_Data', 'RuptureDisk_Hammer_Data', 'Turbine_Hammer_Data', 'EpaNetEngine', 'BaseValve_Hammer_Data', 'IdahoControl']) if (db.has(t) && !asked.has(t)) asked.set(t, raw.rows(t));
+  const inUse = new Set([...touched, ...topo.map((p) => p.id)]), pumpDefs = new Set([...split.keys()].map((id) => N(T.StandardPump_Physical_Data.get(id)?.Physical_PumpDefinitionID))), nearest = new Map<string, Map<number, number>>();
+  const best = (t: string, x: Row) => { let m = nearest.get(t); if (!m) { m = new Map(); for (const y of asked.get(t)!) { const id = N(y.DomainElementID), k = order.get(N(y.AlternativeID)) ?? 99; if (!m.has(id) || k < m.get(id)!) m.set(id, k); } nearest.set(t, m); } return (order.get(N(x.AlternativeID)) ?? 99) === m.get(N(x.DomainElementID)); };
+  const left = leftBehind(led, new Map([...asked].filter(([t]) => !/^HMI|HMIDataSet|HmiDataSet/.test(t))), (t, x) => {
+    if (x.DomainElementID !== undefined) { const id = N(x.DomainElementID); return inUse.has(id) && (x.AlternativeID === undefined || best(t, x)) ? label.get(id) || `${id}` : null; }
+    if (x.CalculationOptionsID !== undefined) return !opts.size || opts.has(N(x.CalculationOptionsID)) ? '' : null;
+    if (/^IdahoPumpDefinition/.test(t)) return pumpDefs.has(N(x.SupportElementID)) ? label.get(N(x.SupportElementID)) || '' : null;
+    return x.SupportElementID !== undefined ? null : '';
+  });
+  if (method !== undefined && N(method) === 2) left.unshift({ key: 'db:manning', group: 'left', must: true, text: 'The file calculates friction by Manning. The Hazen-Williams coefficients of the pipes were used', detail: '' });
+  net.receipt = receiptFromNotes(name, notes, left);
   return { network: net, notes, scenarios, scenario: N(s0?.ScenarioID), moments, time: when };
 }

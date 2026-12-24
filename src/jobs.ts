@@ -4,6 +4,8 @@ import { solveSteady } from './engine/steady';
 import { runSettled } from './engine/transient';
 import { runChecked } from './engine/accuracy';
 import type { Network, ValveLaw } from './engine/types';
+import type { TransientResult } from './engine/transient';
+import { verify } from './verify/trust';
 import { shortestClosing } from './app/closing';
 import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
@@ -17,6 +19,7 @@ import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePl
 export type JobRequest =
   | { id: number; type: 'run'; net: Network }
   | { id: number; type: 'uncertainty'; net: Network }
+  | { id: number; type: 'verify'; net: Network; result: TransientResult }
   | { id: number; type: 'sizeVessel'; net: Network; node: string }
   | { id: number; type: 'sizeDip'; net: Network; node: string; limits?: DipLimits }
   | { id: number; type: 'airValves'; net: Network }
@@ -41,6 +44,8 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       const result = runChecked(req.net, { frames: req.net.pipes.length <= 30 ? 4000 : req.net.pipes.length <= 200 ? 1500 : 600, onProgress: (p) => post({ id: req.id, type: 'progress', message: `Surge run… ${Math.round(p.frac * 100)} %`, data: { stage: 'surge', frac: p.frac, t: p.t, duration: p.duration, waiting: p.waiting, nodeMax: p.nodeMax, nodeMin: p.nodeMin } }) }, (m) => post({ id: req.id, type: 'progress', message: m, data: { stage: 'surge', refining: m } }));
       post({ id: req.id, type: 'progress', message: 'Design checks…', data: { stage: 'checks' } });
       post({ id: req.id, type: 'done', result, checks: designChecks(req.net, result) });
+    } else if (req.type === 'verify') {
+      post({ id: req.id, type: 'done', trust: verify(req.net, req.result) });
     } else if (req.type === 'uncertainty') {
       const base = runSettled(req.net, { frames: 600 });
       const u = uncertainty(req.net, base, (d, t) => post({ id: req.id, type: 'progress', message: `Uncertainty run ${d + 1} of ${t}…` }));

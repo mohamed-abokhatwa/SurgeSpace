@@ -66,6 +66,8 @@ export interface PumpCurve {
   /** dh/dq at rated speed. */
   dh: (q: number) => number;
   kind: 'power' | 'linear';
+  /** End of the curve, m³/s, and the resistance of the impeller at rest, H = −locked·Q|Q|. */
+  qHi?: number; locked?: number;
 }
 
 /**
@@ -112,13 +114,19 @@ export function pumpCurve(pump: Pump): PumpCurve {
     const e = Math.max(Math.abs(q), qHi) * 1e-6;
     return (core(Math.min(q + e, qHi)) - core(Math.max(q - e, qLo))) / (Math.min(q + e, qHi) - Math.max(q - e, qLo));
   };
-  return { h, dh, kind };
+  // through an impeller at rest the head lost at the rated flow is 0.556 of the rated head (published complete characteristic of a
+  // radial pump), and it scales with the pump
+  const qr = pumpRatedQ(pump);
+  return { h, dh, kind, qHi, locked: (REST_HEAD * Math.max(h(qr), 1e-3)) / Math.max(qr, 1e-9) ** 2 };
 }
 
-/** Homologous head at speed ratio α: H = α² h(Q/α); a stopped impeller acts as a small resistance. */
+/** Homologous head at speed ratio α: H = α² h(Q/α). Beyond the end of its curve a slowing pump turns into a resistance, up to
+ *  that of the impeller at rest; at rated speed the curve is the one of the steady state. */
 export function pumpHeadAt(c: PumpCurve, Q: number, alpha: number): number {
-  if (alpha < 1e-4) return -50 * Q * Math.abs(Q);
-  return alpha * alpha * c.h(Q / alpha);
+  const k = c.locked ?? 50;
+  if (alpha < 1e-6) return -k * Q * Math.abs(Q);
+  const past = Q - alpha * (c.qHi ?? Infinity);
+  return alpha * alpha * c.h(Q / alpha) - (past > 0 && alpha < 1 ? k * (1 - alpha) * past * past : 0);
 }
 
 /** Rated (best-efficiency) flow: the middle curve point, or the single design point. */
@@ -137,32 +145,24 @@ export function pumpEff(pump: Pump, q: number): number {
   return Math.max(0.05, pump.efficiency * (2 * x - x * x));
 }
 
+/** Published complete characteristic of a radial pump (specific speed 25 in SI units), as a share of the rated torque: the torque
+ *  per α² at flow ratio x = v/α follows 0.43 + 0.94x − 0.372x² to within a few percent from shut-off to an impeller at rest. */
+export const REST_TORQUE = 0.372, REST_HEAD = 0.556;
+
 /**
- * Homologous torque at rated speed fitted as T = ta + tb·Q + tc·Q² (N·m), from T = ρ g Q H / (η ω).
- * With the head curve, the homologous forms H = aα² + bαQ + cQ² and T = taα² + tbαQ + tcQ² stay smooth at α → 0.
+ * Homologous torque T = ta·α² + tb·α·Q + tc·Q|Q| (N·m). It equals ρ g Q H / (η ω) at the rated point and follows the power of the
+ * curve below it. Beyond it the water starts to drive the impeller: the torque falls, and turns round at about 2.8 times the rated
+ * flow for the speed, so a pump that has lost its motor is kept turning by the water that still runs through it.
  */
 export function pumpTorqueQuadratic(pump: Pump): { ta: number; tb: number; tc: number } {
-  const curve = pumpCurve(pump);
-  const qr = pumpRatedQ(pump);
-  const w = omegaRated(pump);
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (let i = 1; i <= 24; i++) {
-    const q = (qr * 1.4 * i) / 24;
-    const h = Math.max(curve.h(q), 0);
-    xs.push(q);
-    ys.push((RHO * G * q * h) / (pumpEff(pump, q) * w));
-  }
-  // least squares on [1, q, q²]
-  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0;
-  for (let i = 0; i < xs.length; i++) {
-    const x = xs[i], y = ys[i];
-    s0 += 1; s1 += x; s2 += x * x; s3 += x ** 3; s4 += x ** 4;
-    t0 += y; t1 += x * y; t2 += x * x * y;
-  }
-  const M = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]];
-  const r = solveDense(M, [t0, t1, t2]);
-  return { ta: r[0], tb: r[1], tc: r[2] };
+  const curve = pumpCurve(pump), qr = pumpRatedQ(pump), w = omegaRated(pump);
+  const T = (q: number) => (RHO * G * q * Math.max(curve.h(q), 0)) / (pumpEff(pump, q) * w);
+  const Tr = Math.max(T(qr), 1e-9), S = REST_TORQUE;
+  // T/Tr = P(1 − x) + (1 + S)x − S x², P (torque at shut-off) by least squares over the working range
+  let num = 0, den = 0;
+  for (let i = 1; i <= 24; i++) { const x = (1.2 * i) / 24; num += (1 - x) * (T(x * qr) / Tr - (1 + S) * x + S * x * x); den += (1 - x) ** 2; }
+  const P = Math.min(Math.max(num / den, 0.1), 1.4);
+  return { ta: Tr * P, tb: (Tr * (1 + S - P)) / qr, tc: (-Tr * S) / (qr * qr) };
 }
 
 /** Thorley's correlations for pump and motor inertia (P in kW at rated duty, N in rpm), kg·m². */
@@ -248,9 +248,8 @@ export function fourQuadrant(pump: Pump): FourQ {
   let [A, B, C] = fit((v) => curve.h(v * QR) / HR);
   if (C < 0.05) { C = 0.05; B = 1 - A + C; } // keep a loss for reverse flow through the impeller
   const tq = pumpTorqueQuadratic(pump);
-  let [P, R, S] = fit((v) => (tq.ta + tq.tb * v * QR + tq.tc * (v * QR) ** 2) / TR);
-  if (S < 0.2) { S = 0.2; R = Math.max(1 - P + S, 0); } // flow through a stopped impeller turns it (turbine torque)
-  return {
+  const [P, R, S] = fit((v) => (tq.ta + tq.tb * v * QR + tq.tc * (v * QR) ** 2) / TR);
+    return {
     HR, QR, TR,
     head: (q, a) => { const v = q / QR; return HR * (A * a * a + B * a * v - C * v * Math.abs(v)); },
     torque: (q, a) => { const v = q / QR; return TR * (P * a * Math.abs(a) + R * a * v - S * v * Math.abs(v)); },

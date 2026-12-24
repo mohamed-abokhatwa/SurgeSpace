@@ -148,6 +148,9 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         {usesOut && <Num label={type === 'threeStage' ? 'Large outflow orifice (mm)' : 'Outflow orifice (mm)'} value={a.outDiameter} scale={1000} list="dn-sizes" digits={1} onChange={(x) => set({ outDiameter: Math.max(x ?? 0.01, 0.0005) })} />}
         {usesSmall && <Num label={type === 'double' ? 'Small orifice (mm, optional)' : 'Small orifice (mm)'} value={a.smallDiameter ?? (type === 'double' ? undefined : Math.max(a.outDiameter / 10, 0.002))} scale={1000} list="small-sizes" digits={1} optional={type === 'double'} onChange={(x) => set({ smallDiameter: x })} />}
         {type === 'threeStage' && <Num label="Switch overpressure (m)" value={a.switchHead ?? 0.3} step={0.05} onChange={(x) => set({ switchHead: Math.max(x ?? 0.3, 0.001) })} />}
+        {type === 'threeStage' && <Num label="Or switch at this air volume (L)" value={a.switchVolume} scale={1000} digits={1} onChange={(x) => set({ switchVolume: x && x > 0 ? x : undefined })} />}
+        <Num label="Air already there before the event (L)" value={a.initialAir} scale={1000} digits={1} onChange={(x) => set({ initialAir: x && x > 0 ? x : undefined })} />
+        {type !== 'vacuumBreaker' && type !== 'releaseOnly' && type !== 'curve' && <Num label="Outlet closes slowly in (s)" value={a.closeTime} step={0.1} onChange={(x) => set({ closeTime: x && x > 0 ? x : undefined })} />}
         {type !== 'curve' && <Num label="Cd inflow" value={a.cdIn ?? 0.6} step={0.05} onChange={(x) => set({ cdIn: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
         {type !== 'curve' && type !== 'vacuumBreaker' && <Num label="Cd outflow" value={a.cdOut ?? 0.6} step={0.05} onChange={(x) => set({ cdOut: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
       </div>

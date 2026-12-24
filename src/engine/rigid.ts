@@ -55,7 +55,7 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
   const head = (k: number, q: number, a: number) => { const s = pumpS[k]; return s.fq ? s.fq.head(q, a) : pumpHeadAt(s.curve, q, a); };
   const torque = (k: number, q: number, a: number) => {
     const s = pumpS[k], p = net.pumps[k];
-    const T = s.fq ? s.fq.torque(q, a) : s.tq.ta * a * a + s.tq.tb * a * q + s.tq.tc * q * q;
+    const T = s.fq ? s.fq.torque(q, a) : s.tq.ta * a * a + s.tq.tb * a * q + s.tq.tc * q * Math.abs(q);
     if (!s.motorOn || !p.motor) return T;
     const qr = pumpRatedQ(p);
     return T - motorTorque(p.motor, s.tq.ta + s.tq.tb * qr + s.tq.tc * qr * qr, a, tNow - s.t0);
@@ -375,7 +375,7 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
       else if (l.closed) {
         const lift = l.kind === 'pump' ? head(l.ref, 0, pumpS[l.ref].alpha) : 0;
         const hi = isRes[l.i] ? H[l.i] : x[fIdx.get(l.i)!], hj = isRes[l.j] ? H[l.j] : x[fIdx.get(l.j)!];
-        if (hi + lift > hj + 1e-6 && (l.kind === 'pump' ? pumpS[l.ref].alpha > 0.01 : valveOpen[l.ref] > 0)) l.closed = false;
+        if (hi + lift > hj + 1e-6 && (l.kind === 'pump' ? pumpS[l.ref].on : valveOpen[l.ref] > 0)) l.closed = false;
       }
     });
     free.forEach((i, k) => (H[i] = x[k]));

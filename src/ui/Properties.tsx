@@ -154,6 +154,9 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
           <Group title="Demand">
             <QNum label="Base demand" q="flow" value={n.demand ?? 0} onChange={(v) => set({ demand: v ?? 0 })} />
             <label className="field"><span>Emitter / leakage C <em className="unit">L/s at 1 m</em></span><input type="number" step="any" min={0} value={n.emitter ? +(n.emitter * 1000).toPrecision(6) : ''} placeholder="none" onChange={(e) => { const v = Number(e.target.value); set({ emitter: v > 0 ? v / 1000 : undefined }); }} /></label>
+            <label className="field"><span>{tr('Change of the outflow during the surge')}</span><select value={n.flowSchedule?.mode ?? ''} onChange={(e) => set({ flowSchedule: !e.target.value ? undefined : e.target.value === 'sine' ? { mode: 'sine', amplitude: 0.01, period: 20 } : { mode: 'table', table: [[0, 0], [1, 0], [3, 0.01]] } })}><option value="">{tr('None')}</option><option value="table">{tr('Table over time')}</option><option value="sine">{tr('Sine wave')}</option></select></label>
+            {n.flowSchedule?.mode === 'sine' && <div className="grid2"><QNum label={tr('Amplitude')} q="flow" value={n.flowSchedule.amplitude} onChange={(v) => set({ flowSchedule: { ...n.flowSchedule!, amplitude: v ?? 0 } })} /><QNum label={tr('Period')} q="time" value={n.flowSchedule.period} onChange={(v) => set({ flowSchedule: { ...n.flowSchedule!, period: v ?? 10 } })} /></div>}
+            {n.flowSchedule?.mode === 'table' && <PairsField label="Time (s), added outflow (L/s) — start at 0, 0" value={n.flowSchedule.table?.map(([t, q]) => [t, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => set({ flowSchedule: { ...n.flowSchedule!, table: t.map(([x, q]) => [x, q / 1000] as [number, number]) } })} rows={5} />}
             <p className="hint">Demands follow the pressure during the run when “pressure-dependent demands” is on in Run Setup. An emitter discharges C·p^γ (leakage, sprinklers, hydrants) in every engine.</p>
           </Group>
         ) : (
@@ -162,6 +165,8 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
             <label className="row dev-check"><input type="checkbox" checked={n.topInlet !== undefined} onChange={(e) => set({ topInlet: e.target.checked ? +((n.head ?? n.elev) + 0.5).toFixed(2) : undefined })} /> {tr('The pipe fills this tank from the top')}</label>
             {n.topInlet !== undefined && <><QNum label="Level of the inlet" q="elevation" value={n.topInlet} digits={2} onChange={(v) => v !== undefined && set({ topInlet: v })} />
               <p className="hint">{tr('The line ends in the air at this level. The tank can never feed it back, and air follows the water when the line drains.')}</p></>}
+            {!n.headSchedule && <><label className="row dev-check"><input type="checkbox" checked={!!n.surface} onChange={(e) => set({ surface: e.target.checked ? { diameter: 3, bottom: n.elev, top: +((n.head ?? n.elev) + 2).toFixed(2) } : undefined })} /> {tr('Small tank or wet well: the level moves with what flows in and out')}</label>
+              {n.surface && <div className="grid2"><QNum label={tr('Diameter of the water surface')} q="length" value={n.surface.diameter} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, diameter: Math.max(0.1, v) } })} /><QNum label={tr('Water coming in')} q="flow" value={n.surface.inflow ?? 0} onChange={(v) => set({ surface: { ...n.surface!, inflow: v || undefined } })} /><QNum label={tr('Lowest level')} q="elevation" value={n.surface.bottom} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, bottom: v } })} /><QNum label={tr('Highest level')} q="elevation" value={n.surface.top} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, top: v } })} /></div>}</>}
             {n.headSchedule && (
               <>
                 <label className="field" style={{ marginTop: 8 }}><span>Level varies by</span>
@@ -405,6 +410,10 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
           <QNum label="Constant power" q="power" value={p.power} placeholder="curve used" onChange={(v) => set({ power: v || undefined })} />
         </div>
       </Group>
+      <Group title={tr('Submersible pump')} open={!!p.submersible}>
+        <label className="row small"><input type="checkbox" checked={!!p.submersible} onChange={(e) => set({ submersible: e.target.checked || undefined, ...(e.target.checked && !p.submersible ? { inertia: +(est * 0.25).toFixed(4) } : {}) })} /> {tr('The pump hangs in the water of the well or tank it draws from')}</label>
+        {p.submersible && <p className="hint">{tr('No suction pipe is needed: connect it to the well itself. Its rotor is thin, so it stops much faster than a dry pump and the pressure falls more sharply. Enter the inertia of the maker; a quarter of the usual estimate was put in.')} {net.nodes.find((x) => x.id === p.from)?.kind !== 'reservoir' && <b>{tr('It draws from a junction now, not from a well.')}</b>}</p>}
+      </Group>
       <Group title="Inertia">
         <QNum label="Pump + motor inertia" q="inertia" assumed={isAssumed(p, 'inertia')} value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />
         <p className="hint">Thorley estimate for this duty: <b>{fmtQ(est, 'inertia', 2, units)}</b> · <button className="linkbtn" onClick={() => set({ inertia: +est.toFixed(2) })}>use it</button></p>
@@ -464,6 +473,21 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
           </label>
         )}
         <p className="hint">Use it for pumps without a non-return valve (or with a slow one): after a trip the flow reverses and the pump can turn backwards like a turbine. The generic characteristic is an approximation; paste the manufacturer's Suter data for final design.</p>
+      </Group>
+      <Group title={tr('Pump control valve')} open={!!p.controlValve} right={p.controlValve ? <span className="pill good">{p.controlValve.closeTime} s</span> : undefined}>
+        <label className="row small"><input type="checkbox" checked={!!p.controlValve} onChange={(e) => set({ controlValve: e.target.checked ? { closeTime: 20, law: 'butterfly' } : undefined })} /> {tr('A valve on the discharge that opens and closes with the pump')}</label>
+        {p.controlValve && (() => { const c = p.controlValve!, put = (o: Partial<typeof c>) => set({ controlValve: { ...c, ...o } }); return <>
+          <div className="grid2" style={{ marginTop: 6 }}>
+            <QNum label={tr('Closes in')} q="time" value={c.closeTime} onChange={(v) => v !== undefined && put({ closeTime: Math.max(0, v) })} />
+            <QNum label={tr('Starts closing after')} q="time" value={c.closeDelay ?? 0} onChange={(v) => put({ closeDelay: v || undefined })} />
+            <QNum label={tr('Opens in')} q="time" value={c.openTime ?? c.closeTime} onChange={(v) => put({ openTime: v })} />
+            <QNum label={tr('Starts opening after')} q="time" value={c.openDelay} placeholder={tr('at full speed')} onChange={(v) => put({ openDelay: v })} />
+            <label className="field"><span>{tr('Valve type')}</span><select value={c.law ?? 'butterfly'} onChange={(e) => put({ law: e.target.value as typeof c.law })}>{(['butterfly', 'ball', 'globe', 'gate', 'needle', 'area'] as const).map((k) => <option key={k} value={k}>{tr(k === 'area' ? 'Linear area' : k[0].toUpperCase() + k.slice(1))}</option>)}</select></label>
+            <label className="field"><span>{tr('Loss coefficient, open')}</span><input type="number" step="0.1" min={0} value={c.kOpen ?? 1.5} onChange={(e) => put({ kOpen: Math.max(0.001, num(e.target.value) || 1.5) })} /></label>
+          </div>
+          <label className="row small" style={{ marginTop: 6 }}><input type="checkbox" checked={!!c.valveFirst} onChange={(e) => put({ valveFirst: e.target.checked || undefined })} /> {tr('Controlled stop: the valve closes first, then the pump is switched off')}</label>
+          {!p.checkValve && !p.fourQuadrant && <p className="hint">{tr('Without a non-return valve water runs back through the pump until the valve is shut: set the four-quadrant behaviour too.')}</p>}
+        </>; })()}
       </Group>
       <Group title="Discharge non-return valve" open={p.checkValve} right={p.checkValve ? <span className="pill good">fitted</span> : undefined}>
         <DeviceDatalists />

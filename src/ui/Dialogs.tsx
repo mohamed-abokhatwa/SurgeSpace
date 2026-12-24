@@ -11,6 +11,7 @@ import { healthCheck, type Issue } from '../app/health';
 import type { ElRef, ElementDefaults } from '../app/edit';
 import { ELEMENTS } from '../app/elements';
 import { ElIcon, Ic } from './Icons';
+import { About } from './About';
 import { QNum } from './Properties';
 import { runQuery } from '../app/query';
 import type { TransientResult } from '../engine/transient';
@@ -295,13 +296,7 @@ export function HelpDialog({ onClose, initial = 'guide', version }: { onClose: (
           </div>
         )}
         {tab === 'keys' && <table className="grid"><tbody>{SHORTCUTS.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody></table>}
-        {tab === 'about' && (
-          <div>
-            <p><b>SurgeSpace {version}</b> — water hammer and surge analysis for pipelines and networks.</p>
-            <p className="small">Method of characteristics on exact geometry (wave speeds within 0.5 %), discrete gas cavity model, unsteady friction, EPANET-compatible steady state, implicit device boundaries. Validated against closed-form theory, EPANET, TSNet and published benchmark cases.</p>
-            <p className="small muted">Engineering for Root Cause Solutions · support@engspace.app</p>
-          </div>
-        )}
+        {tab === 'about' && <About version={version} />}
       </div>
     </Modal>
   );

@@ -125,6 +125,7 @@ export interface AirValveModel {
   cdAout: number;
   cdAsmall: number;
   switchP: number; // overpressure (Pa) where a three-stage valve changes to its small orifice
+  switchV?: number; // or the volume of air (m³) below which it does
   inCurve?: [number, number][];
   outCurve?: [number, number][];
   slamCurve?: [number, number][];
@@ -139,7 +140,7 @@ export function airValveModel(a: AirValve): AirValveModel {
     cdAin: type === 'releaseOnly' ? 0 : cdIn * area(a.inDiameter),
     cdAout: type === 'vacuumBreaker' || type === 'releaseOnly' ? 0 : cdOut * area(a.outDiameter),
     cdAsmall: type === 'vacuumBreaker' ? 0 : cdOut * area(small),
-    switchP: RHO * G * (a.switchHead ?? 0.3),
+    switchP: RHO * G * (a.switchHead ?? 0.3), ...(a.switchVolume ? { switchV: a.switchVolume } : {}),
     inCurve: a.inCurve,
     outCurve: a.outCurve,
     slamCurve: a.slamCurve,
@@ -154,9 +155,10 @@ export function airValveMassRate(m: AirValveModel, p: number, airMass: number): 
     return orificeMassFlow(m.cdAin, pa, p);
   }
   if (airMass <= 0) return 0;
-  if (m.type === 'curve') return -curveMassFlow(m.slamCurve && p - pa > m.switchP ? m.slamCurve : m.outCurve, (p - pa) / 1000);
+  const late = m.switchV !== undefined ? (airMass * RAIR * TAIR) / p < m.switchV : p - pa > m.switchP; // the last air goes slowly
+  if (m.type === 'curve') return -curveMassFlow(m.slamCurve && late ? m.slamCurve : m.outCurve, (p - pa) / 1000);
   let cdA: number;
-  if (m.type === 'threeStage') cdA = p - pa > m.switchP ? m.cdAsmall : m.cdAout;
+  if (m.type === 'threeStage') cdA = late ? m.cdAsmall : m.cdAout;
   else if (m.type === 'releaseOnly') cdA = m.cdAsmall;
   else cdA = m.cdAout + m.cdAsmall;
   return -orificeMassFlow(cdA, p, pa);
@@ -279,6 +281,9 @@ export function outletOpening(openTime: number | undefined, tOpen: number, t: nu
   const T = openTime ?? 0;
   return T <= 0 ? 1 : Math.min(1, (t - tOpen) / T);
 }
+
+/** Flow through an outlet that is open to a share, m³/s, at a pressure head p, m. */
+export const outletFlow = (o: { diameter: number; cd?: number; curve?: [number, number][] }, open: number, p: number) => (p <= 0 || open <= 0 ? 0 : open * (o.curve && o.curve.length > 1 ? Math.max(0, interpTable(o.curve, p)) : (o.cd ?? 0.6) * area(o.diameter) * Math.sqrt(2 * G * p)));
 
 /** Typical design-B induction motor torque–speed curve (torque / full-load torque against speed / rated speed). */
 export const DEFAULT_MOTOR_CURVE: [number, number][] = [[0, 1.5], [0.2, 1.4], [0.4, 1.35], [0.6, 1.5], [0.75, 1.9], [0.85, 2.3], [0.92, 2.1], [0.97, 1.5], [1, 1], [1.03, 0]];

@@ -4,7 +4,11 @@ import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis'
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network } from './engine/types';
-import { call, replaceRun, callParallel, cancelAll, runStudy } from './ui/client';
+import { call, replaceRun, callParallel, cancelAll, runStudy, verifyRun } from './ui/client';
+import { TrustCard, TrustChip } from './ui/Trust';
+import { Logo } from './ui/Logo';
+import { trustNow, type Trust } from './verify/trust';
+import { openReceipt, receiptFromNotes } from './app/receipt';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
 import { Timeline } from './ui/Timeline';
 import { surgeTrace } from './app/surgeEnd';
@@ -90,6 +94,7 @@ const SectionEditor = lazyNamed(() => import('./ui/SectionEditor'), 'SectionEdit
 const ProtectView = lazyNamed(() => import('./ui/ProtectView'), 'ProtectView');
 const StandardCases = lazyNamed(() => import('./ui/StandardCases'), 'StandardCases');
 const ImportDialog = lazyNamed(() => import('./ui/ImportDialog'), 'ImportDialog');
+const ReceiptDialog = lazyNamed(() => import('./ui/ReceiptDialog'), 'ReceiptDialog');
 const ReportStage = lazyNamed(() => import('./ui/ReportStage'), 'ReportStage');
 const DataSheets = lazyNamed(() => import('./ui/DataSheets'), 'DataSheets');
 const LivePanel = lazyNamed(() => import('./ui/LivePanel'), 'LivePanel');
@@ -136,14 +141,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = 'whatHappens' | 'data' | null | 'background' | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
-
-const Logo = () => (
-  <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-    <rect width="32" height="32" rx="7" fill="#07111F" />
-    <path d="M3 20 L9 20 L12 7 L16 25 L19 13 L22 20 L29 20" fill="none" stroke="#FF7A1A" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
-  </svg>
-);
+type Dialog = 'receipt' | 'whatHappens' | 'data' | null | 'background' | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const blankModel = (): Network => ({
   name: 'Untitled model', description: '', nodes: [], pipes: [], pumps: [], valves: [],
@@ -257,7 +255,7 @@ export default function App() {
   const [toast, setToast] = useState<string[] | null>(null);
   const [theme, setTheme] = useState<'auto' | 'light' | 'dark'>(() => (readLS('surgespace.theme') as 'auto' | 'light' | 'dark') || 'auto');
   const [tool, setTool] = useState<Tool>('select');
-  const [viewOpts, setViewOpts] = useState<ViewOpts>({ ids: true, values: 'none', grid: true, snap: false, colorBy: 'none', north: true });
+  const [viewOpts, setViewOpts] = useState<ViewOpts>({ ids: true, values: 'none', grid: true, snap: false, colorBy: 'none', north: true, fresh: readLS('surgespace.look') === 'new' });
   const [defaults, setDefaults] = useState<ElementDefaults>({ ...DEFAULTS, guess: true });
   const [cursorW, setCursorW] = useState<{ x: number; y: number } | null>(null);
   const [fitKey, setFitKey] = useState(0);
@@ -380,6 +378,17 @@ export default function App() {
       if (!gone()) setBusy(null);
     }
   }, []);
+  // every run is calculated a second time by the separate program, beside whatever goes on
+  const [checked, setChecked] = useState<{ result: TransientResult; trust: Trust | null } | null>(null);
+  useEffect(() => {
+    if (!result || lastRun.current?.out.result !== result) return; let on = true; const n = lastRun.current.net;
+    setChecked({ result, trust: null }); const t = setTimeout(() => { verifyRun(n, result).then((x) => { if (on) setChecked({ result, trust: x }); }, () => { if (on) setChecked(null); }); }, 400);
+    return () => { on = false; clearTimeout(t); };
+  }, [result]);
+  const trust = useMemo(() => (result && checked?.result === result && checked.trust ? trustNow(net, result, checked.trust) : null), [checked, result, net]), verifying = !!result && checked?.result === result && !checked.trust;
+  /** Notes about the model that do not touch the calculation: the results stay valid. */
+  const annotate = useCallback((f: (n: Network) => Network) => setNetRaw((n) => { const x = f(n); netRef.current = x; return x; }), []);
+  useEffect(() => { const f = () => setDialog('about'); window.addEventListener('surgespace:about', f); return () => window.removeEventListener('surgespace:about', f); }, []); // the macOS menu
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; run(); } }, [run]);
 
@@ -417,7 +426,7 @@ export default function App() {
     setFitKey((k) => k + 1);
     setMode('plain');
     setTool('select');
-    if (notes.length) setToast(notes);
+    if (n.receipt && how === 'imported') { setToast(null); setDialog('receipt'); } else setToast(notes.length ? notes : null);
     if (n.nodes.some((x) => x.kind === 'reservoir') && n.pipes.length && example) setTimeout(() => run(n), 50);
   };
   const setProject = (n: Network, label: string) => {
@@ -472,6 +481,7 @@ export default function App() {
     if (!allowed(lic.features.protectionSizing, 'Comparing protection options is part of SurgeSpace Pro.')) return;
     const n = netRef.current, errs = healthCheck(n).filter((i) => i.level === 'error');
     if (errs.length) { setToast(['The model has errors to fix first:', ...errs.slice(0, 5).map((e) => e.title)]); return; }
+    if (openReceipt(n)) { setDialog('receipt'); setToast([tr('Before protection is designed: confirm what the import could not take from the file, or put in by itself.')]); return; }
     const live = (f: (x: StudyState) => StudyState) => setStudy((x) => (x && x.net === n ? f(x) : x));
     setStudy({ net: n, scenarios: [], base: [], options: [], message: 'Choosing the cases…' }); setStudyBusy(true);
     try {
@@ -807,6 +817,7 @@ export default function App() {
       { label: 'Save project', shortcut: 'Ctrl+S', action: saveProject },
       'sep',
       { label: 'Import (EPANET, spreadsheet, long section, DXF)…', action: () => setDialog('import') },
+      { label: 'Import receipt…', action: () => setDialog('receipt'), disabled: !net.receipt },
       { label: 'Import GIS layer (GeoJSON)…', action: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.geojson,.json'; i.onchange = () => i.files?.[0]?.text().then(async (t) => { try { const g = JSON.parse(t) as GeoJSON; if (g.type !== 'FeatureCollection') throw new Error('Not a GeoJSON FeatureCollection.'); const { fromGeoJSON } = await import('./app/exchange'); const r = fromGeoJSON(g); load(r.network, [`${r.network.pipes.length} pipes and ${r.network.nodes.length} nodes from ${i.files![0].name}. Fields were matched by name (id, elevation, diameter, material…).`, ...r.notes]); } catch (e) { setToast([(e as Error).message]); } }); i.click(); } },
       { label: 'Export EPANET .inp', action: exportInp },
       { label: 'Export GIS (GeoJSON, with results)', action: () => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.') && void import('./app/exchange').then(({ toGeoJSON }) => download(`${safeName(net.name)}.geojson`, JSON.stringify(toGeoJSON(net, result, epsRes?.r ?? null)), 'application/geo+json')) },
@@ -839,6 +850,7 @@ export default function App() {
       { label: 'Element IDs', checked: viewOpts.ids, action: () => setViewOpts((v) => ({ ...v, ids: !v.ids })) },
       { label: 'Map and terrain (basemap, elevations)…', action: () => setDialog('map') },
       { label: 'Background picture…', checked: !!net.background?.visible, action: () => setDialog('background') },
+      { label: 'New drawing style (preview)', checked: !!viewOpts.fresh, action: () => setViewOpts((v) => { writeLS('surgespace.look', v.fresh ? '' : 'new'); return { ...v, fresh: !v.fresh }; }) },
       { label: 'North arrow', checked: viewOpts.north, action: () => setViewOpts((v) => ({ ...v, north: !v.north })) },
       { label: 'Value labels', sub: valueLabels.map(([k, l]) => ({ label: l, checked: viewOpts.values === k, action: () => setViewOpts((v) => ({ ...v, values: k })) })) },
       { label: 'Contours', sub: ([['none', 'None'], ['elevation', 'Ground elevation'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Maximum pressure'], ['minPressure', 'Minimum pressure'], ['maxHead', 'Maximum head']] as [ContourBy, string][]).map(([k, l]) => ({ label: l, checked: (viewOpts.contour ?? 'none') === k, disabled: k !== 'none' && k !== 'elevation' && !result, action: () => setViewOpts((v) => ({ ...v, contour: k })) })) },
@@ -856,7 +868,7 @@ export default function App() {
       { label: 'Pan', shortcut: 'H', checked: tool === 'pan', action: () => pickTool('pan') },
       'sep',
       { label: 'Network', sub: (['junction', 'reservoir', 'levelSource'] as ElementKind[]).map(toolItem) },
-      { label: 'Links', sub: (['pipe', 'pump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem) },
+      { label: 'Links', sub: (['pipe', 'pump', 'subPump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem) },
       { label: 'Protection devices', sub: (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
       'sep',
       { label: 'Operations…', action: () => { setLeft('operations'); setShowLeft(true); } },
@@ -1138,6 +1150,7 @@ export default function App() {
             {tb('junction')}
             <RibbonDrop icon={<ElIcon kind="reservoir" size={20} />} label="Tanks" on={tool === 'reservoir' || tool === 'levelSource'} items={(['reservoir', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Fixed-level and varying-level sources')} />
             {tb('pump')}
+            {tb('subPump')}
             {tb('turbine')}
             <RibbonDrop icon={<ElIcon kind="lineValve" size={20} />} label="Valves" on={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as Tool[]).includes(tool)} items={(['lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem)} title={tr('Line, non-return and control valves, orifice')} />
           </RG>
@@ -1282,6 +1295,7 @@ export default function App() {
                 <b dir="ltr">{kpi.checksPass} / {kpi.checksTotal}</b>
                 <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : kpi.checksPass < kpi.checksTotal ? `${tr('none fails')} · ${kpi.checksTotal - kpi.checksPass} ${tr('to note')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
               </button>
+              {!stale && <TrustChip trust={trust} busy={verifying} onOpen={() => openTab('checks')} />}
             </div>
           )}
           <div className="canvas-wrap">
@@ -1382,7 +1396,7 @@ export default function App() {
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
                   <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Alternatives you keep in the project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
-                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={net} result={result} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
+                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={net} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={net} route={route} /></Suspense>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={net} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
@@ -1404,6 +1418,7 @@ export default function App() {
                       </div>
                     )}
                     {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} tEnd={result.times[fEnd]} building={playing} others={otherRuns} off={runsOff} setOff={setRunsOff} onKeep={keepRun} kept={!!keptRun} />}
+                    {bottom === 'checks' && !stale && <TrustCard trust={trust} busy={verifying} net={net} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
                     {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={net} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
                     {bottom === 'uncertainty' && (
                       <div>
@@ -1511,7 +1526,8 @@ export default function App() {
         onOpen={(n, notes, vessel) => { setIntakeOpen(false); openBuilt(n, notes, true, vessel, 'Model from documents'); }} />}
       {dialog === 'wizard' && <WizardDialog onClose={() => setDialog(null)} onBuilt={(n, notes, go) => openBuilt(n, notes, go, go, 'New model wizard')} />}
       {dialog === 'map' && <MapDialog net={net} setNet={setNet} onClose={() => setDialog(null)} onToast={setToast} />}
-      {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n, notes, false, 'imported'); }} />}
+      {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n.receipt || !notes.length ? n : { ...n, receipt: receiptFromNotes(n.name, notes) }, notes, false, 'imported'); }} />}
+      {dialog === 'receipt' && <ReceiptDialog net={net} setNet={(f) => annotate(f)} onClose={() => setDialog(null)} />}
       {dialog === 'setup' && <RunSetupDialog result={result} net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
       {dialog === 'catalogues' && <CataloguesDialog net={net} onClose={() => setDialog(null)} onApplyWave={selected.some((r) => r.type === 'pipe') ? (a) => { const ids = new Set(selected.filter((r) => r.type === 'pipe').map((r) => r.id)); setNet((n) => ({ ...n, pipes: n.pipes.map((p) => (ids.has(p.id) ? { ...p, wavespeed: a } : p)) }), 'Wave speed'); setDialog(null); } : undefined} />}
       {dialog === 'health' && <HealthDialog net={net} onClose={() => setDialog(null)} onGo={goTo} setNet={setNet} />}

@@ -1,0 +1,35 @@
+// A fixed set of random systems held to the rules of validation/attack: water is conserved, the drawing does not matter, a
+// finer step gives the same answer, and the second, separately written calculation agrees. Thousands more:
+//   npx tsx validation/attack/run.ts <first seed> <how many>
+import { attack } from '../validation/attack/rules';
+import { make } from '../validation/attack/make';
+import { runTransient } from '../src/engine/transient';
+import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
+import { RHO, G, type Pump } from '../src/engine/types';
+
+let ok = 0, bad = 0; const t = (what: string, pass: boolean, more = '') => { if (pass) ok++; else bad++; console.log(`${pass ? 'PASS' : 'FAIL'} ${what}${more ? ` (${more})` : ''}`); };
+const N = +(process.env.ATTACK ?? 60); let ran = 0, wild = 0; const seen = new Set<string>(), t0 = Date.now();
+for (let s = 1; s <= N && (s < 20 || Date.now() - t0 < 100000); s++) { const r = attack(s); if (r.skipped) continue; ran++; if (r.wild) wild++; r.tags.forEach((x) => seen.add(x)); if (r.hits.length) t(`system ${s} (${r.tags.join(' ')})`, false, r.hits.map((h) => `${h.rule}: ${h.got} > ${h.allowed} ${h.where}`).join('; ')); }
+t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapour cavities or slams; ${seen.size} kinds of element and operation`);
+
+// what the attack found and was mended: each stays mended
+{ // several pumps that have stopped let water through when the suction stands above the discharge, as a single one does
+  const pump = (id: string): Pump => ({ id, from: 'S', to: 'D', curve: [[0, 40], [0.2, 30], [0.3, 18]], efficiency: 0.8, speed: 1480, inertia: 2, checkValve: true, on: true });
+  const net = { ...make(1).net, nodes: [{ id: 'W', kind: 'reservoir' as const, x: 0, y: 0, elev: 0, head: 20 }, { id: 'S', kind: 'junction' as const, x: 1, y: 0, elev: 0 }, { id: 'D', kind: 'junction' as const, x: 2, y: 0, elev: 0 }, { id: 'E', kind: 'reservoir' as const, x: 3, y: 0, elev: 0, head: 10 }], pipes: [{ id: 'a', from: 'W', to: 'S', length: 300, diameter: 0.5, roughness: 0.1, wavespeed: 1000 }, { id: 'b', from: 'D', to: 'E', length: 1500, diameter: 0.5, roughness: 0.1, wavespeed: 1000 }], valves: [], extraEvents: undefined };
+  const run = (n: number, apart: boolean) => { const ids = Array.from({ length: n }, (_, k) => `P${k}`), pumps = ids.map(pump); if (apart) pumps.forEach((p, k) => { p.inertia += k * 1e-3; }); return runTransient({ ...net, pumps, event: { kind: 'pumpTrip', targets: ids, start: 1 }, settings: { ...net.settings, duration: 60, friction: 'DW', unsteadyFriction: false } }); };
+  const a = run(3, false), b = run(3, true), qa = a.pumps.P0.flow, qb = b.pumps.P0.flow, k = qa.length - 1;
+  t('stopped pumps side by side pass water like one pump', qa[k] > 0.02 && Math.abs(qa[k] - qb[k]) < 0.02 * qa[k] && Math.abs(a.nodeMin.D - b.nodeMin.D) < 0.1, `${(qa[k] * 1000).toFixed(1)} / ${(qb[k] * 1000).toFixed(1)} L/s each`);
+}
+{ // the impeller at rest and driven by the water, against the published complete characteristic of a radial pump (share of the rated head and torque)
+  const p: Pump = { id: 'P', from: 'a', to: 'b', curve: [[0, 65], [0.2, 50], [0.3, 32]], efficiency: 0.82, speed: 1480, inertia: 5, checkValve: true, on: true }, c = pumpCurve(p), q = pumpRatedQ(p), h = c.h(q), T = pumpTorqueQuadratic(p), Tr = (RHO * G * q * h) / (0.82 * omegaRated(p)), tq = (x: number, a: number) => (T.ta * a * a + T.tb * a * x * q + T.tc * (x * q) ** 2) / Tr;
+  t('an impeller at rest takes 0.56 of the rated head at the rated flow', Math.abs(pumpHeadAt(c, q, 0) / h + 0.556) < 0.01);
+  t('the torque is the rated one at the rated point', Math.abs(tq(1, 1) - 1) < 0.01);
+  const pub: [number, number][] = [[1.56, 0.986], [2.19, 0.713], [3.41, -0.67], [6.96, -12.3]]; // flow over speed, torque over speed²
+  t('beyond it the torque falls and turns round as published', pub.every(([x, y]) => Math.abs(tq(x * 0.2, 0.2) / 0.04 - y) < Math.max(0.3, 0.13 * Math.abs(y))), pub.map(([x, y]) => `${x}: ${(tq(x * 0.2, 0.2) / 0.04).toFixed(2)} / ${y}`).join(', '));
+}
+{ // water that starts to move from rest meets the friction of its flow, not the one it had at rest
+  const net = make(1).net; const n = { ...net, nodes: [{ id: 'A', kind: 'reservoir' as const, x: 0, y: 0, elev: 0, head: 130 }, { id: 'B', kind: 'junction' as const, x: 1, y: 0, elev: 0 }, { id: 'C', kind: 'junction' as const, x: 2, y: 0, elev: 0 }, { id: 'E', kind: 'reservoir' as const, x: 3, y: 0, elev: 0, head: 10 }], pipes: [{ id: 'p', from: 'A', to: 'B', length: 1500, diameter: 0.4, roughness: 0.1, wavespeed: 1000 }, { id: 'q', from: 'C', to: 'E', length: 1500, diameter: 0.4, roughness: 0.1, wavespeed: 1000 }], pumps: [], valves: [{ id: 'V', from: 'B', to: 'C', diameter: 0.4, k0: 1, opening: 0 }], event: { kind: 'valveOpen' as const, targets: ['V'], start: 1, duration: 0.02, finalOpening: 1 }, extraEvents: undefined, settings: { ...net.settings, friction: 'DW' as const, duration: 40, unsteadyFriction: false } };
+  const r = runTransient(n), share = Math.abs(r.balance!.error) / r.balance!.moved, Q0 = (9.80665 * 60 * Math.PI * 0.04) / 1000, q = [...r.valves.V.flow].filter((_, k) => r.times[k] > 1.05 && r.times[k] < 3.9), low = Math.min(...q) / Q0;
+  t('a valve opening onto still water passes the flow of the wave at once', low > 0.96 && low < 1.001 && share < 1e-3, `at least ${(low * 100).toFixed(1)} % of g·ΔH·A/a until the wave comes back, balance ${(share * 100).toFixed(3)} %`);
+}
+console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

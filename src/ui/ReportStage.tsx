@@ -10,8 +10,8 @@ import { useUnits } from '../app/units';
 import { tr } from '../app/i18n';
 import { download } from './util';
 
-export function ReportStage({ net, result, checks, route, nodes, version, full, onSaveInfo, onDraftAI, onNeedPro }: {
-  net: Network; result: TransientResult; checks: Check[]; route: [string, string]; nodes: string[]; version: string; full: boolean;
+export function ReportStage({ net, result, trust, checks, route, nodes, version, full, onSaveInfo, onDraftAI, onNeedPro }: {
+  net: Network; result: TransientResult; trust?: import('../verify/trust').Trust | null; checks: Check[]; route: [string, string]; nodes: string[]; version: string; full: boolean;
   onSaveInfo: (info: ReportInfo) => void; onDraftAI: () => void; onNeedPro: () => void;
 }) {
   const units = useUnits();
@@ -27,11 +27,11 @@ export function ReportStage({ net, result, checks, route, nodes, version, full, 
   useEffect(() => {
     const t = setTimeout(() => {
       const y = frame.current?.contentWindow?.scrollY ?? 0;
-      setHtml(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, preview: !full }));
+      setHtml(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, trust, preview: !full }));
       setTimeout(() => frame.current?.contentWindow?.scrollTo(0, y), 120);
     }, html ? 450 : 0);
     return () => clearTimeout(t);
-  }, [args, result, checks, version, route, nodes.join(), units, lang, inc, full]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [args, result, trust, checks, version, route, nodes.join(), units, lang, inc, full]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = (k: keyof ReportInfo, v: string) => { const n = { ...info, [k]: v || undefined }; setInfo(n); seen.current = n; onSaveInfo(n); };
   const field = (k: Exclude<keyof ReportInfo, 'narrativeByAI'>, label: string, rows = 0) => (
     <label className="field"><span>{tr(label)}</span>{rows ? <textarea rows={rows} value={info[k] ?? ''} onChange={(e) => save(k, e.target.value)} /> : <input value={info[k] ?? ''} onChange={(e) => save(k, e.target.value)} />}</label>);

@@ -70,6 +70,30 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![device_id, host_name, kv_get, kv_set])
+        .setup(|app| {
+            // "About SurgeSpace" in the macOS menu opens the app's own page instead of the bare system panel
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{Menu, MenuItem};
+                let menu = Menu::default(app.handle())?;
+                if let Some(first) = menu.items()?.first().and_then(|i| i.as_submenu().cloned()) {
+                    let about = MenuItem::with_id(app, "about", "About SurgeSpace", true, None::<&str>)?;
+                    first.remove_at(0)?;
+                    first.insert(&about, 0)?;
+                }
+                app.set_menu(menu)?;
+                app.on_menu_event(|app, event| {
+                    if event.id().as_ref() == "about" {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.eval("window.dispatchEvent(new Event('surgespace:about'))");
+                        }
+                    }
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running SurgeSpace");
 }

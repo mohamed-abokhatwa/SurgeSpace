@@ -18,7 +18,7 @@ import { buildReport } from '../report/report';
 import type { Check } from '../engine/analysis';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
-import { call, runStudy } from './client';
+import { call, runStudy, verifyRun } from './client';
 import { download } from './util';
 import { Ic } from './Icons';
 import { RatesEditor } from './RatesEditor';
@@ -68,7 +68,8 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
       if (g) {
         try {
           const o = await call<{ result: TransientResult; checks: Check[] }>({ type: 'run', net: g }, (m) => setBusy(`${tr('Detailed run of the recommended design')} · ${m}`));
-          detailed = buildReport(g, o.result, o.checks, { version: __APP_VERSION__, lang: st.brief?.language === 'ar' ? 'ar' : 'en' });
+          const trust = await verifyRun(g, o.result).catch(() => null);
+          detailed = buildReport(g, o.result, o.checks, { trust, version: __APP_VERSION__, lang: st.brief?.language === 'ar' ? 'ar' : 'en' });
         } catch { /* the summary report is still written */ }
       }
       return autopilotReport(st, { version: __APP_VERSION__, detailedHtml: detailed, currency: rates.currency });

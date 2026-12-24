@@ -160,6 +160,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
               if (!t) return;
               try {
                 const r = importDxf(t, { ...dxfOpt, diameter: dxfOpt.diameter / 1000, layerFilter: dxfOpt.layerFilter || undefined });
+                r.notes.push(`Every pipe was put in with ${dxfOpt.diameter} mm and a wave speed of ${dxfOpt.wavespeed} m/s: the drawing does not say them. They were put in for all ${r.pipes.length} pipes.`);
                 const net: Network = { name: f.name.replace(/\.\w+$/, ''), nodes: r.nodes, pipes: r.pipes, pumps: [], valves: [], event: { kind: 'none', targets: [], start: 1 }, settings: defaultSettings() };
                 onImport(net, r.notes);
               } catch (e) { fail(e); }

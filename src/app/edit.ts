@@ -231,6 +231,22 @@ export function placeLinkStandalone(net: Network, q: XY, kind: ElementKind, gap:
   return { net: r.net, id: r.id, type: kind === 'pump' ? 'pump' : 'valve' };
 }
 
+/** A submersible pump: hung in a well of its own at q, in a tank that is there, or feeding a junction that is there. The riser is a
+ *  pipe of its own, because the water in it has to be stopped too. */
+export function placeSubmersible(net: Network, q: XY, on: string | null, gap: number, d: ElementDefaults = DEFAULTS): { net: Network; id: string; type: ElRef['type'] } {
+  const target = on ? net.nodes.find((x) => x.id === on) : undefined, tank = target?.kind === 'reservoir' ? target : undefined, ground = target && !tank ? target.elev : Math.round(nearElev(net, q, d) * 100) / 100, D = Math.min(0.3, d.pipeDiameter);
+  let n = net, well = tank?.id ?? '';
+  const x = tank ? tank.x : target ? target.x - gap * 1.6 : q.x, y = tank ? tank.y : target ? target.y : q.y, bottom = tank ? tank.elev : ground - 8;
+  if (!tank) { well = uniqueId(n, 'WELL-'); n = { ...n, nodes: [...n.nodes, { id: well, kind: 'reservoir', x, y, elev: bottom, head: bottom + 3, surface: { diameter: 3, bottom, top: ground - 0.5, inflow: 0 }, ...(d.guess ? { guess: ['head', 'elev'] } : {}) }] }; }
+  const low = uniqueId(n, 'J-'), zLow = bottom + 0.5; n = { ...n, nodes: [...n.nodes, { id: low, kind: 'junction', x: x + gap * 0.02, y: y + gap * 0.55, elev: zLow, demand: 0 }] };
+  let top = target && !tank ? target.id : ''; if (!top) { top = uniqueId(n, 'J-'); n = { ...n, nodes: [...n.nodes, { id: top, kind: 'junction', x: x + gap * 1.6, y: y + gap * 0.55, elev: Math.max(ground, (tank?.head ?? 0) + 1), demand: 0, ...(d.guess ? { guess: ['elev'] } : {}) }] }; }
+  const zTop = n.nodes.find((q2) => q2.id === top)!.elev, riser = uniqueId(n, 'RISER-');
+  n = { ...n, pipes: [...n.pipes, { id: riser, from: low, to: top, length: Math.max(1, Math.round((zTop - zLow) * 100) / 100), diameter: D, roughness: d.pipeRoughness, wavespeed: 1200, pressureClass: d.pressureClass }] };
+  const id = uniqueId(n, 'SP-'), like = n.pumps.filter((p) => p.submersible).at(-1);
+  const pump: Pump = like ? { ...like, id, from: well, to: low, label: undefined } : { id, from: well, to: low, curve: [[0, 60], [0.05, 45], [0.075, 32]], efficiency: 0.75, speed: 2900, inertia: 0.08, checkValve: true, on: true, submersible: true, ...(d.guess ? { guess: ['curve', 'inertia'] } : {}) };
+  return { net: { ...n, pumps: [...n.pumps, pump] }, id, type: 'pump' };
+}
+
 /** A fixed- or varying-level source put on a junction turns the junction into the source (its pipes stay). */
 export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource', guess = false): { net: Network; id: string } {
   const n = { ...net, nodes: net.nodes.map((x) => (x.id !== nodeId || x.kind === 'reservoir' ? x : {

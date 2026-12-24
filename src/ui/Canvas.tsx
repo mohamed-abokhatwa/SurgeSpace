@@ -7,9 +7,10 @@ import type { PipeEnvelope, TransientResult } from '../engine/transient';
 import { HB, HV, area, type Network, type NetNode } from '../engine/types';
 import { pressureColor } from './util';
 import { EL, deviceDefaults, nodeDevices, valveKind, type ElementKind } from '../app/elements';
-import { addLink, addNode, addPipe, insertOnPipe, moveNodes, nearestFraction, nodeToSource, pipePath, placeLinkStandalone, replaceNodeWithLink, splitPipe, type ElRef, type ElementDefaults } from '../app/edit';
+import { addLink, addNode, addPipe, insertOnPipe, moveNodes, nearestFraction, nodeToSource, pipePath, placeLinkStandalone, placeSubmersible, replaceNodeWithLink, splitPipe, type ElRef, type ElementDefaults } from '../app/edit';
 import { fmtQ, getUnits, toShow, uLabel } from '../app/units';
 import { computeContours } from '../app/contours';
+import { devicesOf, drawDevice, drawPump, drawSubmersible, drawTank, drawValve, type DeviceLook, type Ink } from './symbols';
 
 export type ColorMode = 'surge' | 'pressure' | 'max' | 'min' | 'steady' | 'plain';
 export type Selection = ElRef | null;
@@ -17,7 +18,7 @@ export type Tool = 'select' | 'pan' | ElementKind;
 export type ColorBy = 'none' | 'diameter' | 'material' | 'class' | 'wavespeed' | 'velocity' | 'elevation';
 export type ValueLabel = 'none' | 'elevation' | 'demand' | 'diameter' | 'length' | 'steadyPressure' | 'maxPressure' | 'minPressure' | 'flow' | 'velocity';
 export type ContourBy = 'none' | 'elevation' | 'steadyPressure' | 'maxPressure' | 'minPressure' | 'maxHead';
-export interface ViewOpts { ids: boolean; values: ValueLabel; grid: boolean; snap: boolean; colorBy: ColorBy; north: boolean; contour?: ContourBy }
+export interface ViewOpts { ids: boolean; values: ValueLabel; grid: boolean; snap: boolean; colorBy: ColorBy; north: boolean; contour?: ContourBy; /** The newer drawing language (symbols.ts). */ fresh?: boolean }
 
 interface Theme { sel: string; text: string; muted: string; faint: string; panel: string; line: string; line1: string; accent: string; cyan: string; warn: string; bad: string; good: string; neutral: string; bg: string; dark: boolean }
 const reduceMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -91,7 +92,7 @@ export function colorByPipes(net: Network, result: TransientResult | null, by: C
   };
 }
 
-interface GeoPipe { id: string; pts: { x: number; y: number }[]; cum: number[]; L: number; w: number; area: number; closed: boolean; cls: number; zA: number; zB: number; cv: boolean }
+interface GeoPipe { id: string; pts: { x: number; y: number }[]; cum: number[]; L: number; w: number; area: number; closed: boolean; cls: number; zA: number; zB: number; cv: boolean; /** Width by its diameter among those of the model. */ rel: number }
 interface Geo { pos: Map<string, { x: number; y: number }>; pipes: GeoPipe[]; bounds: { x0: number; y0: number; x1: number; y1: number }; typical: number; nodeClass: Map<string, number> }
 
 /** Nice grid step (world units) for a scale in px per unit. */
@@ -187,6 +188,7 @@ export function Canvas({
     const grow = (p: { x: number; y: number }) => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); };
     pos.forEach(grow);
     if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 100; y1 = 100; }
+    const dias = net.pipes.map((p) => p.diameter).filter((d) => d > 0), dLo = dias.length ? dias.reduce((m, d) => Math.min(m, d)) : 1, dHi = dias.length ? dias.reduce((m, d) => Math.max(m, d)) : 1;
     const pipes: GeoPipe[] = net.pipes.flatMap((p) => {
       const a = pos.get(p.from), b = pos.get(p.to);
       if (!a || !b) return [];
@@ -195,7 +197,7 @@ export function Canvas({
       const cum = [0];
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
       const tot = cum[cum.length - 1] || 1;
-      return [{ id: p.id, pts, cum: cum.map((c) => c / tot), L: p.length, w: Math.max(0.7, Math.min(2.2, p.diameter / 0.35)), area: area(p.diameter), closed: !!p.closed, cls: p.pressureClass ?? 100, zA: elev.get(p.from) ?? 0, zB: elev.get(p.to) ?? 0, cv: !!p.checkValve }];
+      return [{ id: p.id, pts, cum: cum.map((c) => c / tot), L: p.length, w: Math.max(0.7, Math.min(2.2, p.diameter / 0.35)), area: area(p.diameter), closed: !!p.closed, cls: p.pressureClass ?? 100, zA: elev.get(p.from) ?? 0, zB: elev.get(p.to) ?? 0, cv: !!p.checkValve, rel: dHi > dLo * 1.02 ? 0.75 + 0.85 * (Math.log(p.diameter / dLo) / Math.log(dHi / dLo)) : 1.1 }];
     });
     const lens = pipes.map((p) => Math.hypot(p.pts[p.pts.length - 1].x - p.pts[0].x, p.pts[p.pts.length - 1].y - p.pts[0].y)).filter((v) => v > 0).sort((a, b) => a - b);
     const nodeClass = new Map<string, number>();
@@ -210,7 +212,7 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, padT = result && mode !== 'plain' && size.w < 980 ? 96 : 58, padB = (size.h < 330 ? 36 : 66) + bottomInset;
+    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, legend = !!result && mode !== 'plain', padT = legend && size.w < 980 ? 96 : size.h > 460 && legend ? 108 : 80, padB = (size.h < 330 ? 52 : 70) + bottomInset;
     let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
@@ -286,7 +288,8 @@ export function Canvas({
     const wf = Math.max(0, Math.min(1, fp - f0));
     const live = !!result && (md === 'surge' || md === 'pressure');
     const tNow = result ? result.times[f0] + (result.times[f1] - result.times[f0]) * wf : 0;
-    const baseW = Math.max(2.4, Math.min(6.5, (geo.typical * s) / 34));
+    const fresh = !!opt.fresh, ink: Ink = { ink: theme.text, paper: theme.panel, muted: theme.muted, water: theme.cyan, air: theme.warn, alarm: theme.bad, drive: theme.accent, sel: theme.sel };
+    const baseW = fresh ? Math.max(2, Math.min(5.4, (geo.typical * s) / 36)) : Math.max(2.4, Math.min(6.5, (geo.typical * s) / 34));
     const units = getUnits();
 
     // ── world grid ──
@@ -376,7 +379,7 @@ export function Canvas({
 
     // route highlight
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const p of geo.pipes) {
+    if (!fresh) for (const p of geo.pipes) {
       if (!rt.has(p.id)) continue;
       ctx.strokeStyle = theme.sel; ctx.globalAlpha = 0.13; ctx.lineWidth = baseW * p.w + 8;
       ctx.beginPath(); full(ctx, SP.get(p.id)!); ctx.stroke();
@@ -390,14 +393,14 @@ export function Canvas({
       return g.path;
     };
     const dashGroups = new Map<string, { w: number; d: number; gap: number; off: number; path: Path2D }>();
-    const casing = new Path2D();
-    let casingW = 0;
+    const casing = new Path2D(), core = new Path2D(); // the light inside of a pipe drawn wide enough to show its wall
+    let casingW = 0, coreW = 0;
     for (const p of geo.pipes) {
       const sp = SP.get(p.id)!;
       let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
       for (let i = 0; i < sp.length; i += 2) { mnx = Math.min(mnx, sp[i]); mxx = Math.max(mxx, sp[i]); mny = Math.min(mny, sp[i + 1]); mxy = Math.max(mxy, sp[i + 1]); }
       if (mxx < -20 || mnx > w + 20 || mxy < -20 || mny > h + 20) continue;
-      const lw = baseW * p.w;
+      const lw = baseW * (fresh ? p.rel : p.w);
       if (sel('pipe', p.id)) { ctx.strokeStyle = theme.sel; ctx.globalAlpha = 0.35; ctx.lineWidth = lw + 9; ctx.beginPath(); full(ctx, sp); ctx.stroke(); ctx.globalAlpha = 1; }
       if (p.closed) {
         ctx.setLineDash([5, 5]); ctx.strokeStyle = theme.faint; ctx.lineWidth = lw;
@@ -408,8 +411,8 @@ export function Canvas({
       for (let i = 2; i < sp.length; i += 2) screenLen += Math.hypot(sp[i] - sp[i - 2], sp[i + 1] - sp[i - 1]);
       if (!result || md === 'plain') {
         const col = colorFn?.(p.id) ?? (theme.dark ? '#7f93ad' : '#5b6b80');
-        full(casing, sp); casingW = Math.max(casingW, lw + 2.5);
-        full(grp(col, lw), sp);
+        full(casing, sp); casingW = Math.max(casingW, lw + (fresh ? 2 : 2.5));
+        full(grp(col, lw), sp); if (fresh && lw >= 4.4) { full(core, sp); coreW = Math.max(1.2, lw - 3.2); }
         continue;
       }
       const env = envMap.get(p.id);
@@ -471,7 +474,9 @@ export function Canvas({
         }
       }
     }
-    if (casingW) { ctx.strokeStyle = theme.dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.95)'; ctx.lineWidth = casingW; ctx.stroke(casing); }
+    if (fresh && result && md !== 'plain') { // the wall of the pipe around its colours
+      ctx.lineCap = 'butt'; ctx.strokeStyle = theme.dark ? 'rgba(148,163,184,0.75)' : 'rgba(51,65,85,0.8)'; const walls = new Map<number, Path2D>(); for (const p of geo.pipes) { if (p.closed) continue; const q = Math.round(baseW * p.rel * 2) / 2 + 1.8; let w0 = walls.get(q); if (!w0) walls.set(q, (w0 = new Path2D())); full(w0, SP.get(p.id)!); } for (const [q, w0] of walls) { ctx.lineWidth = q; ctx.stroke(w0); }
+    } else if (casingW) { ctx.strokeStyle = theme.dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.95)'; ctx.lineWidth = casingW; ctx.stroke(casing); }
     ctx.lineCap = !result || md === 'plain' ? 'round' : 'butt';
     // the decorative sweep is only for the envelope views; the surge views build up from the frames themselves
     const rvT = result && md !== 'plain' && md !== 'surge' && md !== 'pressure' && !reduceMotion ? (now - anim.current.reveal) / 700 : 1;
@@ -487,6 +492,7 @@ export function Canvas({
       ctx.fillStyle = gr; ctx.fillRect(xe - 40, 0, 40, h);
       anim.current.needMore = true;
     } else for (const g of groups.values()) { ctx.strokeStyle = g.col; ctx.lineWidth = g.w; ctx.stroke(g.path); }
+    if (coreW) { ctx.lineCap = 'round'; ctx.strokeStyle = theme.dark ? '#b7c6d9' : '#dfe7f0'; ctx.lineWidth = coreW; ctx.stroke(core); }
     // vapour cavities: bubbles along pipe stretches at vapour pressure in this frame
     if (live && result) {
       const vapP = HV - HB + 0.4;
@@ -535,7 +541,8 @@ export function Canvas({
     }
 
     // pumps
-    const r0 = Math.max(8, Math.min(15, baseW * 3.2));
+    const r0 = Math.max(8, Math.min(15, baseW * 3.2)), pumpById = new Map(net.pumps.map((p) => [p.id, p]));
+    const hung: { x: number; y: number; tx: number; ty: number; alpha: number; isS: boolean; n: number }[] = [], boxes: [number, number, number, number][] = []; // what labels must keep clear of
     for (const g of pumpGroups) {
       const a = geo.pos.get(g.from), b = geo.pos.get(g.to);
       if (!a || !b) continue;
@@ -545,7 +552,16 @@ export function Canvas({
       const alpha = ps ? ps.speed[f0] + (ps.speed[f1] - ps.speed[f0]) * wf : 1;
       const rot = (anim.current.rotor.get(g.ids[0]) ?? 0) + (live ? alpha * 9 * dtReal : 0);
       anim.current.rotor.set(g.ids[0], rot);
-      const isS = g.ids.some((id) => sel('pump', id));
+      const isS = g.ids.some((id) => sel('pump', id)), pu = pumpById.get(g.ids[0]);
+      if (pu && (pu.submersible || fresh)) {
+        ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = Math.max(2, baseW * 0.9); ctx.lineCap = 'round';
+        if (pu.submersible) { hung.push({ x: X(a.x), y: Y(a.y), tx: X(b.x), ty: Y(b.y), alpha: live ? alpha : 1, isS, n: g.ids.length }); continue; }
+        ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke(); ctx.lineCap = 'butt'; const rp = Math.max(9, Math.min(14, baseW * 3.6));
+        if (isS) { ctx.beginPath(); ctx.arc(mx, my, rp + 6, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1; }
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang); ctx.lineWidth = 1.5; drawPump(ctx, pu, rp, rot, alpha, isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); boxes.push([mx - rp - 2, my - rp - 2, mx + rp + 7, my + rp + 2]);
+        if (g.ids.length > 1) { ctx.font = '700 9.5px Inter, system-ui'; const tx = `×${g.ids.length}`, tw = ctx.measureText(tx).width + 8; ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - rp - 15, tw, 12.5, 6); ctx.fillStyle = theme.dark ? '#334155' : '#e2e8f0'; ctx.fill(); ctx.fillStyle = theme.text; ctx.textAlign = 'center'; ctx.fillText(tx, mx, my - rp - 5.5); ctx.textAlign = 'left'; boxes.push([mx - tw / 2, my - rp - 16, mx + tw / 2, my - rp - 2]); }
+        continue;
+      }
       ctx.strokeStyle = theme.muted; ctx.lineWidth = baseW;
       ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
       if (isS) { ctx.beginPath(); ctx.arc(mx, my, r0 + 5, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
@@ -578,6 +594,11 @@ export function Canvas({
       ctx.strokeStyle = theme.muted; ctx.lineWidth = baseW;
       ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
       if (isS) { ctx.beginPath(); ctx.arc(mx, my, r + 7, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
+      if (fresh && kind !== 'turbine') {
+        const rv = Math.max(9, Math.min(14, baseW * 3.4)), k = isS ? { ...ink, ink: theme.sel } : ink, flip = Math.abs(ang) > Math.PI / 2 ? 1 : -1; // the stem always points up
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang); ctx.lineWidth = 1.5; drawValve(ctx, v, rv, open, k, flip); ctx.restore(); boxes.push([mx - rv - 2, my - rv * 1.7, mx + rv + 2, my + rv]);
+        continue;
+      }
       ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
       if (kind === 'turbine') {
         const rt = r0 * 1.05;
@@ -636,7 +657,14 @@ export function Canvas({
       if (x < -40 || x > w + 40 || y < -50 || y > h + 40) continue;
       const isS = sel('node', n.id);
       if (isS) { ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
-      if (n.kind === 'reservoir') {
+      const here = hung.filter((q) => Math.abs(q.x - x) < 0.5 && Math.abs(q.y - y) < 0.5);
+      if (n.kind === 'reservoir' && (fresh || here.length)) {
+        const well = here.length > 0, r = well ? Math.max(18, r0 * 1.7) : Math.max(11, r0 * 1.15), su = n.surface, span = su ? Math.max(su.top - su.bottom, 1e-6) : 0, h1 = live && result.nodeHead[n.id] ? result.nodeHead[n.id][f0] : n.head ?? n.elev, st1 = n.storage ? tankFill?.(n.id) ?? null : null;
+        const share = st1 ?? (su ? (h1 - su.bottom) / span : 0.62), k = isS ? { ...ink, ink: theme.sel } : ink;
+        ctx.save(); ctx.translate(x, y); ctx.lineWidth = 1.6; drawTank(ctx, r, share, k, n.headSchedule ? Math.sin(now / 500) * 2 : live ? Math.sin(now / 600) * 0.8 : 0);
+        for (const [i, q] of here.entries()) { const dx = (i - (here.length - 1) / 2) * r * 0.7; ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(dx, r * 0.1); ctx.lineTo(dx, -r * 1.05); ctx.lineTo(q.tx - x, -r * 1.05); ctx.lineTo(q.tx - x, q.ty - y); ctx.stroke(); ctx.lineWidth = 1.3; ctx.save(); ctx.translate(dx, r * 0.6); drawSubmersible(ctx, r * 0.95, q.alpha, q.isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); if (q.n > 1) { ctx.fillStyle = theme.muted; ctx.font = '700 9.5px Inter, system-ui'; ctx.fillText(`×${q.n}`, r + 3, -r * 0.3); } }
+        ctx.restore(); boxes.push([x - r - 2, y - r * (well ? 1.2 : 0.8), x + r + 2, y + r * 0.8]);
+      } else if (n.kind === 'reservoir') {
         const r = r0 * 1.05;
         ctx.beginPath(); ctx.moveTo(x - r, y - r * 0.65); ctx.lineTo(x + r, y - r * 0.65); ctx.lineTo(x + r * 0.78, y + r * 0.7); ctx.lineTo(x - r * 0.78, y + r * 0.7); ctx.closePath();
         ctx.fillStyle = theme.panel; ctx.fill();
@@ -661,12 +689,24 @@ export function Canvas({
           ctx.fillStyle = pNow < net.settings.minPressure ? 'rgba(220,38,38,0.3)' : 'rgba(168,85,247,0.3)'; ctx.fill();
         }
         if (!many || isS || n.vessel || n.airValve || geo.typical * s > 30) {
-          const r = isS ? 5.5 : net.nodes.length > 80 ? 2.6 : 4;
+          const r = isS ? 5.5 : net.nodes.length > 80 ? 2.6 : fresh ? 3.2 : 4;
           ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.fillStyle = Number.isFinite(pNow) && md === 'pressure' ? pressureColor(pNow, 100, theme.dark, net.settings.minPressure) : theme.panel; ctx.fill();
           ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = isS ? 2.4 : 1.3; ctx.stroke();
           if ((n.demand ?? 0) > 0 && !many) { ctx.strokeStyle = theme.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + 9, y + 9); ctx.moveTo(x + 9, y + 5); ctx.lineTo(x + 9, y + 9); ctx.lineTo(x + 5, y + 9); ctx.stroke(); }
         }
+      }
+      if (fresh) {
+        const list = devicesOf(n), u = Math.max(8.5, Math.min(12, baseW * 2.9)), k = isS ? { ...ink, ink: theme.sel } : ink;
+        list.forEach((d, i) => {
+          const vr = result?.vessels[n.id], tk = result?.tanks[n.id], ve = n.vessel, t0 = n.tank, dx = (i - (list.length - 1) / 2) * u * 2.6, look: DeviceLook = { pulse: now / 700 };
+          if ((d === 'vessel' || d === 'dip') && ve) { look.form = ve.shape; look.bladder = ve.bladder; look.fill = vr && live ? 1 - (vr.gas[f0] + (vr.gas[f1] - vr.gas[f0]) * wf) / vr.volume : vr ? 1 - vr.initialGas / vr.volume : 1 - ve.gasVolume / ve.volume; }
+          if (d === 'air') { look.form = n.airValve!.type; look.off = !!n.airValve!.treatAsJunction; look.active = live && (result.airValves[n.id]?.air[f0] ?? 0) > 1e-4; }
+          if ((d === 'standpipe' || d === 'feed') && t0) { const span = t0.topElev - t0.bottomElev || 1, lv = tk ? tk.level[live ? f0 : 0] : t0.oneWay ? t0.initialLevel ?? t0.bottomElev + 0.9 * span : t0.topElev - 0.3 * span; look.fill = (lv - t0.bottomElev) / span; }
+          if (d === 'relief') look.active = live && (result.reliefs[n.id]?.flow[f0] ?? 0) > 1e-5; if (d === 'sav') look.active = live && (result.savs[n.id]?.flow[f0] ?? 0) > 1e-5; if (d === 'disc' || d === 'blowoff') look.active = live && (result.outlets?.[n.id]?.flow[f0] ?? 0) > 1e-5;
+          ctx.save(); ctx.translate(x + dx, y - 3); if (dx) { ctx.strokeStyle = theme.text; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(-dx, 0); ctx.lineTo(0, 0); ctx.stroke(); } ctx.lineWidth = 1.4; const hh = drawDevice(ctx, d, u, look, k); ctx.restore(); boxes.push([x + dx - u * 1.3, y - 3 - hh - 2, x + dx + u * 1.3, y - 2]);
+        });
+        continue;
       }
       if (n.vessel) {
         const vw = 13, vh = 25;
@@ -748,6 +788,29 @@ export function Canvas({
       ctx.strokeText(text, x, y);
       ctx.fillStyle = col; ctx.fillText(text, x, y);
     };
+    // the newer labels: beside their element where nothing is, never on a pipe when there is any other place
+    const paint = (text: string, x: number, y: number, col: string) => { ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = theme.dark ? 'rgba(11,18,32,0.9)' : 'rgba(255,255,255,0.92)'; ctx.strokeText(text, x, y); ctx.fillStyle = col; ctx.fillText(text, x, y); };
+    const lines: [number, number, number, number][] = []; if (fresh) for (const p of geo.pipes) { const sp = SP.get(p.id)!; for (let i = 2; i < sp.length; i += 2) if (Math.max(sp[i], sp[i - 2]) > 0 && Math.min(sp[i], sp[i - 2]) < w && Math.max(sp[i + 1], sp[i - 1]) > 0 && Math.min(sp[i + 1], sp[i - 1]) < h) lines.push([sp[i - 2], sp[i - 1], sp[i], sp[i + 1]]); }
+    if (fresh) placed.push(...boxes, [0, h - bottomInset - 48, 152, h]); // and the scale bar
+    const crosses = (r: [number, number, number, number]) => { let n = 0; for (const [ax, ay, bx, by] of lines) { let t0 = 0, t1 = 1, out = false; const dx = bx - ax, dy = by - ay; for (const [p, q] of [[-dx, ax - r[0]], [dx, r[2] - ax], [-dy, ay - r[1]], [dy, r[3] - ay]]) { if (Math.abs(p) < 1e-9) { if (q < 0) { out = true; break; } continue; } const t = q / p; if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t); if (t0 > t1) { out = true; break; } } if (!out) n++; } return n; };
+    const tag = (text: string, cx: number, cy: number, near: number, col: string, bold = false, sub?: string) => {
+      ctx.font = `${bold ? 700 : 500} 11px Inter, "IBM Plex Sans Arabic", system-ui`; const tw = Math.max(ctx.measureText(text).width, sub ? ctx.measureText(sub).width : 0), th = sub ? 25 : 12;
+      let best: { x: number; y: number; c: number; r: [number, number, number, number] } | null = null, k = 0;
+      for (const [ux, uy] of [[0, 1], [1, 0.7], [-1, 0.7], [1, 0], [-1, 0], [0.9, -0.8], [-0.9, -0.8], [0, -1]]) for (const far of [1, 1.9]) {
+        const x = cx + ux * near * far + (ux > 0.5 ? 0 : ux < -0.5 ? -tw : -tw / 2), y = cy + uy * (near + 2) * far + (uy > 0.5 ? 0 : uy < -0.5 ? -th : -th / 2), r: [number, number, number, number] = [x - 2, y - 1, x + tw + 2, y + th]; k += 0.15;
+        if (placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) continue; const c = crosses(r) * 4 + k; if (!best || c < best.c) best = { x, y, c, r };
+      }
+      if (!best) { if (!bold) return; best = { x: cx - tw / 2, y: cy + near, c: 0, r: [0, 0, 0, 0] }; } else placed.push(best.r);
+      paint(text, best.x, best.y + 10, col); if (sub) { ctx.font = '600 11px Inter, system-ui'; paint(sub, best.x, best.y + 23, theme.cyan); }
+    };
+    const alongPipe = (text: string, p: GeoPipe, sp: number[], col: string, bold: boolean, wide: number) => { // written along the pipe, above it
+      ctx.font = `${bold ? 700 : 500} 10.5px Inter, "IBM Plex Sans Arabic", system-ui`; const tw = ctx.measureText(text).width; let bi = -1, bl = 0;
+      for (let i = 2; i < sp.length; i += 2) { const l = Math.hypot(sp[i] - sp[i - 2], sp[i + 1] - sp[i - 1]); if (l > bl) { bl = l; bi = i; } } if (bi < 0 || (bl < tw + 26 && !bold)) return;
+      const mx = (sp[bi] + sp[bi - 2]) / 2, my = (sp[bi + 1] + sp[bi - 1]) / 2; if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) return; let a = Math.atan2(sp[bi + 1] - sp[bi - 1], sp[bi] - sp[bi - 2]); if (a > Math.PI / 2) a -= Math.PI; else if (a < -Math.PI / 2) a += Math.PI;
+      const off = wide / 2 + 5, ox = Math.sin(a) * off, oy = -Math.cos(a) * off, hx = (Math.abs(Math.cos(a)) * tw + 10) / 2, hy = (Math.abs(Math.sin(a)) * tw + 10) / 2, r: [number, number, number, number] = [mx + ox - hx, my + oy - hy, mx + ox + hx, my + oy + hy];
+      if (!bold && Math.abs(a) < 0.3 && placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) return; if (Math.abs(a) < 0.3) placed.push(r);
+      void p; ctx.save(); ctx.translate(mx + ox, my + oy); ctx.rotate(a); ctx.textAlign = 'center'; paint(text, 0, 0, col); ctx.restore(); ctx.textAlign = 'left';
+    };
     const nodeVal = (n: NetNode): string | null => {
       const v = opt.values;
       if (v === 'elevation') return fmtQ(n.elev, 'elevation', 1, units);
@@ -779,6 +842,10 @@ export function Canvas({
         const p = geo.pos.get(n.id)!;
         const x = X(p.x), y = Y(p.y);
         if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
+        if (fresh) {
+          const on = sel('node', n.id), name = (showIds && !ends.has(n.id)) || on ? (n.label ? `${n.id} · ${n.label}` : n.id) : '', val2 = showVals ? nodeVal(n) : null;
+          if (name || val2) tag(name || val2!, x, y, n.kind === 'reservoir' ? Math.max(12, r0 * 1.15) : 7, on ? theme.sel : name ? theme.text : theme.cyan, on, name && val2 ? val2 : undefined); continue;
+        }
         const dev = n.kind === 'reservoir' ? 14 : 7;
         if ((showIds && !ends.has(n.id)) || sel('node', n.id)) pill(n.label ? `${n.id} · ${n.label}` : n.id, x + dev, y + 15, sel('node', n.id) ? theme.sel : theme.muted, sel('node', n.id));
         const val = showVals ? nodeVal(n) : null;
@@ -789,12 +856,16 @@ export function Canvas({
         const val = showVals ? pipeVal(p.id) : null;
         if (!ids && !val && !sel('pipe', p.id)) continue;
         const sp = SP.get(p.id)!;
+        if (fresh) { const on = sel('pipe', p.id), txt = [ids || on ? p.id : null, val].filter(Boolean).join(' · '); if (txt) alongPipe(txt, p, sp, on ? theme.sel : theme.muted, on, baseW * p.rel); continue; }
         const [mx, my] = at(p, sp, 0.5);
         if (mx < -40 || mx > w + 40 || my < -40 || my > h + 40) continue;
         const txt = [ids || sel('pipe', p.id) ? p.id : null, val].filter(Boolean).join(' · ');
         if (txt) pill(txt, mx + 6, my - 6, sel('pipe', p.id) ? theme.sel : theme.faint, sel('pipe', p.id));
       }
-      if (showIds) {
+      if (showIds && fresh) {
+        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (!a || !b || !pumpGroups.find((g) => g.ids[0] === pu.id)) continue; if (pu.submersible) tag(pu.id, X(a.x), Y(a.y), Math.max(18, r0 * 1.7), theme.muted); else tag(pu.id, (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.6)) + 3, theme.muted); }
+        for (const v of net.valves) { const a = geo.pos.get(v.from), b = geo.pos.get(v.to); if (a && b) tag(v.id, (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.4)), theme.muted); }
+      } else if (showIds) {
         for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (a && b && pumpGroups.find((g) => g.ids[0] === pu.id)) pill(pu.id, (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 14, theme.muted); }
         for (const v of net.valves) { const a = geo.pos.get(v.from), b = geo.pos.get(v.to); if (a && b) pill(v.id, (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 12, theme.muted); }
       }
@@ -1013,6 +1084,11 @@ export function Canvas({
       return;
     }
     // links
+    if (t === 'subPump') {
+      let r: ElRef | null = null; const on = hit?.ref.type === 'node' ? hit.ref.id : null;
+      onEdit((n) => { const o = placeSubmersible(n, wq, on, Math.max(46 / view.current.s, 0.8), defaults); r = { type: o.type, id: o.id }; return o.net; }, undefined, `Add ${info.name.toLowerCase()}`);
+      setTimeout(() => r && onSelect([r]), 0); setDrawing(null); return;
+    }
     if (t === 'pipe') {
       const d = drawing?.kind === 'pipe' ? drawing : { kind: 'pipe' as const, from: null, verts: [] };
       if (shift && d.from) { setDrawing({ ...d, verts: [...d.verts, wq] }); return; }

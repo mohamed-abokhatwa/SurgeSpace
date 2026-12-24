@@ -239,10 +239,12 @@ function pumpLine(dev: Partial<NetNode>, dur = 60): Network {
   t('one-way tank: lifts the minimum head compared with no protection', r.nodeMin.D > bare.nodeMin.D + 1, `${bare.nodeMin.D.toFixed(2)} → ${r.nodeMin.D.toFixed(2)} m`);
 }
 {
-  const bare = run(pumpLine({}), 1200);
+  // a light rotor on a higher outlet: the flow turns round hard, which is what this valve is for
+  const line = (dev: Partial<NetNode>) => { const n = pumpLine(dev); n.pumps[0].inertia = 1; return n; };
+  const bare = run(line({}), 1200);
   const p0 = bare.steady.heads.D;
   const sav = { diameter: 0.15, cd: 0.6, lowSet: p0 - 10, openTime: 2, holdTime: 5, closeTime: 20 };
-  const r = run(pumpLine({ sav }), 2400);
+  const r = run(line({ sav }), 2400);
   const o = r.savs.D;
   const A = area(0.15);
   let worst = 0, k0 = -1;

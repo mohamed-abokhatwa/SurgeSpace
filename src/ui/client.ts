@@ -3,6 +3,8 @@ import type { Network } from '../engine/types';
 import type { ClosingResult } from '../app/closing';
 import type { Branch, ProtectionOption, ProtectionStudy, Rates } from '../app/autopilot/protect';
 import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
+import type { TransientResult } from '../engine/transient';
+import { slim, type Trust } from '../verify/trust';
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (m: string, data?: any) => void; req: JobRequest };
 let worker: Worker | null = null;
@@ -69,6 +71,19 @@ export function replaceRun() {
   if (![...pending.values()].some((p) => p.req.type === 'run')) return;
   worker?.terminate(); worker = null;
   for (const [id, p] of [...pending]) { pending.delete(id); if (p.req.type === 'run') p.reject(new Error('Cancelled')); else { pending.set(id, p); getWorker()?.postMessage(p.req); } }
+}
+let checker: Worker | null = null;
+/** The second calculation of a run, beside whatever else is going on. A new one replaces the one before. */
+export function verifyRun(net: Network, result: TransientResult): Promise<Trust> {
+  checker?.terminate(); checker = null; const req = { type: 'verify' as const, net, result: slim(result) };
+  if (useMainThread) return call<{ trust: Trust }>(req).then((o) => o.trust);
+  return new Promise((resolve, reject) => {
+    let w: Worker; try { w = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' }); } catch { call<{ trust: Trust }>(req).then((o) => resolve(o.trust), reject); return; }
+    checker = w; const end = () => { w.terminate(); if (checker === w) checker = null; };
+    w.onmessage = (ev) => { const m = ev.data; if (m.type === 'progress') return; end(); if (m.type === 'error') reject(new Error(m.message)); else resolve(m.trust as Trust); };
+    w.onerror = () => { end(); call<{ trust: Trust }>(req).then((o) => resolve(o.trust), reject); };
+    w.postMessage({ ...req, id: ++seq });
+  });
 }
 /** Stop a long job (sizing, uncertainty) by restarting the engine. */
 export function cancelAll() {

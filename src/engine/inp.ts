@@ -43,7 +43,7 @@ export function parseInp(text: string, name = 'Imported network'): InpImport {
     }
     if (cur) sections.get(cur)!.push(line.split(/\s+/));
   }
-  const sec = (k: string) => sections.get(k) ?? [];
+  const used = new Set<string>(['TITLE', 'END', 'BACKDROP', 'LABELS', 'REPORT', 'ENERGY']), sec = (k: string) => { used.add(k); return sections.get(k) ?? []; };
   const opts = new Map(sec('OPTIONS').map((r) => [r[0].toUpperCase(), r.slice(1).join(' ').toUpperCase()]));
   const units = (opts.get('UNITS') ?? 'GPM').split(' ')[0];
   const qf = FLOW_TO_SI[units] ?? FLOW_TO_SI.GPM;
@@ -262,6 +262,8 @@ export function parseInp(text: string, name = 'Imported network'): InpImport {
     notes.push(`Pressure-driven demands: full demand above ${hydro.pdaReq.toFixed(1)} m, none below ${hydro.pdaMin.toFixed(1)} m.`);
   }
   const title = sec('TITLE').map((r) => r.join(' ')).join(' ').trim();
+  const skipped = [...sections].filter(([k, rows]) => rows.length && !used.has(k)).map(([k, rows]) => `${k} (${rows.length})`);
+  if (skipped.length) notes.push(`Sections of the file that are not carried over: ${skipped.join(', ')}.`);
   return {
     network: {
       name: title || name,
