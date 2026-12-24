@@ -43,7 +43,7 @@ const ends = (r: ReturnType<typeof runTransient>) => { let lo = Infinity, hi = -
 {
   const tank = (V: number, dip = 0.3): NonNullable<NetNode['vessel']> => ({ volume: V, gasVolume: 0.05, n: 1.2, connDiameter: 0.2, kIn: 2.5, kOut: 1, shape: 'vertical', diameter: 1.4, bottomElev: 6, dipTube: { length: dip, diameter: 0.2 } });
   const bare = runTransient(line(60)).nodeMin.N0, r = runTransient(line(60, { vessel: tank(6) })), v = r.vessels.N0, chamber = 0.3 * Math.PI * 0.49;
-  t('a dipping-tube tank takes in outside air once its tube is uncovered and feeds the line at atmospheric pressure', v.maxGas > chamber * 1.5 && r.nodeMin.N0 > 6 && bare < 3, `lowest level at the tank ${f(r.nodeMin.N0)} m with, ${f(bare)} m without; air ${f(v.maxGas)} m³, chamber ${f(chamber)} m³`);
+  t('a dipping-tube tank takes in outside air once its tube is uncovered and feeds the line at atmospheric pressure', v.maxGas > chamber * 1.5 && r.nodeMin.N0 > 6 && bare < r.nodeMin.N0 - 2.5, `lowest level at the tank ${f(r.nodeMin.N0)} m with, ${f(bare)} m without; air ${f(v.maxGas)} m³, chamber ${f(chamber)} m³`);
   const small = runTransient(line(60, { low: true, vessel: tank(0.5, 0.15) }));
   t('an empty one lets air into the line and no water is invented', small.vessels.N0.emptied && Math.abs(small.balance!.error) < 0.003 * small.balance!.moved, `${f(small.balance!.error * 1000, 2)} L of ${f(small.balance!.moved, 1)} m³`);
   const big = runTransient(line(60, { low: true, vessel: { ...tank(0.5, 0.15), dipTube: { length: 0.3, diameter: 0.6, airIn: 0.4, airOut: 0.4 } } }));

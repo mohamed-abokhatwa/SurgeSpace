@@ -9,15 +9,14 @@ export function readExtremes(text: string, file: string): OtherResults {
   const a = text.search(/Extreme Heads for Pipes/i); if (a < 0) throw new Error('This report has no table of extreme heads for pipes.');
   let b = text.indexOf('***', a + 40); if (b < 0) b = text.length;
   const part = text.slice(a, b), ft = /\(ft\)/i.test(part.slice(0, 600)) ? 0.3048 : 1, raw = new Map<string, number[][]>();
+  // the points of a pipe stand at equal distances, so their order gives their place: long point names run into the distance column
   for (const l of part.split(/\r?\n/)) {
-    const m = l.match(/^\+?\s*\d*\s*(\S.*?):(.*?)\s((?:\s*-?\d+(?:\.\d+)?(?:\*)?){5,})/); if (!m) continue;
-    // the name of the end point may hold numbers of its own: the last five before the volume are ours
-    const nums = l.trim().split(/\s+/), k = nums.findIndex((_, i) => i > 0 && nums.slice(i, i + 5).length === 5 && nums.slice(i, i + 5).every((x) => /^-?\d+\.\d+\*?$/.test(x))); if (k < 0) continue;
-    const [s, , h0, hi, lo] = nums.slice(k, k + 5).map((x) => parseFloat(x) * ft), id = m[1].trim(); raw.set(id, [...(raw.get(id) ?? []), [s, h0, hi, lo]]);
+    const m = l.match(/^\+?\s*\d*\s*([^:]+?):.*?(-?\d+\.\d+)\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+\d+\.\d+\s+\d+\s+-?\d+\.\d+/); if (!m) continue;
+    const id = m[1].trim(), [, h0, hi, lo] = m.slice(2, 6).map((x) => parseFloat(x) * ft); raw.set(id, [...(raw.get(id) ?? []), [h0, hi, lo]]);
   }
   if (!raw.size) throw new Error('The table of extreme heads could not be read.');
   const pipes: OtherResults['pipes'] = {};
-  for (const [id, rows] of raw) { const L = rows[rows.length - 1][0] || 1, step = Math.max(1, Math.ceil(rows.length / 24)); pipes[id] = rows.filter((_, i) => i % step === 0 || i === rows.length - 1).map(([s, ...h]) => [+(s / L).toFixed(4), ...h.map((x) => +x.toFixed(2))] as [number, number, number, number]); }
+  for (const [id, rows] of raw) { const n = Math.max(rows.length - 1, 1), step = Math.max(1, Math.ceil(rows.length / 24)); pipes[id] = rows.map((h, i) => [i / n, ...h]).filter((_, i) => i % step === 0 || i === rows.length - 1).map(([s, ...h]) => [+s.toFixed(4), ...h.map((x) => +x.toFixed(2))] as [number, number, number, number]); }
   return { file, pipes };
 }
 

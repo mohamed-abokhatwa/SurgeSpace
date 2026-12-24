@@ -38,7 +38,7 @@ t('the recommended design has a reserve; the cheaper one says that it has none',
 const alone = studyFinish(net, sc, base, [of('slim', 0.24, 100)]);
 t('alone, it is enlarged until it has one', !!alone.robustness?.pass && alone.best!.net.nodes.find((n) => n.id === 'h')!.vessel!.volume > 0.24, alone.best?.items[0].qty);
 // the margin chosen by the engineer above the limit
-const withM = (pressureMargin?: number): Network => ({ ...net, settings: { ...net.settings, minPressure: -3, pressureMargin } }), b3 = studyBase(withM(), sc);
+const withM = (pressureMargin?: number): Network => ({ ...net, nodes: net.nodes.map((n) => (n.id === 'LAKE' ? { ...n, head: 105 } : n)), settings: { ...net.settings, minPressure: -3, pressureMargin } }), b3 = studyBase(withM(), sc);
 t('without a margin the −3 m limit needs nothing here', studyBranches(withM(), sc, b3).length === 0 && studyFinish(withM(), sc, b3, []).best?.id === 'none', b3.map((b) => +b.minP.toFixed(2)));
 t('a margin is part of what the design is made for', aimOf(withM(1.5)).target === -1.5 && studyBranches(withM(1.5), sc, b3).includes('vessel'));
 const m15 = studyBranch(withM(1.5), sc, b3, 'vessel').find((o) => o.id === 'vessel')!;

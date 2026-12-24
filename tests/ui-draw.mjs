@@ -90,7 +90,7 @@ try {
   await p.waitForSelector('.pv-best', { timeout: 400000 });
   t('designs are tested and compared, one is recommended', (await p.locator('.pv-card.pass').count()) >= 1 && (await p.locator('.pv-card').count()) >= 4, `${await p.locator('.pv-card').count()} cards`);
   await p.getByRole('button', { name: 'Use this design' }).click();
-  await p.waitForFunction(() => /all checks pass|1 value|Run OK/.test(document.querySelector('.statusbar')?.textContent ?? '') && !document.querySelector('.run-screen') && document.querySelectorAll('.kpi').length === 5, null, { timeout: 90000 }); await p.waitForTimeout(1000);
+  await p.waitForFunction(() => /all checks pass|1 value|Run OK/.test(document.querySelector('.statusbar')?.textContent ?? '') && !document.querySelector('.run-screen') && document.querySelectorAll('.kpi').length === 6, null, { timeout: 90000 }); await p.waitForTimeout(1000);
   t('the chosen design passes in the model', /all checks pass/.test(await status()), await status());
   t('no script errors', !errs.length, errs.join(' | '));
   await b.close();

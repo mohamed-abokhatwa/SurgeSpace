@@ -850,7 +850,15 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     // pressure valves do not pass reverse flow, and close when the controlled side is above the set point with
     // (almost) no flow through them
     if (c.type !== 'FCV' && (e.Q < 0 || (rel < 0 && e.Q <= 1e-6))) target = 0;
-    let d = (target - e.open) * (1 - Math.exp(-dt / tau));
+    const part = 1 - Math.exp(-dt / tau);
+    let d = (target - e.open) * part;
+    // a nearly shut valve moves the pressure of a long pipe by many metres for a hair of travel: the step it takes allows for the
+    // pressure that this same step will change, otherwise the valve and the line hunt from one time step to the next
+    if (e.open > 0 && e.Q > 0 && target > 0) {
+      const bi = Sb[e.i] > 0 ? 1 / Sb[e.i] : 0, bj = Sb[e.j] > 0 ? 1 / Sb[e.j] : 0, dQ = e.Q / e.open / (1 + (e.Q * (bi + bj)) / (2 * Math.max(Hprev[e.i] - Hprev[e.j], 0.01)));
+      const felt = c.type === 'PRV' ? (dQ * bj) / Math.max(Math.abs(c.set), 5) : c.type === 'PSV' ? (dQ * bi) / Math.max(Math.abs(c.set), 5) : dQ / Math.max(Math.abs(c.set), 1e-3);
+      d /= 1 + 2 * part * felt;
+    }
     const lim = dt / Math.max(c.strokeTime ?? 20, 1e-6);
     d = Math.max(-lim, Math.min(lim, d));
     return Math.max(0, Math.min(1, e.open + d));

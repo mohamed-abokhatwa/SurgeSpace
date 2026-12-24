@@ -25,7 +25,7 @@ t('a site at 690 m has thinner air and traps less', high.atm < 9.6 && high.gas0!
 t('a given air volume is kept, and questioned', dipSheet({ ...v, gasInput: 'volume', gasVolume: 0.5 }, 0, {}, 812.03).notes.some((x) => /compressor/.test(x)));
 
 // 2 · the engine agrees with the sheet
-const line = (min = -3, inertia = 0.2): Network => {
+const line = (min = -3, inertia = 2): Network => {
   const N = 12, L = 5400, nodes: NetNode[] = Array.from({ length: N + 1 }, (_, i): NetNode => (i < N ? { id: `N${i}`, kind: 'junction', x: (i * L) / N, y: 0, elev: 5 + 45 * Math.min(1, (i / N) * 1.6) } : { id: 'END', kind: 'reservoir', x: L, y: 0, elev: 50, head: 56 }));
   nodes.push({ id: 'SUMP', kind: 'reservoir', x: -30, y: 0, elev: 2, head: 6 }, { id: 'S', kind: 'junction', x: -10, y: 0, elev: 4 });
   const pipes: Pipe[] = Array.from({ length: N }, (_, i): Pipe => ({ id: `P${i}`, from: `N${i}`, to: i < N - 1 ? `N${i + 1}` : 'END', length: L / N, diameter: 0.3, roughness: 0.1, wavespeed: 1100, pressureClass: 160 }));

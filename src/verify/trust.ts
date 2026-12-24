@@ -74,8 +74,9 @@ export function verify(net: Network, r: TransientResult, budget = 60000): Trust 
     else {
       const by = new Map(net.nodes.map((n) => [n.id, n])), gaps: number[] = [], places: { d: number; at: string }[] = []; let worst = 0, where = '', hi: [number, number] = [-Infinity, -Infinity], lo: [number, number] = [Infinity, Infinity], swing = 0;
       const see = (p1: number, p2: number, low: boolean, at: string) => { const d = Math.abs(p1 - p2); gaps.push(d); if (!(d < 1)) places.push({ d, at: `${at}: ${m1(p1)} / ${m1(p2)}` }); if (low) lo = [Math.min(lo[0], p1), Math.min(lo[1], p2)]; else hi = [Math.max(hi[0], p1), Math.max(hi[1], p2)]; };
+      const close = new Set(b.followed);
       for (const e of r.envelopes) {
-        const w = b.pipes[e.id]; if (!w || w.max.length < 4) continue; const N = w.max.length, L = e.s[e.s.length - 1];
+        const w = b.pipes[e.id]; if (!w || !close.has(e.id)) continue; const N = w.max.length, L = e.s[e.s.length - 1];
         for (let k = 0; k < N; k++) {
           const x = ((k + 0.5) / N) * L; let i = 1; while (i < e.s.length - 1 && e.s[i] < x) i++; const f = (x - e.s[i - 1]) / Math.max(e.s[i] - e.s[i - 1], 1e-9), mix = (a: ArrayLike<number>) => a[i - 1] + (a[i] - a[i - 1]) * f, z = mix(e.z);
           swing = Math.max(swing, mix(e.hMax) - mix(e.hMin)); see(mix(e.hMax) - z, w.max[k] - z, false, `${e.id} @ ${Math.round(x)} m`); see(mix(e.hMin) - z, w.min[k] - z, true, `${e.id} @ ${Math.round(x)} m`);

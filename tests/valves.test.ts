@@ -193,20 +193,20 @@ function pumpLine(cv: CheckValveSpec | undefined, opt: { ev?: Network['event']; 
   // reverse-velocity closure: the disc slams at 0.3 m/s reverse velocity → surge a·v/g
   const vr = 0.3;
   // fine time step: the slam is resolved within one or two steps
-  const r = runTransient(pumpLine({ mode: 'velocity', reverseVelocity: vr, closeTime: 0, kOpen: 1 }, { inertia: 2 }), { frames: 4000, dtMax: 0.002 });
+  const r = runTransient(pumpLine({ mode: 'velocity', reverseVelocity: vr, closeTime: 0, kOpen: 1 }, { inertia: 20, dur: 22 }), { frames: 4000, dtMax: 0.002 });
   const cv = r.checkValves.PU;
   const s = r.slams.find((x) => x.kind === 'checkValve');
   t('check valve (reverse velocity): closes once, at ≥ the set reverse velocity', cv.closures >= 1 && cv.reverseVelocityAtClosure >= vr - 1e-9 && cv.reverseVelocityAtClosure < vr + 0.01, `${cv.reverseVelocityAtClosure.toFixed(3)} m/s`);
   t('check valve slam: computed head rise = a·v/g (Joukowsky)', !!s && rel(s.rise, s.joukowsky) < 0.05, s ? `${s.rise.toFixed(2)} vs ${s.joukowsky.toFixed(2)} m` : 'no slam');
   t('check valve slam: peak after the slam reported (≥ the jump)', !!s && s.peak >= s.rise + r.steady.heads.D * 0 - 1e-9 && s.peak > 0);
   // closing time: a slower disc lets more reverse flow through before it shuts
-  const slow = runTransient(pumpLine({ mode: 'velocity', reverseVelocity: vr, closeTime: 0.5, kOpen: 1 }, { inertia: 2 }), { frames: 4000 });
+  const slow = runTransient(pumpLine({ mode: 'velocity', reverseVelocity: vr, closeTime: 0.5, kOpen: 1 }, { inertia: 20 }), { frames: 4000 });
   t('check valve closing time: more reverse velocity during the closure', slow.checkValves.PU.maxReverseVelocity > cv.maxReverseVelocity, `${cv.maxReverseVelocity.toFixed(3)} → ${slow.checkValves.PU.maxReverseVelocity.toFixed(3)} m/s`);
 }
 {
   // delay closure: shuts `delay` + `closeTime` after the flow reverses
   const delay = 0.4, ct = 0.2;
-  const net = pumpLine({ mode: 'delay', delay, closeTime: ct, kOpen: 1 }, { inertia: 2 });
+  const net = pumpLine({ mode: 'delay', delay, closeTime: ct, kOpen: 1 }, { inertia: 20 });
   const r = runTransient(net, { frames: 100000, dtMax: 0.002 });
   const f = r.checkValves.PU.flow, o = r.checkValves.PU.opening;
   const kShut = o.findIndex((v) => v === 0);
@@ -219,7 +219,7 @@ function pumpLine(cv: CheckValveSpec | undefined, opt: { ev?: Network['event']; 
   t('check valve (delay): fully shut `closeTime` later', Math.abs(r.times[kShut] - r.times[kStart] - ct) < 2.5 * dtS, `${(r.times[kShut] - r.times[kStart]).toFixed(4)} s`);
   // dynamic characteristic: reverse velocity at closure follows the curve for the deceleration seen
   const curve: [number, number][] = [[0, 0], [2, 0.2], [10, 0.6]];
-  const rd = runTransient(pumpLine({ mode: 'dynamic', dynamic: curve, closeTime: 0, kOpen: 1 }, { inertia: 2, suction: 300 }), { frames: 100000, dtMax: 0.002 });
+  const rd = runTransient(pumpLine({ mode: 'dynamic', dynamic: curve, closeTime: 0, kOpen: 1 }, { inertia: 20, suction: 300, dur: 22 }), { frames: 100000, dtMax: 0.002 });
   const fd = rd.checkValves.PU.flow, A = area(0.5);
   const kS = rd.checkValves.PU.opening.findIndex((v) => v < 1);
   let k0 = -1;

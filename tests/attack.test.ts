@@ -32,4 +32,11 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
   const r = runTransient(n), share = Math.abs(r.balance!.error) / r.balance!.moved, Q0 = (9.80665 * 60 * Math.PI * 0.04) / 1000, q = [...r.valves.V.flow].filter((_, k) => r.times[k] > 1.05 && r.times[k] < 3.9), low = Math.min(...q) / Q0;
   t('a valve opening onto still water passes the flow of the wave at once', low > 0.96 && low < 1.001 && share < 1e-3, `at least ${(low * 100).toFixed(1)} % of g·ΔH·A/a until the wave comes back, balance ${(share * 100).toFixed(3)} %`);
 }
+{ // a controlled valve that is nearly shut does not hunt with the line: a change in the tenth digit must not change the answer
+  const j = (id: string, x: number, head?: number) => ({ id, kind: head === undefined ? 'junction' as const : 'reservoir' as const, x, y: 0, elev: 0, ...(head === undefined ? {} : { head }) }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.3, roughness: 0.05, wavespeed: 1000 });
+  const high = (e: number) => Math.max(...runTransient({ name: 'prv', nodes: [j('R1', 0, 150), j('N', 1000), j('M', 1001), j('Q', 2000), j('R2', 2001, 10)], pipes: [pipe('P1', 'R1', 'N', 1000 * (1 + e)), pipe('P2', 'M', 'Q', 1000)], pumps: [],
+    valves: [{ id: 'V', from: 'N', to: 'M', diameter: 0.3, k0: 0.5, opening: 1, control: { type: 'PRV', set: 60, active: true, responseTime: 3, strokeTime: 20 } }, { id: 'V2', from: 'Q', to: 'R2', diameter: 0.3, k0: 0.5, opening: 1, law: 'butterfly' }],
+    event: { kind: 'valveClose', targets: ['V2'], start: 2, curve: [[0, 1], [150, 0.3], [270, 0.05], [300, 0]] }, settings: { ...make(1).net.settings, friction: 'DW', duration: 400, unsteadyFriction: false } }, { frames: 5000 }).nodeHead.M);
+  const a = [0, 1e-9, 2e-9].map(high); t('a controlled valve that is nearly shut does not hunt with the line', Math.max(...a) - Math.min(...a) < 0.05 && Math.max(...a) < 72, a.map((x) => x.toFixed(2)).join(' / '));
+}
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);
