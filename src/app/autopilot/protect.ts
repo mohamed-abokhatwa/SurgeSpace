@@ -128,7 +128,22 @@ export function designProtection(net: Network, scenarios: Scenario[], o: StudyOp
   return { ...st, log };
 }
 
-export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions = {}): ScenarioResult[] {
+/** Pipes whose pressure before any event is already over their class, in a case that has to be possible: no protection mends that.
+ *  They are given the class they need, every option carries the cost, and the designs are judged on the surge alone. */
+const strong = new WeakMap<Network, { net: Network; items: CostItem[]; say: string }>();
+export function classesFirst(net: Network, scenarios: Scenario[], rates: Rates = DEFAULT_RATES): { net: Network; items: CostItem[]; say: string } {
+  const had = strong.get(net); if (had) return had; const need = new Map<string, { p: number; of: string }>();
+  for (const s of scenarios) { const m = scenarioNet(net, s), H = solveSteady(m).heads, z = new Map(m.nodes.map((n) => [n.id, n.elev])); for (const p of m.pipes) for (const id of [p.from, p.to]) { const h = H.get(id), e = z.get(id); if (h === undefined || e === undefined) continue; const v = h - e; if (v > (need.get(p.id)?.p ?? -Infinity)) need.set(p.id, { p: v, of: s.name }); } }
+  const up = new Map<number, { L: number; cost: number; p: number; of: string }>(), pipes = net.pipes.map((p) => {
+    const q = need.get(p.id), cls = p.pressureClass ?? 100; if (!q || q.p <= cls) return p; const next = PIPE_CLASSES.find((c) => c >= q.p * 1.1) ?? Math.ceil(q.p * 1.1), a = up.get(next) ?? { L: 0, cost: 0, p: 0, of: '' };
+    a.L += p.length; a.cost += rates.pipeClassPerMmPerM * p.diameter * 1000 * p.length * (PIPE_CLASSES.filter((c) => c > cls && c <= next).length || 1); if (q.p > a.p) { a.p = q.p; a.of = q.of; } up.set(next, a); return { ...p, pressureClass: next };
+  });
+  const out = { net: up.size ? { ...net, pipes } : net, items: [...up].sort((a, b) => a[0] - b[0]).map(([c, a]) => ({ what: `Pipe class of ${c} m, whatever the protection`, qty: `${round(a.L)} m`, cost: a.cost })), say: [...up].map(([c, a]) => `${round(a.L)} m of pipe carries up to ${a.p.toFixed(0)} m before any surge ("${a.of}"), more than the class entered: it needs a class of ${c} m, whatever the protection.`).join(' ') };
+  strong.set(net, out); if (out.net !== net) strong.set(out.net, { net: out.net, items: [], say: '' }); return out;
+}
+
+export function studyBase(given: Network, scenarios: Scenario[], o: StudyOptions = {}): ScenarioResult[] {
+  const first = classesFirst(given, scenarios), net = first.net; if (first.say) o.onProgress?.(first.say);
   o.onProgress?.(`Running ${scenarios.length} cases without new protection…`);
   for (const d of drainsAfterStop(net)) o.onProgress?.(`${drainText(d)} An air vessel, however large, would only delay this, so tanks and valves that let air in are compared.`);
   const aim = aimOf(net); if (aim.target > aim.limit) o.onProgress?.(`Designing for ${aim.target.toFixed(1)} m: the limit of ${aim.limit.toFixed(1)} m and a margin of ${(aim.target - aim.limit).toFixed(1)} m.`);
@@ -142,7 +157,8 @@ export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions =
 }
 
 /** The kinds of protection worth trying for these results. */
-export function studyBranches(net: Network, scenarios: Scenario[], base: ScenarioResult[]): Branch[] {
+export function studyBranches(given: Network, scenarios: Scenario[], base: ScenarioResult[]): Branch[] {
+  const net = classesFirst(given, scenarios).net;
   const aim = aimOf(net); if (enough(base, aim)) return [];
   const low = base.some((r) => r.minP < aim.target || r.cavity > 1e-4), pumped = pumpStations(net).some((s) => s.running.length);
   const network = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
@@ -228,7 +244,8 @@ export function motorInertia(kW: number, rpm: number): number {
 }
 
 /** One kind of protection: every design of that kind, each tested against every case. */
-export function studyBranch(net0: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
+export function studyBranch(given: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
+  const net0 = classesFirst(given, scenarios).net;
   const aim = aimOf(net0), net = aimed(screen(net0), aim); aim.skip = operatingCases(scenarios, base, aim); const all = scenarios; scenarios = scenarios.filter((s) => !aim.skip!.has(s.id)); // sized without the cases it cannot change, judged with all
   const rates = { ...DEFAULT_RATES, ...o.rates };
   const say = (m: string) => o.onProgress?.(m);
@@ -486,13 +503,15 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
 
 /** Combine what does not pass alone, rank, confirm the recommended design at full accuracy, and check it against
  *  uncertain inputs. */
-export function studyFinish(net0: Network, scenarios: Scenario[], base: ScenarioResult[], tried: ProtectionOption[], o: StudyOptions = {}): ProtectionStudy {
+export function studyFinish(given: Network, scenarios: Scenario[], base: ScenarioResult[], tried: ProtectionOption[], o: StudyOptions = {}): ProtectionStudy {
+  const first1 = classesFirst(given, scenarios), net0 = first1.net;
   let aim = aimOf(net0); const net = aimed(screen(net0), aim), rates = { ...DEFAULT_RATES, ...o.rates }, log: string[] = [];
   const say = (m: string) => { log.push(m); o.onProgress?.(m); };
-  const options = [...tried];
+  const withClass = (x: ProtectionOption) => { if (first1.items.length && !x.items.some((i) => i.what === first1.items[0].what)) { x.items = [...x.items, ...first1.items]; x.cost += first1.items.reduce((q, i) => q + i.cost, 0); } return x; };
+  const options = tried.map(withClass);
   if (enough(base, aim)) {
     say('Every case passes as the model stands: no further protection is needed.');
-    const none: ProtectionOption = { id: 'none', name: 'No further protection', description: 'Every case passes with the model as it is.', net: net0, items: [], cost: 0, results: base, pass: true, margin: margin(net0, base) };
+    const none: ProtectionOption = { id: 'none', name: 'No further protection', description: 'Every case passes with the model as it is.', net: net0, items: [], cost: 0, results: base, pass: true, margin: margin(net0, base) }; withClass(none);
     return { base, aim, options: [none], best: none, log };
   }
   const gov = governing(scenarios, base);
@@ -502,7 +521,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     say(`Testing "${name}" against every case…`);
     const ev = evaluate(screen(pnet), scenarios, events, gov.id, aim);
     const opt = { id, name, description, net: { ...pnet, settings: net0.settings }, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
-    options.push(opt); o.onOption?.(opt);
+    withClass(opt); options.push(opt); o.onOption?.(opt);
     say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
 
@@ -577,6 +596,12 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
       c.cost = c.items.reduce((q, it) => q + it.cost, 0);
       const tk = c.net.nodes.find((x) => at.has(x.id) && x.vessel?.dipTube)?.vessel; if (tk) c.description = c.description.replace(/The tube \([\d.]+ m\)/, `The tube (${tk.dipTube!.length.toFixed(2)} m)`);
       ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
+    }
+    for (let k = 0; !ev.pass && k < 4 && c.id !== 'proposed' && c.items.some((it) => it.what.startsWith('Dipping-tube tank at ')) && ev.results.every((r) => r.pass || (r.maxRatio <= 1 && r.minP > aim.target - 1.5)); k++) {
+      const at = new Set(c.items.filter((it) => it.what.startsWith('Dipping-tube tank at ')).map((it) => it.what.replace('Dipping-tube tank at ', ''))), prev = c.net;
+      c.net = { ...prev, nodes: prev.nodes.map((x) => (at.has(x.id) && x.vessel?.dipTube ? { ...x, vessel: resizeDip(prev, x.id, x.vessel, DIP_SIZES.find((v) => v > x.vessel!.volume + 1e-6) ?? round(x.vessel.volume * 1.25, 1)) } : x)) };
+      c.items = c.items.map((it) => { const v = c.net.nodes.find((x) => it.what === `Dipping-tube tank at ${x.id}`)?.vessel?.volume; return v ? { ...it, qty: `${+v.toFixed(1)} m³`, cost: dipCost(rates, v) } : it; }); c.cost = c.items.reduce((q, it) => q + it.cost, 0);
+      say(`${c.name}: the size just misses at full accuracy; trying ${c.items.filter((it) => it.what.startsWith('Dipping-tube tank at ')).map((it) => it.qty).join(' and ')}…`); ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
     }
     Object.assign(c, ev);
     if (c.pass) { best = c; break; }

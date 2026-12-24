@@ -8,6 +8,8 @@ import { slim, trustNow, verify } from '../src/verify/trust';
 import { confirmReceipt, openReceipt, receiptFromNotes } from '../src/app/receipt';
 import { against, readExtremes } from '../src/app/otherResults';
 import { healthCheck as health } from '../src/app/health';
+import { classesFirst, designProtection } from '../src/app/autopilot/protect';
+import { standardScenarios } from '../src/app/autopilot/scenarios';
 import { parseInp } from '../src/engine/inp';
 import { placeSubmersible } from '../src/app/edit';
 import { partPumps } from '../src/engine/prepare';
@@ -54,4 +56,6 @@ const gapOf = (n: Network) => { const st = solveSteady(n), a = runTransient(n, {
   t('a submersible pump draws straight from its well', (st.flows.get(s.id) ?? 0) > 0.01, `${((st.flows.get(s.id) ?? 0) * 1000).toFixed(0)} L/s`); const w = (r: typeof g) => r.pumps[s.id].speed[r.times.findIndex((x) => x > 1.5)], dry = runTransient({ ...n, pumps: n.pumps.map((p) => ({ ...p, inertia: p.inertia * 4 })) }); t('its light rotor slows down much faster than a dry pump', w(g) < 0.75 * w(dry), `${w(g).toFixed(2)} against ${w(dry).toFixed(2)} of full speed after half a second`); }
 { const n = main(); n.nodes[0].surface = { diameter: 2, bottom: 96, top: 103, inflow: 0.1 }; const r = runTransient(n), rise = r.nodeMax.W - 100; t('a wet well fills when the pump has stopped', rise > 0.6 && r.nodeMax.W <= 103 + 1e-9, `${rise.toFixed(2)} m up`); }
 { const n = main({ event: { kind: 'none', targets: [], start: 1 } }); n.nodes[3].flowSchedule = { mode: 'table', table: [[0, 0], [1, 0], [1.05, 0.02]] }; const g = gapOf(n), want = (1000 * 0.02) / (9.80665 * Math.PI * 0.04 * 2); t('an outflow that starts at once drops the head by a·ΔQ/(2gA)', Math.abs(g.a.nodeHead.M[0] - g.a.nodeHead.M[g.a.times.findIndex((x) => x > 1.3)] - want) < 0.08 * want && g.v < 0.3, `${want.toFixed(2)} m`); }
+{ const n = main(); n.pipes = n.pipes.map((p) => ({ ...p, pressureClass: 20 })); const sc = standardScenarios(n).slice(0, 1), st = designProtection(n, sc), c = classesFirst(n, sc);
+  t('a pipe too weak for its own steady pressure is told apart from the surge: every option carries the class', !!c.say && c.net.pipes.some((p) => p.pressureClass > 20) && !!st.best && st.options.every((o) => o.items.some((i) => /whatever the protection/.test(i.what))) && st.log.some((l) => /before any surge/.test(l)), st.best?.name); }
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);
