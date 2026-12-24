@@ -183,6 +183,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
   });
 
   let converged = false;
+  const still = 1e-7 * net.pipes.reduce((a, p) => a + (Math.PI / 4) * p.diameter ** 2, 0);
   let it = 0;
   const p = new Array(links.length).fill(0);
   const y = new Array(links.length).fill(0);
@@ -368,7 +369,8 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
         statusChanged = true;
       }
     });
-    if (!statusChanged && dqSum / Math.max(qSum, 1e-9) < 1e-7) {
+    // settled against the flow, or, where nothing flows, to within a hair's breadth of movement (1e-7 m/s)
+    if (!statusChanged && (dqSum / Math.max(qSum, 1e-9) < 1e-7 || dqSum < still)) {
       converged = true;
       break;
     }

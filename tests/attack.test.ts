@@ -5,6 +5,7 @@ import { attack } from '../validation/attack/rules';
 import { make } from '../validation/attack/make';
 import { runTransient } from '../src/engine/transient';
 import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
+import { solveSteady } from '../src/engine/steady';
 import { RHO, G, type Pump } from '../src/engine/types';
 
 let ok = 0, bad = 0; const t = (what: string, pass: boolean, more = '') => { if (pass) ok++; else bad++; console.log(`${pass ? 'PASS' : 'FAIL'} ${what}${more ? ` (${more})` : ''}`); };
@@ -31,6 +32,11 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
   const net = make(1).net; const n = { ...net, nodes: [{ id: 'A', kind: 'reservoir' as const, x: 0, y: 0, elev: 0, head: 130 }, { id: 'B', kind: 'junction' as const, x: 1, y: 0, elev: 0 }, { id: 'C', kind: 'junction' as const, x: 2, y: 0, elev: 0 }, { id: 'E', kind: 'reservoir' as const, x: 3, y: 0, elev: 0, head: 10 }], pipes: [{ id: 'p', from: 'A', to: 'B', length: 1500, diameter: 0.4, roughness: 0.1, wavespeed: 1000 }, { id: 'q', from: 'C', to: 'E', length: 1500, diameter: 0.4, roughness: 0.1, wavespeed: 1000 }], pumps: [], valves: [{ id: 'V', from: 'B', to: 'C', diameter: 0.4, k0: 1, opening: 0 }], event: { kind: 'valveOpen' as const, targets: ['V'], start: 1, duration: 0.02, finalOpening: 1 }, extraEvents: undefined, settings: { ...net.settings, friction: 'DW' as const, duration: 40, unsteadyFriction: false } };
   const r = runTransient(n), share = Math.abs(r.balance!.error) / r.balance!.moved, Q0 = (9.80665 * 60 * Math.PI * 0.04) / 1000, q = [...r.valves.V.flow].filter((_, k) => r.times[k] > 1.05 && r.times[k] < 3.9), low = Math.min(...q) / Q0;
   t('a valve opening onto still water passes the flow of the wave at once', low > 0.96 && low < 1.001 && share < 1e-3, `at least ${(low * 100).toFixed(1)} % of g·ΔH·A/a until the wave comes back, balance ${(share * 100).toFixed(3)} %`);
+}
+{ // a line in which nothing can flow is a steady state too
+  const j = (id: string, x: number, elev: number, head?: number, topInlet?: number) => ({ id, kind: head === undefined ? 'junction' as const : 'reservoir' as const, x, y: 0, elev, ...(head === undefined ? {} : { head, topInlet }) }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 2.4, roughness: 0.5, wavespeed: 1000 });
+  const s = solveSteady({ ...make(1).net, nodes: [j('S', 0, 106, 110), j('n', 1500, 74), j('v', 1501, 74), j('E', 2500, 105, 109.6, 110.14)], pipes: [pipe('a', 'S', 'n', 1500), pipe('b', 'v', 'E', 1000)], pumps: [], valves: [{ id: 'V', from: 'n', to: 'v', diameter: 2.4, k0: 5, opening: 1 }], event: { kind: 'none', targets: [], start: 1 } });
+  t('a line in which nothing can flow has a steady state', s.converged && Math.abs(s.flows.get('a')!) < 1e-6, `${s.iterations} steps`);
 }
 { // a controlled valve that is nearly shut does not hunt with the line: a change in the tenth digit must not change the answer
   const j = (id: string, x: number, head?: number) => ({ id, kind: head === undefined ? 'junction' as const : 'reservoir' as const, x, y: 0, elev: 0, ...(head === undefined ? {} : { head }) }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.3, roughness: 0.05, wavespeed: 1000 });
