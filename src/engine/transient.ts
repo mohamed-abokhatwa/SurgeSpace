@@ -1388,7 +1388,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const elastic = () => pipes.reduce((s, p) => { let h = -(p.H[0] + p.H[p.N]) / 2; for (let i = 0; i <= p.N; i++) h += p.H[i]; return s + (h * dt) / p.B; }, 0) + softS.reduce((s, S, i) => s + (isRes[i] ? 0 : S * Hprev[i]), 0);
   const pockets = () => pipes.reduce((s, p) => { let v = 0; for (let i = 1; i < p.N; i++) v += p.V[i]; return s + v; }, 0) + nodeV.reduce((s, v, i) => s + (airv[i] || isRes[i] ? 0 : v), 0) + airv.reduce((s, a) => s + (a ? a.V : 0), 0) + vessels.reduce((s, v) => s + (v ? v.Vg : 0), 0);
   const held0 = elastic() - pockets();
-  let entered = 0, left = 0, tankGain = 0;
+  let entered = 0, passed = 0, left = 0, tankGain = 0; // passed: all the water through the ends, whichever way it went
   let air90 = -1;
   // ── the run that chooses its own length ──
   let tEnd = endT, watch: SettleWatch | null = null, stopped = false;
@@ -1775,7 +1775,9 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       q = 0;
     }
     levels.forEach((l) => { if (l?.q) l.h = Math.max(l.lo, Math.min(l.hi, l.h + (l.q * dt) / l.A)); });
-    elements.forEach((e) => { if (isRes[e.i]) { entered += e.Q * dt; rise(e.i, -e.Q); } if (isRes[e.j]) { entered -= e.Q * dt; rise(e.j, e.Q); } });
+    // an inlet at the top of a tank: what flows back is air, also through a last piece of pipe too short to carry a wave
+    const airIn = (i: number, q: number) => { const tp = tops[i]; if (tp) { tp.V = Math.max(0, tp.V - q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } };
+    elements.forEach((e) => { if (isRes[e.i]) { entered += e.Q * dt; passed += Math.abs(e.Q) * dt; rise(e.i, -e.Q); if (e.kind === 'rigid') airIn(e.i, -e.Q); } if (isRes[e.j]) { entered -= e.Q * dt; passed += Math.abs(e.Q) * dt; rise(e.j, e.Q); if (e.kind === 'rigid') airIn(e.j, e.Q); } });
     // pipe end points and swap
     for (const p of pipes) {
       const { N, B } = p;
@@ -1785,8 +1787,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       const Hf = Hn[p.from];
       p.Hn[0] = Hf;
       p.Qun[0] = p.Qdn[0] = (Hf - p.CM) / B;
-      if (isRes[p.to]) { const q = p.Qun[N]; entered -= q * dt; rise(p.to, q); const tp = tops[p.to]; if (tp) { tp.V = Math.max(0, tp.V - q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
-      if (isRes[p.from]) { const q = p.Qun[0]; entered += q * dt; rise(p.from, -q); const tp = tops[p.from]; if (tp) { tp.V = Math.max(0, tp.V + q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
+      if (isRes[p.to]) { const q = p.Qun[N]; entered -= q * dt; passed += Math.abs(q) * dt; rise(p.to, q); airIn(p.to, q); }
+      if (isRes[p.from]) { const q = p.Qun[0]; entered += q * dt; passed += Math.abs(q) * dt; rise(p.from, -q); airIn(p.from, -q); }
       for (let i = 0; i <= N; i++) p.Qm1[i] = 0.5 * (p.Qu[i] + p.Qd[i]);
       [p.H, p.Hn] = [p.Hn, p.H];
       [p.Qu, p.Qun] = [p.Qun, p.Qu];
@@ -1873,7 +1875,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     else warnings.push(`Pump ${id} ran with reverse flow (no non-return valve). Results after flow reversal need full four-quadrant pump data.`);
   });
   tanks.forEach((tk) => { if (tk) left += tk.spilled; });
-  const stored = elastic() - pockets() - held0 + tankGain, moved = Math.max(Math.abs(entered), left, pipes.reduce((s, p) => s + p.A * p.dx * p.N, 0) * 1e-3);
+  const stored = elastic() - pockets() - held0 + tankGain, moved = Math.max(passed / 2, Math.abs(entered), left, pipes.reduce((s, p) => s + p.A * p.dx * p.N, 0) * 1e-3);
   const balance = pipes.some((p) => p.ve) ? undefined : { entered, left, stored, error: entered - left - stored, moved };
   const nodeMaxR: Record<string, number> = {};
   const nodeMinR: Record<string, number> = {};

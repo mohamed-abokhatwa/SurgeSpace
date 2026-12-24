@@ -51,7 +51,7 @@ export function attack(seed: number, only?: string[]): { hits: Hit[]; tags: stri
   // where cavities form and collapse, or air pockets close, rounding alone moves the peak: those systems are held to a share of the swing
   const loose = Math.max(0.3, (wild ? 0.3 : 0.09) * swing, 2 * own), tight = Math.max(0.02, (wild ? 0.2 : 0.002) * swing);
   if (want('half step')) hit('half the time step', own, Math.max(3, (wild ? 0.3 : 0.1) * swing), gap(base, fine, 0, wild).at);
-  if (want('water')) { const b = base.balance!; hit('water balance', Math.abs(b.error), Math.max(0.02 * b.moved, 0.002), `${b.error.toFixed(4)} of ${b.moved.toFixed(2)} m³`); }
+  if (want('water')) { const b = base.balance!; hit('water balance', Math.abs(b.error), Math.max(0.005 * b.moved, 0.002), `${b.error.toFixed(4)} of ${b.moved.toFixed(2)} m³`); }
   const zs = new Map(net.nodes.map((q) => [q.id, q.elev]));
   if (want('vapour')) for (const [id, h] of Object.entries(base.nodeMin)) if (zs.has(id)) hit('never below vapour pressure', -(h - zs.get(id)!) - 10.09, 0.05, id);
   if (want('steady')) { const calm = clone(net); calm.event = { kind: 'none', targets: [], start: 1 }; delete calm.extraEvents; for (const q of calm.nodes) { delete q.surface; delete q.headSchedule; delete q.flowSchedule; delete q.outlet; if (q.airValve) delete q.airValve.initialAir; } calm.settings.duration = Math.min(40, calm.settings.duration); const r = run(calm); let v = 0, w = ''; for (const id of Object.keys(r.nodeMax)) { const d = r.nodeMax[id] - r.nodeMin[id]; if (!(d <= v)) { v = d; w = id; } } hit('nothing operated, nothing moves', v, 0.1, w); }
