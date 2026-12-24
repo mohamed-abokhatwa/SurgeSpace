@@ -16,13 +16,15 @@ export function cut(n0: Network, seed: number): Network {
   for (const p of n.pipes) {
     if (R() < 0.45 || p.length < 60 || k > 6) { out.push(p); continue; }
     const f = 0.25 + 0.5 * R(), a = n.nodes.find((q) => q.id === p.from)!, b = n.nodes.find((q) => q.id === p.to)!, id = `cut${k++}`;
-    // the ground between: a reservoir end hangs on its pipe end at the water level the engine sees, so the joint takes the straight line of the pipe
-    n.nodes.push({ id, kind: 'junction', x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y), elev: a.elev + f * (b.elev - a.elev) });
-    out.push({ ...p, to: id, length: p.length * f, minorLoss: (p.minorLoss ?? 0) * f || undefined }, { ...p, checkValve: undefined, id: `${p.id}b`, from: id, length: p.length * (1 - f), minorLoss: (p.minorLoss ?? 0) * (1 - f) || undefined });
+    // the ground between: the long section of the pipe where it has one, else its straight line
+    const s0 = f * p.length, prof = p.profile ?? [], line = [{ s: 0, z: a.elev }, ...prof, { s: p.length, z: b.elev }], i = Math.max(1, line.findIndex((q) => q.s >= s0)), elev = line[i - 1].z + ((line[i].z - line[i - 1].z) * (s0 - line[i - 1].s)) / (line[i].s - line[i - 1].s);
+    n.nodes.push({ id, kind: 'junction', x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y), elev });
+    const one = prof.filter((q) => q.s < s0 - 1e-6), two = prof.filter((q) => q.s > s0 + 1e-6).map((q) => ({ ...q, s: q.s - s0 }));
+    out.push({ ...p, profile: one.length ? one : undefined, to: id, length: p.length * f, minorLoss: (p.minorLoss ?? 0) * f || undefined }, { ...p, profile: two.length ? two : undefined, checkValve: undefined, id: `${p.id}b`, from: id, length: p.length * (1 - f), minorLoss: (p.minorLoss ?? 0) * (1 - f) || undefined });
   }
   return { ...n, pipes: out };
 }
-export const reversed = (n: Network): Network => ({ ...clone(n), pipes: n.pipes.map((p, i) => (i % 2 || p.checkValve ? p : { ...p, from: p.to, to: p.from })) });
+export const reversed = (n: Network): Network => ({ ...clone(n), pipes: n.pipes.map((p, i) => (i % 2 || p.checkValve ? p : { ...p, from: p.to, to: p.from, ...(p.profile ? { profile: p.profile.map((q) => ({ ...q, s: p.length - q.s })).reverse() } : {}) })) });
 export function shuffled(n0: Network, seed: number): Network { const n = clone(n0), R = rng(seed ^ 0x77), mix = <T,>(a: T[]) => a.map((v) => [R(), v] as const).sort((p, q) => p[0] - q[0]).map((p) => p[1]); return { ...n, nodes: mix(n.nodes), pipes: mix(n.pipes), pumps: mix(n.pumps), valves: mix(n.valves) }; }
 export function lifted(n0: Network, dz: number): Network { const n = clone(n0); for (const p of n.pipes) for (const q of p.profile ?? []) q.z += dz; for (const q of n.nodes) { q.elev += dz; if (q.head !== undefined) q.head += dz; if (q.topInlet !== undefined) q.topInlet += dz; if (q.surface) { q.surface.bottom += dz; q.surface.top += dz; } if (q.tank) { q.tank.bottomElev += dz; q.tank.topElev += dz; if (q.tank.initialLevel !== undefined) q.tank.initialLevel += dz; } if (q.vessel?.bottomElev !== undefined) q.vessel.bottomElev += dz; } return n; }
 export function later(n0: Network, dt: number): Network { const n = clone(n0); n.event.start += dt; for (const e of n.extraEvents ?? []) e.start += dt; n.settings.duration += dt; return n; }
