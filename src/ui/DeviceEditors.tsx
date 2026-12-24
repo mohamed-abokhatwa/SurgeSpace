@@ -156,6 +156,9 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <>
           <CurveEditor title="Air inflow (vacuum)" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.inCurve} onChange={(c) => set({ inCurve: c })} height={130} />
           <CurveEditor title="Air outflow" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.outCurve} onChange={(c) => set({ outCurve: c })} height={130} />
+          <label className="row small"><input type="checkbox" checked={!!a.slamCurve} onChange={(e) => set(e.target.checked ? { slamCurve: (a.outCurve ?? []).map(([p, q]): [number, number] => [p, +(q * 0.1).toFixed(1)]), switchHead: a.switchHead ?? 0.3 } : { slamCurve: undefined })} /> Anti-slam: closes to a small orifice when air leaves fast</label>
+          {a.slamCurve && <><Num label="Switch overpressure (m)" value={a.switchHead ?? 0.3} step={0.05} onChange={(x) => set({ switchHead: Math.max(x ?? 0.3, 0.001) })} />
+            <CurveEditor title="Air outflow after the switch" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.slamCurve} onChange={(c) => set({ slamCurve: c })} height={130} /></>}
           <button className="btn small" onClick={() => {
             const m = airValveModel({ ...a, type: 'double' });
             set({ inCurve: orificeCurve(m.cdAin, true), outCurve: orificeCurve(m.cdAout, false) });

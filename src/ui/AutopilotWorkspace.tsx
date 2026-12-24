@@ -7,8 +7,9 @@ import { BeforeAfter, lineEnds } from './BeforeAfter';
 import { studyQuality } from '../app/autopilot/quality';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAI, activeConfig } from '../ai/accounts';
-import { readDocument, type IntakeDoc } from '../app/intake';
+import { readDocument, ruleEvidence, type IntakeDoc } from '../app/intake';
 import { runAutopilot, STAGES, detectLanguage, type AutopilotDeps, type AutopilotState, type Question, type Stage } from '../app/autopilot/pipeline';
+import { ClosingTable } from './ClosingTable';
 import { governingRun, type Rates } from '../app/autopilot/protect';
 import type { ScenarioResult } from '../app/autopilot/scenarios';
 import { autopilotProject } from '../app/autopilot/project';
@@ -160,7 +161,9 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
   const [over, setOver] = useState(false);
   const [showRates, setShowRates] = useState(false);
   const lang = setup.narrative.trim() ? detectLanguage(setup.narrative) : null;
-  const drawings = setup.docs.filter((d) => d.kind !== 'sheet').length;
+  // what each document gives without AI, shown beside its name
+  const byRule = useMemo(() => new Map(setup.docs.map((d) => [d.id, ruleEvidence(d).summary])), [setup.docs]);
+  const drawings = setup.docs.filter((d) => !byRule.get(d.id)).length;
   const ready = setup.narrative.trim().length > 20 || setup.docs.length > 0;
   return (
     <div className="ap-setup">
@@ -183,13 +186,14 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
             <input ref={inp} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { if (e.target.files?.length) void addFiles(e.target.files); e.target.value = ''; }} />
             <svg viewBox="0 0 64 48" width="56" height="42" aria-hidden><path d="M6 40h52M10 40V14l10-6 10 6v26M34 40V22h20v18" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M32 4v18m-6-6 6 6 6-6" fill="none" stroke="var(--accent)" strokeWidth="2.4" /></svg>
             <b>{tr('Drop drawings, long sections, pump data sheets, spreadsheets')}</b>
-            <span className="small muted">PDF · {tr('images')} · Excel / CSV · DXF · {tr('text')}</span>
+            <span className="small muted">PDF · {tr('images')} · Excel / CSV · DWG / DXF · {tr('text')}</span>
           </div>
           {setup.docs.length > 0 && (
             <ul className="ap-doclist">
               {setup.docs.map((d) => (
                 <li key={d.id}><span className="mono ap-kind">{d.kind.toUpperCase()}</span><span className="ap-dn" title={d.name}>{d.name}</span>
                   <span className="small muted">{d.kind === 'pdf' ? `${d.pages.length} ${tr(d.pages.length === 1 ? 'page' : 'pages')}` : d.kind === 'sheet' ? `${d.sheets?.length ?? 0} ${tr('sheets')}` : ''}</span>
+                  {byRule.get(d.id) && <span className="small ap-got" title={byRule.get(d.id)}>✓ {byRule.get(d.id)}</span>}
                   <button className="btn ghost small" disabled={busy} onClick={() => set({ docs: setup.docs.filter((x) => x.id !== d.id) })} aria-label={`${tr('Remove')} ${d.name}`}>×</button></li>
               ))}
             </ul>
@@ -197,7 +201,7 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
           {!hasAI && (
             <div className="card ap-noai small">
               <b>{tr(accounts ? 'Allow the AI to read your documents (AI → Accounts).' : 'No AI account yet.')}</b>
-              <span className="muted">{tr('Without AI, spreadsheets and the description are read by rules; drawings and data sheets need your AI account.')}{drawings ? ` ${drawings} ${tr('documents need it.')}` : ''}</span>
+              <span className="muted">{tr('Without AI, spreadsheets, long sections in CAD drawings, stated values and the description are read by rules; scans and other drawings need your AI account.')}{drawings ? ` ${drawings} ${tr('documents need it.')}` : ''}</span>
               <button className="btn small" onClick={onOpenAccounts}>{tr(accounts ? 'AI accounts' : 'Add an AI account')}</button>
             </div>
           )}
@@ -289,7 +293,7 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
             {st.robustness && <span className={`pill ${st.robustness.pass ? 'good' : 'warn'}`}>{tr(st.robustness.pass ? 'Holds under uncertain inputs' : 'Allow a margin: uncertain inputs')}</span>}
             <span className="pill">{S.assumptions.length} {tr(S.assumptions.length === 1 ? 'assumption' : 'assumptions')}</span>
           </div>
-          {best && best.items.length > 0 && <ul className="ap-items">{best.items.map((i, k) => <li key={k}>{i.what} <span className="muted">({i.qty})</span>{i.cost ? <span className="muted"> · {f0(i.cost)} {cur}</span> : null}</li>)}</ul>}
+          {best && best.items.length > 0 && <ItemList items={best.items} cur={cur} />}
         </div>
         <div className="ap-verdict-act">
           <button className="btn primary big" onClick={open}><Ic name="open" /> {tr('Open the recommended model')}</button>
@@ -301,9 +305,12 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
         <h3>{tr('Cases')} <span className="small muted">{tr('highest / lowest pressure head')}</span></h3>
         <table className="tbl ap-tbl"><thead><tr><th>{tr('Case')}</th><th style={{ minWidth: 165 }}>{tr('Without new protection')}</th><th style={{ minWidth: 165 }}>{tr(best?.id === 'none' ? 'As built' : 'With the recommendation')}</th></tr></thead>
           <tbody>{(S.scenarios ?? []).map((sc) => <tr key={sc.id}><td>{sc.governing && <span className="pill small">{tr('governing')}</span>} {sc.name}<div className="small muted">{sc.why}</div></td><td>{cell(baseOf.get(sc.id))}</td><td>{cell(best?.results.find((r) => r.id === sc.id))}</td></tr>)}</tbody></table>
+        {st.told?.map((t) => <p key={t} className="small muted">{t}</p>)}
       </section>
 
       {best && best.id !== 'none' && S.built && figRoute && <section className="ap-fig"><BeforeAfter net={S.built.net} after={best.net} before={st.base} results={best.results} route={figRoute} /></section>}
+
+      {!!st.closing?.length && <section><ClosingTable list={st.closing} /></section>}
 
       <section>
         <h3>{tr('Options compared')}</h3>
@@ -328,7 +335,7 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
           <h3>{tr('Model checked against the documents')}</h3>
           <ul className="ap-assume">{(S.built?.verify ?? []).map((v, i) => <li key={i}><span className={v.ok ? 'pass' : 'fail'}>{v.ok ? '✓' : '✗'}</span> {v.what} <span className="small muted">{v.detail}</span></li>)}</ul>
           {(S.built?.basis.checks?.length ?? 0) > 0 && <><h3>{tr('Documents compared with each other')}</h3>
-            <ul className="ap-assume">{S.built!.basis.checks!.map((c, i) => <li key={i}><span className={/differ/.test(c) ? 'warn' : 'pass'}>{/differ/.test(c) ? '!' : '✓'}</span> {c}</li>)}</ul></>}
+            <ul className="ap-assume">{S.built!.basis.checks!.map((c, i) => <li key={i}><span className={/differ|cannot be right/.test(c) ? 'warn' : 'pass'}>{/differ|cannot be right/.test(c) ? '!' : '✓'}</span> {c}</li>)}</ul></>}
           <h3>{tr('Checks of the calculation')}</h3>
           <ul className="ap-assume">{studyQuality(st).map((q) => <li key={q.what}><span className={q.ok ? 'pass' : 'fail'}>{q.ok ? '✓' : '✗'}</span> {tr(q.what)} <span className="small muted">{q.detail}</span></li>)}</ul>
         </div>
@@ -358,5 +365,17 @@ function LogView({ S }: { S: AutopilotState }) {
       {S.log.map((l, i) => <div key={i} className={`ap-line ${l.kind}`}><span className="ap-stage">{tr(STAGES.find(([x]) => x === l.stage)?.[1] ?? l.stage as Stage)}</span><span className="ap-txt">{l.text}</span></div>)}
       {S.study?.log.length ? <><h4>{tr('Protection design')}</h4>{S.study.log.map((l, i) => <div key={`p${i}`} className="ap-line do">{l}</div>)}</> : null}
     </div>
+  );
+}
+
+/** What the design adds; many air valves are one line that opens, not a page of them. */
+function ItemList({ items, cur }: { items: { what: string; qty: string; cost: number }[]; cur: string }) {
+  const line = (i: { what: string; qty: string; cost: number }, k: number) => <li key={k}>{i.what} <span className="muted">({i.qty})</span>{i.cost ? <span className="muted"> · {f0(i.cost)} {cur}</span> : null}</li>;
+  const av = items.filter((i) => /^Air valve/.test(i.what)), many = av.length > 6;
+  return (
+    <ul className="ap-items">
+      {(many ? items.filter((i) => !av.includes(i)) : items).map(line)}
+      {many && <li><details><summary>{av.length} {tr('air valves')} <span className="muted">({[...new Set(av.map((i) => i.qty))].sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).join(', ')}) · {f0(av.reduce((s, i) => s + i.cost, 0))} {cur}</span></summary><ul>{av.map(line)}</ul></details></li>}
+    </ul>
   );
 }

@@ -2,6 +2,7 @@
 // Pick a card to see it against the unprotected line; one click puts it in the model.
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
+import { ClosingTable } from './ClosingTable';
 import type { ProtectionOption, ProtectionStudy } from '../app/autopilot/protect';
 import type { Rates } from '../app/autopilot/rates';
 import type { Network } from '../engine/types';
@@ -83,6 +84,8 @@ export function ProtectView({ net, onLimit, study, stale, running, route, rates,
               {cur.results.map((r) => <tr key={r.id} title={r.fails.join('\n')}><td>{r.name}</td><td className={`num ${r.minP < net.settings.minPressure ? 'bad' : ''}`}>{P(r.minP)}</td><td className={`num ${r.maxRatio > 1 ? 'bad' : ''}`}>{P(r.maxP)}</td><td className={r.pass ? 'good' : 'bad'}>{r.pass ? tr('passes') : tr('fails')}</td></tr>)}</tbody></table>
           </div>
           {study.done?.robustness && study.done.best?.id === cur.id && <p className="hint">{study.done.robustness.pass ? tr('It also holds when the wave speed, closure time, inertia and time step are varied.') : `${tr('With uncertain wave speed, inertia and closure time the lowest pressure reaches')} ${P(study.done.robustness.minPressure)}: ${tr('allow a margin.')}`}{study.done.accuracy ? ` ${tr('Checked again with half the time step: the lowest pressure changes by')} ${P(study.done.accuracy.lowest)}.` : ''}</p>}
+          {study.done?.told?.map((t) => <p className="hint" key={t}>{t}</p>)}
+          {!!study.done?.closing?.length && study.done.best?.id === cur.id && <div className="pv-closing"><ClosingTable list={study.done.closing} /></div>}
         </> : <div className="empty">{tr('The first design appears here in a moment.')}</div>}
       </div>
     </div>

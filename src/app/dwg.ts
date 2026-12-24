@@ -7,7 +7,7 @@ const SAVE_AS = 'In AutoCAD use SAVEAS and choose DXF or a 2018 drawing, then ad
 
 class Bits {
   p: number;
-  readonly d: Uint8Array;
+  d: Uint8Array;
   constructor(d: Uint8Array, start = 0) { this.d = d; this.p = start; }
   b() { const v = (this.d[this.p >> 3] >> (7 - (this.p & 7))) & 1; this.p++; return v; }
   bb() { return (this.b() << 1) | this.b(); }
@@ -72,7 +72,8 @@ function unpack(src: Uint8Array, size: number): Uint8Array {
 }
 
 /** The named parts of a 2004-type file. */
-function sections(d: Uint8Array): (name: string) => Uint8Array {
+interface Part { length: number; /** n bytes from `at`; only the pages they lie on are unpacked. */ get: (at: number, n: number) => Uint8Array }
+function sections(d: Uint8Array): (name: string) => Part {
   const head = d.slice(0x80, 0x80 + 0x6c); let seed = 1;
   for (let i = 0; i < head.length; i++) { seed = (Math.imul(seed, 0x343fd) + 0x269ec3) | 0; head[i] ^= (seed >> 16) & 255; }
   if (String.fromCharCode(...head.slice(0, 11)) !== 'AcFssFcAJMB') throw new Error('header');
@@ -89,13 +90,20 @@ function sections(d: Uint8Array): (name: string) => Uint8Array {
   }
   return (name) => {
     const s = parts.get(name); if (!s) throw new Error(name);
-    const out = new Uint8Array(Math.max(s.size, ...s.list.map((p) => p.at + s.page)));
-    for (const p of s.list) {
-      const at = pages.get(p.id); if (at === undefined) continue;
-      const mask = 0x4164536b ^ at, size = (u32(d, at + 8) ^ mask) >>> 0, raw = d.subarray(at + 32, at + 32 + size);
-      out.set(s.packed ? unpack(raw, s.page) : raw, p.at);
-    }
-    return out;
+    // a 40 MB drawing can unpack to more than 1 GB, most of it never looked at: pages are opened when asked for
+    const list = [...s.list].sort((a, b) => a.at - b.at), open = new Map<number, Uint8Array>();
+    const page = (k: number): Uint8Array => {
+      const have = open.get(k); if (have) return have;
+      const p = list[k], at = pages.get(p.id); let out = new Uint8Array(s.page);
+      if (at !== undefined) { const mask = 0x4164536b ^ at, size = (u32(d, at + 8) ^ mask) >>> 0, raw = d.subarray(at + 32, at + 32 + size); if (s.packed) out = unpack(raw, s.page) as typeof out; else out.set(raw.subarray(0, s.page)); }
+      if (open.size > 200) open.delete(open.keys().next().value as number);
+      open.set(k, out); return out;
+    };
+    const find = (at: number) => { let a = 0, b = list.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (list[m].at <= at) a = m; else b = m - 1; } return a; };
+    return {
+      length: Math.max(s.size, ...(list.length ? [list[list.length - 1].at + s.page] : [])),
+      get: (at, n) => { const out = new Uint8Array(n); for (let k = find(at); k < list.length && list[k].at < at + n; k++) { const pg = page(k), o = at - list[k].at; out.set(pg.subarray(Math.max(0, o), Math.max(0, Math.min(s.page, o + n))), Math.max(0, -o)); } return out; },
+    };
   };
 }
 
@@ -118,16 +126,18 @@ interface Ent { type: 'LINE' | 'LWPOLYLINE' | 'TEXT' | 'INSERT'; layer: number; 
 export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, string>; blocks: Map<number, string> } {
   const ver = String.fromCharCode(...d.slice(0, 6)), V = { AC1015: 2000, AC1018: 2004, AC1024: 2010, AC1027: 2013, AC1032: 2018 }[ver];
   if (!V) throw new Error(ver);
-  let objs = d, map: Uint8Array;
+  let src: Part = { length: d.length, get: (at, n) => d.subarray(at, at + n) }, map: Uint8Array;
   if (V === 2000) {
     let at = 0, size = 0; for (let k = 0, n = u32(d, 0x15); k < n; k++) if (d[0x19 + 9 * k] === 2) { at = u32(d, 0x1a + 9 * k); size = u32(d, 0x1e + 9 * k); }
     map = d.subarray(at, at + size);
-  } else { const sec = sections(d); map = sec('AcDb:Handles'); objs = sec('AcDb:AcDbObjects'); }
+  } else { const sec = sections(d), h = sec('AcDb:Handles'); map = h.get(0, h.length); src = sec('AcDb:AcDbObjects'); }
   const ents: Ent[] = [], layers = new Map<number, string>(), blocks = new Map<number, string>();
   const cp = new TextDecoder({ 28: 'windows-1250', 29: 'windows-1251', 30: 'windows-1252', 33: 'windows-1254', 34: 'windows-1253', 35: 'windows-1255', 36: 'windows-1256' }[d[0x13] | (d[0x14] << 8)] ?? 'windows-1252');
-  for (const [own, at] of objectMap(map)) {
-    if (at <= 0 || at >= objs.length) continue;
+  const found: { own: number; e: Ent }[] = [];
+  for (const [own, start] of [...objectMap(map)].sort((a, b) => a[1] - b[1])) { // in the order of the file: each page is opened once
+    if (start <= 0 || start >= src.length) continue;
     try {
+      const at = 0; let objs = src.get(start, 32);
       // size in bytes, then (2010 on) the size of the handle part in bits
       let i = at, size = 0, k = 0; for (;;) { const w = objs[i] | (objs[i + 1] << 8); i += 2; size += (w & 0x7fff) * 2 ** (15 * k++); if (!(w & 0x8000)) break; }
       let hbits = 0; if (V >= 2010) { k = 1; for (;;) { const b = objs[i++]; hbits += (b & 127) * k; k *= 128; if (!(b & 128)) break; } }
@@ -135,6 +145,7 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       if (V >= 2010) { const c = r.bb(); type = c === 0 ? r.rc() : c === 1 ? r.rc() + 0x1f0 : r.rs(); hAt = i * 8 + size * 8 - hbits; } else { type = r.bs(); hAt = i * 8 + r.rl(); }
       const table = type === 51 || type === 49;
       if (!table && ![1, 7, 19, 44, 77].includes(type)) continue;
+      objs = r.d = src.get(start, i + size + 4);
       // texts lie apart, at the end of the data (2010 on)
       let str: Bits | null = null;
       if (V >= 2010) {
@@ -172,9 +183,10 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       for (let j = 0; j < react; j++) q.h(); if (!noX) q.h(); if (!noLinks) { q.h(); q.h(); } if (colourRef) q.h();
       e.layer = next();
       if (type === 7) { for (let j = 0; j < extra; j++) q.h(); e.block = next(); }
-      ents.push(e);
+      found.push({ own, e });
     } catch { /* one object that cannot be read does not stop the drawing */ }
   }
+  for (const f of found.sort((a, b) => a.own - b.own)) ents.push(f.e);
   return { ents, layers, blocks };
 }
 

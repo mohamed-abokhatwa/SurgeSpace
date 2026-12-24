@@ -5,8 +5,10 @@ import type { DxfSummary } from './intake';
 import { isStation, parseStation } from './stations';
 
 export interface SectionPoint { ch: number; il?: number; tl?: number; gl?: number; dn?: number }
-export interface SectionItem { ch: number; type: 'airValve' | 'washout'; label: string }
-export interface LongSection { points: SectionPoint[]; items: SectionItem[]; sheets: number }
+export interface SectionItem { ch: number; type: 'airValve' | 'washout'; label: string; dn?: number }
+/** A level that cannot be right (pipe above ground, or metres off its cover), and what it was read as. */
+export interface LevelFix { ch: number; what: 'pipe' | 'ground'; was: number; now: number; cover: number }
+export interface LongSection { points: SectionPoint[]; items: SectionItem[]; sheets: number; fixes?: LevelFix[] }
 
 type T = DxfSummary['texts'][number];
 const ROWS: [keyof SectionPoint, RegExp][] = [
@@ -16,9 +18,15 @@ const ROWS: [keyof SectionPoint, RegExp][] = [
   ['dn', /diam|\bDN\b|القطر/i],
 ];
 const STATION_ROW = /acc.*dist|chainage|station|cumul|\bCH\b|المحطة|المسافة التراكمية/i;
+const BEFORE_ZERO = /^0-\d{3}(\.\d+)?$/; // 0-311: 311 m before the zero of the line
 const isNum = (s: string) => /^\s*-?\d+(\.\d+)?\s*$/.test(s);
 
 export function longSections(texts: T[]): LongSection[] {
+  // headings written flush left stand at one x; centred ones do not: read both ways, the fuller reading counts
+  const a = readSections(texts, 0), b = readSections(texts, 4), size = (s: LongSection[]) => s.reduce((n, x) => n + x.points.length, 0);
+  return size(b) > 1.2 * size(a) ? b : a;
+}
+function readSections(texts: T[], loose: number): LongSection[] {
   const t = texts.map((x) => ({ ...x, s: x.s.trim() })).filter((x) => x.s && Number.isFinite(x.x) && Number.isFinite(x.y));
   type Head = T & { row: keyof SectionPoint | 'other' };
   const heads: Head[] = t.filter((x) => x.s.length < 60 && !isNum(x.s) && !isStation(x.s)).flatMap((x): Head[] => {
@@ -28,33 +36,60 @@ export function longSections(texts: T[]): LongSection[] {
   });
   // the headings of one table stand one above the other at the same x
   const tables: Head[][] = [];
-  for (const h of [...heads].sort((a, b) => a.x - b.x || b.y - a.y)) {
-    const g = tables[tables.length - 1], last = g?.[g.length - 1], gap = last ? last.y - h.y : 0, ref = g && g.length > 1 ? (g[0].y - last.y) / (g.length - 1) : Infinity;
-    if (g && Math.abs(last.x - h.x) < 1 && gap > 0 && gap < 3 * ref && (h.row === 'other' || !g.some((q) => q.row === h.row))) g.push(h); else tables.push([h]);
+  // (drawn by hand they stand a little left or right of each other: gather by x first, then read downwards)
+  const byX = [...heads].sort((p, q) => p.x - q.x), columns: Head[][] = [];
+  for (const h of byX) { const c = columns[columns.length - 1], last = c?.[c.length - 1]; if (last && h.x - last.x < Math.max(1, loose * (h.h ?? 0))) c.push(h); else columns.push([h]); }
+  for (const c of columns) {
+    let g: Head[] | null = null;
+    c.sort((p, q) => q.y - p.y);
+    for (const [i, h] of c.entries()) {
+      // a lone heading far above the rest is not part of the table: the distance to the next row tells
+      const last = g?.[g.length - 1], gap = last ? last.y - h.y : 0, next = i + 1 < c.length ? h.y - c[i + 1].y : 0, ref = g && g.length > 1 ? (g[0].y - last!.y) / (g.length - 1) : next > 1e-6 ? next : Infinity;
+      if (g && gap > 0 && gap < 3 * ref && (h.row === 'other' || !g.some((q) => q.row === h.row))) g.push(h); else tables.push((g = [h]));
+    }
   }
-  const good = tables.filter((g) => g.some((h) => h.row === 'il' || h.row === 'tl') && g.length >= 2);
+  const pitch = (g: Head[]) => { const d = g.slice(1).map((h, i) => g[i].y - h.y).filter((v) => v > 1e-6).sort((p, q) => p - q); return d[d.length >> 1]; };
+  // "ground level" and "pipe invert level" are also written on the lines of the profile itself: a table has a row of numbers beside them
+  const nums = t.filter((x) => isNum(x.s));
+  const usual = tables.filter((g) => g.length >= 3).map(pitch).filter((d) => d > 0).sort((p, q) => p - q), mid = usual[usual.length >> 1] ?? Infinity;
+  const good = tables.filter((g) => g.length >= 2 && g.some((h) => {
+    const sp = pitch(g); if (sp > 3 * mid || (h.row !== 'il' && h.row !== 'tl') || !sp) return false;
+    const v = nums.filter((x) => x.x > h.x && x.x < h.x + 30 * sp && x.y < h.y + 0.35 * sp && x.y > h.y - 0.65 * sp);
+    return v.some((p) => v.filter((q) => Math.abs(q.y - p.y) < 0.12 * sp).length >= 3);
+  }));
   const pieces: LongSection[] = [];
+  /** Sheets stand one above the other: what is written over a table is its own only up to the next table above. */
+  const ceiling = (g: Head[], x0: number, xe: number, top: number, sp: number) => Math.min(top + 40 * sp, ...good.filter((o) => o !== g && Math.min(...o.map((h) => h.y)) > top + sp && o[0].x < xe && o[0].x > x0 - (xe - x0)).map((o) => Math.min(...o.map((h) => h.y)) - sp));
   for (const g of good) {
     const ys = g.map((h) => h.y).sort((a, b) => b - a), gaps = ys.slice(1).map((y, i) => ys[i] - y).filter((d) => d > 1e-6).sort((a, b) => a - b), sp = gaps[gaps.length >> 1];
     if (!sp) continue;
-    const x0 = g[0].x, top = ys[0], low = ys[ys.length - 1];
+    const x0 = Math.max(...g.map((h) => h.x)), top = ys[0], low = ys[ys.length - 1];
     // up to the next table on the same level
     const x1 = Math.min(Infinity, ...good.filter((o) => o !== g && o[0].x > x0 + sp && Math.max(...o.map((h) => h.y)) > low - sp && Math.min(...o.map((h) => h.y)) < top + sp).map((o) => o[0].x));
     const inX = (x: T) => x.x > x0 && x.x < x1;
     const st = g.find((h) => h.row === 'ch');
-    let cols = t.filter((x) => inX(x) && isStation(x.s) && (st ? Math.abs(x.y - st.y) < sp : x.y < low + sp * 0.3 && x.y > low - 2.5 * sp)).map((x) => ({ ch: parseStation(x.s, true)!, x: x.x }));
+    let cols = t.filter((x) => inX(x) && (isStation(x.s) || BEFORE_ZERO.test(x.s)) && (st ? Math.abs(x.y - st.y) < sp : x.y < low + sp * 0.3 && x.y > low - 2.5 * sp)).map((x) => ({ ch: parseStation(x.s, true)!, x: x.x, y: x.y }));
     cols = cols.filter((c) => Number.isFinite(c.ch)).sort((a, b) => a.x - b.x).filter((c, i, all) => !i || c.x - all[i - 1].x > 1e-6);
     if (cols.length < 3) continue;
     const dx = cols.slice(1).map((c, i) => c.x - cols[i].x).sort((a, b) => a - b), tol = 0.35 * dx[dx.length >> 1];
     const points: SectionPoint[] = cols.map((c) => ({ ch: c.ch }));
+    // the numbers of a row stand as far below their heading as the stations below theirs
+    const drop = st ? st.y - med(cols.map((c) => c.y)) : NaN, off = Math.abs(drop) < sp ? drop : null;
     for (const h of g) {
       if (h.row === 'ch' || h.row === 'other') continue;
-      const vals = t.filter((x) => inX(x) && isNum(x.s) && x.y < h.y + 0.35 * sp && x.y > h.y - 0.65 * sp).map((x) => ({ x: x.x, v: Number(x.s) })).sort((a, b) => a.x - b.x);
+      const vals = t.filter((x) => inX(x) && isNum(x.s) && (off !== null ? Math.abs(x.y + off - h.y) < 0.35 * sp && !g.some((o) => Math.abs(x.y + off - o.y) < Math.abs(x.y + off - h.y) - 1e-6) : x.y < h.y + 0.35 * sp && x.y > h.y - 0.65 * sp)).map((x) => ({ x: x.x, v: Number(x.s) })).sort((a, b) => a.x - b.x);
       if (h.row === 'dn') { // a diameter is written once for a length of pipe
-        const v = vals.filter((q) => q.v >= 40 && q.v <= 4000); cols.forEach((c, i) => { const b = v.reduce<{ x: number; v: number } | null>((a, q) => (!a || Math.abs(q.x - c.x) < Math.abs(a.x - c.x) ? q : a), null); if (b) points[i].dn = b.v; });
+        // written level with its heading, or below it like the levels
+        const flat = t.filter((x) => inX(x) && isNum(x.s) && Math.abs(x.y - h.y) < 0.12 * sp).map((x) => ({ x: x.x, v: Number(x.s) }));
+        const v = (flat.length ? flat : vals).filter((q) => q.v >= 40 && q.v <= 4000); cols.forEach((c, i) => { const b = v.reduce<{ x: number; v: number } | null>((a, q) => (!a || Math.abs(q.x - c.x) < Math.abs(a.x - c.x) ? q : a), null); if (b) points[i].dn = b.v; });
         continue;
       }
       cols.forEach((c, i) => { const b = vals.reduce<{ x: number; v: number } | null>((a, q) => (Math.abs(q.x - c.x) <= tol && (!a || Math.abs(q.x - c.x) < Math.abs(a.x - c.x)) ? q : a), null); if (b) points[i][h.row as 'il'] = b.v; });
+    }
+    // no row for the diameter: it may be written on the pipe itself ("PIPE INVERT LEVEL Ø600")
+    if (!points.some((p) => p.dn)) {
+      const on = t.filter((x) => x.x > x0 - 2 * sp && x.x < x1 && x.y < ceiling(g, x0, cols[cols.length - 1].x, top, sp) && x.y > low - 3 * sp && /pipe|invert|main|خط|ماسورة/i.test(x.s) && !/valve|chamber|محبس/i.test(x.s)).map((x) => ({ x: x.x, m: /(?:%%c|Ø|ø|Φ|\bDN ?)\s*(\d{2,4})\b/i.exec(x.s) })).filter((q) => q.m && +q.m[1] >= 40 && +q.m[1] <= 4000);
+      if (on.length) cols.forEach((c, i) => { points[i].dn = +on.reduce((a, q) => (Math.abs(q.x - c.x) < Math.abs(a.x - c.x) ? q : a)).m![1]; });
     }
     const ok = points.filter((p) => p.il !== undefined || p.tl !== undefined);
     if (ok.length < 3) continue;
@@ -64,16 +99,50 @@ export function longSections(texts: T[]): LongSection[] {
     // valves written over the profile: with their station, or above the column they stand on
     const near = 1.2 * (Math.max(...run.map((p) => p.ch)) - Math.min(...run.map((p) => p.ch))) / (run.length - 1); // one chamber, written twice
     const items: SectionItem[] = [], from = Math.min(...run.map((p) => p.ch)), to = Math.max(...run.map((p) => p.ch));
+    // sheets stand one above the other: a label belongs to the first table below it
+    const xe = cols[cols.length - 1].x, roof = ceiling(g, x0, xe, top, sp), pitchX = dx[dx.length >> 1];
+    const at = new Map(cols.map((c, i) => [c.ch, points[i]]));
     for (const x of t) {
       const wash = /\b(W\.?V|W\.?O|D\.?V)\b|wash ?-?out|drain valve/i.test(x.s), air = /\bA\.?V\b|air valve|air release/i.test(x.s);
-      if ((!wash && !air) || x.s.length > 60) continue;
-      const m = /(\d+)\+(\d{1,3}(?:\.\d+)?)/.exec(x.s), at = !inX(x) || x.y < low - 3 * sp || x.y > top + 40 * sp ? null : m ? +m[1] * 1000 + +m[2] : cols.reduce((a, c) => (Math.abs(c.x - x.x) < Math.abs(a.x - x.x) ? c : a));
-      const ch = typeof at === 'number' ? at : at && Math.abs(at.x - x.x) <= 3 * dx[dx.length >> 1] ? at.ch : null;
-      if (ch !== null && ch >= from - 1 && ch <= to + 1 && !items.some((q) => Math.abs(q.ch - ch) < near && q.type === (wash ? 'washout' : 'airValve'))) items.push({ ch, type: wash ? 'washout' : 'airValve', label: x.s.replace(/["&;]+/g, ' ').trim() });
+      if ((!wash && !air) || x.s.length > 60 || !inX(x) || x.y < low - 3 * sp || x.y > roof) continue;
+      const b = /\b0-(\d{3})\b/.exec(x.s), m = /(\d+)\+(\d{1,3}(?:\.\d+)?)/.exec(x.s) ?? (b ? [b[0], '0', `-${b[1]}`] : null);
+      let ch: number | null = m ? +m[1] * 1000 + +m[2] : null;
+      if (ch === null) {
+        // the words run along the profile and the valve stands under one end of them: an air valve at the highest station there, a washout at the lowest
+        const len = x.h && !(x.rot && Math.abs(Math.sin((x.rot * Math.PI) / 180)) > 0.5) ? 0.8 * x.h * x.s.length : 0, over = cols.filter((c) => c.x >= x.x - 0.6 * pitchX && c.x <= x.x + len + 0.6 * pitchX && at.get(c.ch)?.il !== undefined || Math.abs(c.x - x.x) <= 0.5 * pitchX);
+        const lev = (c: { ch: number }) => { const p = at.get(c.ch); return p?.il ?? p?.tl ?? NaN; }, known = over.filter((c) => Number.isFinite(lev(c)));
+        if (known.length) ch = known.reduce((a, c) => ((air ? lev(c) > lev(a) : lev(c) < lev(a)) ? c : a)).ch;
+        else { const c = cols.reduce((a, q) => (Math.abs(q.x - x.x) < Math.abs(a.x - x.x) ? q : a)); if (Math.abs(c.x - x.x) <= 3 * pitchX) ch = c.ch; }
+      }
+      const type = wash ? 'washout' as const : 'airValve' as const, dn = /(?:%%c|Ø|ø|\bDN ?|\u00d8)\s*(\d{2,4})/i.exec(x.s);
+      if (ch !== null && ch >= from - 1 && ch <= to + 1 && !items.some((q) => Math.abs(q.ch - ch!) < near && q.type === type)) items.push({ ch, type, label: x.s.replace(/%%c/gi, 'Ø').replace(/["&;]+/g, ' ').trim(), ...(dn ? { dn: +dn[1] } : {}) });
     }
     pieces.push({ points: run.sort((a, b) => a.ch - b.ch), items, sheets: 1 });
   }
-  return joinSheets(pieces);
+  return joinSheets(pieces).map(mendLevels);
+}
+
+const med = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[a.length >> 1]; };
+/** Typing errors in the levels: over one to three stations the cover jumps by metres while the stations before and after
+ *  agree. The row that left its own line is the wrong one; a slip of one digit (673.34 written 683.34) is put right,
+ *  anything else is taken between the neighbours. Every change is reported. */
+export function mendLevels(s: LongSection): LongSection {
+  const P = s.points.map((p) => ({ ...p })), key = (p: SectionPoint) => (p.il !== undefined ? 'il' : 'tl') as 'il' | 'tl', cov = (p: SectionPoint) => (p.gl === undefined ? NaN : p.gl - p[key(p)]!);
+  const fixes: LevelFix[] = [], around = (i: number) => { const v: number[] = []; for (let k = Math.max(0, i - 10); k <= Math.min(P.length - 1, i + 10); k++) { const c = cov(s.points[k]); if (Number.isFinite(c)) v.push(c); } return v.length >= 7 ? med(v) : NaN; };
+  const bad = P.map((p, i) => { const c = cov(p), m = around(i); return Number.isFinite(c) && Number.isFinite(m) && (Math.abs(c - m) > 6 || (c < 0 && Math.abs(c - m) > 3)); });
+  for (let i = 1; i < P.length - 1; i++) {
+    if (!bad[i]) continue;
+    let j = i; while (j + 1 < P.length && bad[j + 1]) j++;
+    if (j - i <= 2 && j + 1 < P.length) for (let k = i; k <= j; k++) {
+      const a = P[i - 1], b = P[j + 1], u = (P[k].ch - a.ch) / (b.ch - a.ch), K = key(P[k]), line = (f: 'il' | 'tl' | 'gl') => (a[f] ?? NaN) + u * ((b[f] ?? NaN) - (a[f] ?? NaN));
+      const dp = Math.abs(P[k][K]! - line(K)), dg = Math.abs(P[k].gl! - line('gl')), f = dp >= dg ? K : 'gl' as const, was = P[k][f]!, want = f === 'gl' ? P[k][K]! + around(k) : P[k].gl! - around(k);
+      if (!Number.isFinite(want) || Math.max(dp, dg) < 3 || Math.min(dp, dg) > 0.5 * Math.max(dp, dg)) continue;
+      const slips = [1, 10, 100].flatMap((d) => Array.from({ length: 9 }, (_, n) => [was + (n + 1) * d, was - (n + 1) * d])).flat().filter((v) => v > 0 && Math.abs(v - want) < 0.75).sort((x, y) => Math.abs(x - want) - Math.abs(y - want));
+      const now = +(slips[0] ?? line(f)).toFixed(3); fixes.push({ ch: P[k].ch, what: f === 'gl' ? 'ground' : 'pipe', was, now, cover: +cov(s.points[k]).toFixed(2) }); P[k][f] = now;
+    }
+    i = j;
+  }
+  return fixes.length ? { ...s, points: P, fixes } : s;
 }
 
 const lvl = (p: SectionPoint) => p.il ?? p.tl!;
@@ -98,7 +167,7 @@ function joinSheets(pieces: LongSection[]): LongSection[] {
       const e = a.points[a.points.length - 1], step = (e.ch - a.points[0].ch) / (a.points.length - 1);
       const m = new Map(a.points.map((q) => [Math.round(q.ch), lvl(q)]));
       const b = out.find((o) => { if (o === a) return false; const s = o.points[0], one = m.get(Math.round(s.ch)); return (s.ch > e.ch && s.ch - e.ch <= 3 * step && Math.abs(lvl(s) - lvl(e)) < 4) || (one !== undefined && s.ch === e.ch && Math.abs(one - lvl(s)) < 0.3); });
-      if (b) { a.points = [...a.points, ...b.points.filter((q) => q.ch > e.ch)]; a.items.push(...b.items); a.sheets += b.sheets; out.splice(out.indexOf(b), 1); again = true; break; }
+      if (b) { a.points = [...a.points, ...b.points.filter((q) => q.ch > e.ch)]; a.items.push(...b.items.filter((i) => !a.items.some((q) => q.type === i.type && Math.abs(q.ch - i.ch) < 1))); a.sheets += b.sheets; out.splice(out.indexOf(b), 1); again = true; break; }
     }
   }
   for (const o of out) o.items.sort((a, b) => a.ch - b.ch);

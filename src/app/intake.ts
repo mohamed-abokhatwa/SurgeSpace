@@ -6,7 +6,7 @@ import type { Network } from '../engine/types';
 import { formatStation, inStations, isStation, parseStation, remark } from './stations';
 import { textFacts } from './textFacts';
 import { longSections } from './longSection';
-import { linkLines, type LinkedLine, type SurveyLine } from './lines';
+import { linkLines, type LineJoin, type LinkedLine, type SurveyLine } from './lines';
 
 export type DocKind = 'pdf' | 'image' | 'sheet' | 'dxf' | 'text';
 export interface TextItem { s: string; x: number; y: number; w: number; h: number }
@@ -20,7 +20,7 @@ export interface IntakeDoc {
   dxf?: DxfSummary;
   text?: string;
 }
-export interface DxfSummary { layers: { name: string; lines: number }[]; blocks: { name: string; count: number; at: [number, number][] }[]; texts: { layer: string; s: string; x: number; y: number }[]; raw: string; /** $INSUNITS from the header (2 feet, 4 mm, 6 m …). */ insunits?: number }
+export interface DxfSummary { layers: { name: string; lines: number }[]; blocks: { name: string; count: number; at: [number, number][] }[]; texts: { layer: string; s: string; x: number; y: number; h?: number; rot?: number }[]; raw: string; /** $INSUNITS from the header (2 feet, 4 mm, 6 m …). */ insunits?: number }
 
 export const EV_TYPES = ['profilePoint', 'reservoir', 'tank', 'pump', 'pumpCurvePoint', 'pipe', 'valve', 'checkValve', 'airValve', 'washout', 'junction', 'design', 'note'] as const;
 export type EvType = (typeof EV_TYPES)[number];
@@ -141,6 +141,9 @@ export async function pageTiles(p: IntakePage): Promise<{ mime: string; data: st
 }
 
 // ── DXF: layers, blocks (symbols) and texts, for the AI to map ───────────────
+/** The words of a CAD text without its formatting codes: fonts, colours, heights, stacked fractions, \\U+0627 letters. */
+export const plainText = (s: string) => s.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/\\S([^;^/#]*)[\^/#]([^;]*);/g, '$1/$2').replace(/\\[ACFHQTWfp][^;\\{}]*;/g, '').replace(/\\P/g, ' ').replace(/\\~/g, ' ').replace(/\\[LlOoKkN]/g, '').replace(/\{|\}/g, '').trim();
+
 export function dxfSummary(text: string): DxfSummary {
   const lines = text.replace(/\r/g, '').split('\n');
   const pairs: [number, string][] = [];
@@ -157,7 +160,7 @@ export function dxfSummary(text: string): DxfSummary {
     const layer = e[8] ?? '0';
     if (v === 'LINE' || v === 'LWPOLYLINE' || v === 'POLYLINE') layers.set(layer, (layers.get(layer) ?? 0) + 1);
     else if (v === 'INSERT') { const nm = e[2] ?? '?'; const a = blocks.get(nm); if (a) a.push([+e[10], +e[20]]); else blocks.set(nm, [[+e[10], +e[20]]]); }
-    else if (v === "TEXT" || v === "MTEXT") texts.push({ layer, s: (e[1] ?? '').replace(/\\P/g, ' ').replace(/\{[^}]*;|}/g, ''), x: +e[10], y: +e[20] });
+    else if (v === "TEXT" || v === "MTEXT") texts.push({ layer, s: plainText(e[1] ?? ''), x: +e[10], y: +e[20], ...(+e[40] > 0 ? { h: +e[40] } : {}), ...(+e[50] ? { rot: +e[50] } : {}) });
   }
   const iu = pairs.findIndex(([c, v]) => c === 9 && v === '$INSUNITS');
   const insunits = iu >= 0 && pairs[iu + 1]?.[0] === 70 ? Number(pairs[iu + 1][1]) : undefined;
@@ -255,12 +258,13 @@ export function sheetEvidence(doc: IntakeDoc): Evidence[] {
 // ── long sections in CAD drawings, by rule ──
 export function sectionEvidence(doc: IntakeDoc): Evidence[] {
   if (!doc.dxf) return [];
-  const base = doc.name.replace(/\.\w+$/, '').replace(/[_&+-]+/g, ' ').replace(/\b(force ?main|forcemain|plan|prof|profile|long|section|drawing|dwg|rev|final|route)\b/gi, ' ').replace(/\s+/g, ' ').trim() || 'Main line';
+  const base = doc.name.replace(/\.\w+$/, '').replace(/[_&+-]+/g, ' ').replace(/\b(force ?main|forcemain|plan|prof|profile|long|section|drawing|dwg|rev|final|route)\b/gi, ' ').replace(/(^|\s)(البيانات|بيانات|الطبوغرافية|طبوغرافية|قطاع|القطاع|طولي|الطولي|مسقط|المسقط|أفقي|الأفقي|مخطط|لخط|خط|رسومات)(?=\s|$)/g, ' ').replace(/(^|\s)(البيانات|بيانات|الطبوغرافية|طبوغرافية|قطاع|القطاع|طولي|الطولي|مسقط|المسقط|أفقي|الأفقي|مخطط|لخط|خط|رسومات)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || 'Main line';
   return longSections(doc.dxf.texts).flatMap((s, k) => {
     const line = k ? `${base} (${k + 1})` : base, src = { doc: doc.id, how: 'cad' as const };
     return [
       ...s.points.map((p): Evidence => ({ id: newId(), type: 'profilePoint', values: { chainage_m: p.ch, level_m: +(p.il ?? p.tl! - (p.dn ?? 0) / 1000).toFixed(3), line, ...(p.dn ? { diameter_mm: p.dn } : {}), ...(p.gl !== undefined ? { ground_m: p.gl } : {}) }, source: src, confidence: 0.9, status: 'proposed' })),
-      ...s.items.map((i): Evidence => ({ id: newId(), type: i.type, label: i.label.slice(0, 60), values: { chainage_m: i.ch, line }, source: src, confidence: 0.8, status: 'proposed' })),
+      ...s.items.map((i): Evidence => ({ id: newId(), type: i.type, label: i.label.slice(0, 60), values: { chainage_m: i.ch, line, ...(i.dn ? { diameter_mm: i.dn } : {}) }, source: src, confidence: 0.8, status: 'proposed' })),
+      ...(s.fixes ?? []).map((f): Evidence => ({ id: newId(), type: 'note', label: `${formatStation(f.ch)}: the ${f.what} level ${f.was} m cannot be right (${f.cover < 0 ? `the pipe would stand ${(-f.cover).toFixed(1)} m above the ground` : `${f.cover.toFixed(1)} m of cover`}); read as ${f.now} m. Check the drawing.`, values: { levelFix: f.ch, line }, source: src, confidence: 0.7, status: 'proposed' })),
     ];
   });
 }
@@ -300,7 +304,7 @@ Record only what the document shows; never invent values. Give every item a conf
 Item types:
 - profilePoint: a point of a long section (chainage_m and level_m; ground_m if shown). Read the chainage/level table under a long section column by column; include every column.
 - reservoir / tank: source or delivery reservoir, sump, tank (level_m, min_level_m, max_level_m, diameter_m, chainage_m).
-- pump: pump station or duty pump (count, duty_flow_lps per pump, duty_head_m, speed_rpm, power_kw, efficiency_pct, standby, inertia_kgm2 = moment of inertia J of pump plus motor; if only GD² is given, J = GD²/4).
+- pump: pump station or duty pump (count = pumps that run, without the standby; duty_flow_lps per pump, duty_head_m, speed_rpm, power_kw, efficiency_pct, standby, inertia_kgm2 = moment of inertia J of pump plus motor; if only GD² is given, J = GD²/4).
 - pumpCurvePoint: a point of ONE pump's head curve at rated speed (flow_lps per pump, head_m; efficiency_pct if shown). For a curve drawn as a graph, read the axis scales and units first, then record 6–10 points along the head curve from shut-off (zero flow) to the end of the curve; convert m³/h to L/s (÷ 3.6) and bar to m (× 10.2). If several impeller diameters are drawn, use the one marked as selected or duty, and say which in the label.
 - pipe: pipe data (diameter_mm, material, class, length_m, from/to chainage).
 - valve: line valve (kind gate|butterfly|globe|ball|prv|psv|fcv, diameter_mm, chainage_m, closure_s).
@@ -382,7 +386,7 @@ function endLevelOf(ev: Evidence[], place: string): Evidence | undefined {
 const SURE = 0.6;
 export function findGaps(ev: Evidence[], prev: Gap[] = [], plan = false): Gap[] {
   const keep = new Map(prev.map((g) => [g.id, g]));
-  const { linked, error: lineError } = surveyLines(ev), many = (linked?.length ?? 0) > 0 && !plan;
+  const { linked, error: lineError, unjoined } = surveyLines(ev, prev), many = (linked?.length ?? 0) > 0 && !plan;
   const out: Gap[] = [];
   const add = (g: Omit<Gap, 'status'>) => out.push({ ...g, status: keep.get(g.id)?.status ?? 'open', answer: keep.get(g.id)?.answer });
   const prof = acc(ev).filter((e) => e.type === 'profilePoint');
@@ -396,6 +400,9 @@ export function findGaps(ev: Evidence[], prev: Gap[] = [], plan = false): Gap[] 
   // a tank without its level, or with one only guessed from a graph, does not answer the question
   const levels = acc(ev).filter((e) => (e.type === 'reservoir' || e.type === 'tank') && Number.isFinite(levelOf(e)) && e.confidence >= SURE);
   if (levels.length < 1) add({ id: 'startLevel', question: pumped ? 'Sump (suction) water level' : 'Upstream reservoir water level', why: 'The fixed head at the start of the line.', unit: 'm', critical: true });
+  if (many) for (const u of unjoined ?? []) add({ id: `join:${u.line}`, question: `Where does the line “${u.line}” leave the line “${u.onto}”?`, why: `Two long sections were read, but not where they join. Give the station on “${u.onto}”, as written on the drawing (22+400).`, unit: 'station', critical: true });
+  for (const g of out) if (g.id.startsWith('join:') && g.status === 'answered') { g.why = `“${g.answer}” is not a station on that line. ${g.why}`; g.status = 'open'; }
+  if (many) for (const g of prev) if (g.id.startsWith('join:') && g.status === 'answered' && !out.some((o) => o.id === g.id)) out.push(g); // the model is built from it
   if (lineError) add({ id: 'lines', question: 'How the lines join', why: lineError, critical: true });
   if (many) {
     const kids = new Set(linked!.map((l) => l.from));
@@ -418,7 +425,7 @@ export const gapValue = (g: Gap | undefined) => (g && g.status !== 'open' ? (g.s
 export interface BuildBasis { /** What the documents say about each other. */ checks?: string[]; curve?: [number, number][]; profile: [number, number][]; startLevel: number; endLevel: number; diameterMm: number; material: string; classM: number; flowLps: number; kind: 'pumped' | 'gravity'; pumps: number; speedRpm: number; dutyHead?: number; closureS: number; airValves: { chainage: number; diameterMm?: number; kind?: string }[]; washouts: number[]; inertia?: number; lines?: LinkedLine[]; endLevels?: Record<string, number>; hwC?: number; wallMm?: number; airValveDn?: number; dutyLps?: number; proposed?: Record<string, number | string>; trace: { what: string; value: string; from: string }[] }
 
 /** The surveyed lines in the evidence, joined end to start. One plain short section stays with the simple builder. */
-export function surveyLines(ev: Evidence[]): { linked?: LinkedLine[]; error?: string; checks: LineCheck[] } {
+export function surveyLines(ev: Evidence[], gaps: Gap[] = []): { linked?: LinkedLine[]; error?: string; checks: LineCheck[]; unjoined?: { line: string; onto: string }[]; tees?: string[] } {
   const checks: LineCheck[] = [], tables = new Set<string>(), firm = new Set<string>();
   const by = new Map<string, SurveyLine>();
   const at = (e: Evidence) => { const k = String(e.values.line ?? ''); return by.get(k) ?? by.set(k, { name: k || 'Start to end', points: [], airValves: [], washouts: [] }).get(k)!; };
@@ -457,12 +464,23 @@ export function surveyLines(ev: Evidence[]): { linked?: LinkedLine[]; error?: st
   }
   lines = lines.filter((l) => kept.includes(l));
   if (!lines.length || (lines.length === 1 && lines[0].points.length <= 40 && !lines[0].points.some((p) => p.dn))) return { checks };
-  try { return { linked: linkLines(lines).lines, checks }; } catch (e) { return { error: (e as Error).message, checks }; }
+  // branches that leave a line on its way: the station, from an answer or from the words of a document
+  const said = acc(ev).filter((e) => e.type === 'junction' && Number.isFinite(Number(e.values.chainage_m)) && (e.values.branch !== undefined || (e.source.doc === 'description' && /branch|tee|take-?off|leaves/i.test(String(e.label ?? ''))))).sort((a, b) => Number(b.values.branch !== undefined) - Number(a.values.branch !== undefined));
+  const main = [...lines].sort((a, b) => b.points[b.points.length - 1].ch - b.points[0].ch - (a.points[a.points.length - 1].ch - a.points[0].ch))[0];
+  const joins: LineJoin[] = lines.filter((l) => l !== main).map((l) => {
+    const a = parseStation(gapValue(gaps.find((g) => g.id === `join:${l.name}`)), true), e = said.find((x) => samePlace(l.name, String(x.values.branch ?? x.label)) || samePlace(String(x.values.branch ?? x.label), l.name)) ?? (lines.length === 2 ? said[0] : undefined);
+    return { line: l.name, ch: a ?? (e ? Number(e.values.chainage_m) : undefined) };
+  });
+  try {
+    const r = linkLines(lines, joins), open = new Set(r.unjoined?.map((u) => u.line));
+    const tees = r.unjoined ? joins.filter((j) => j.ch !== undefined && !open.has(j.line)).map((j) => { const c = lines.find((l) => l.name === j.line)!.points[0], m = main.points.reduce((x, y) => (Math.abs(y.ch - j.ch!) < Math.abs(x.ch - j.ch!) ? y : x)); return `${j.line} leaves ${main.name} at ${formatStation(j.ch!)}: pipe levels ${m.z.toFixed(2)} m and ${c.z.toFixed(2)} m${Math.abs(m.z - c.z) > 5 ? ', which differ by more than a branch can: check the station' : ''}.`; }) : undefined;
+    return { linked: r.lines, checks, ...(r.unjoined?.length ? { unjoined: r.unjoined } : {}), ...(tees?.length ? { tees } : {}) };
+  } catch (e) { return { error: (e as Error).message, checks }; }
 }
 
 export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name: string }[]): BuildBasis {
   const trace: BuildBasis['trace'] = [];
-  const name = (e: Evidence) => `${docs.find((d) => d.id === e.source.doc)?.name ?? 'document'}${e.source.page ? `, page ${e.source.page}` : ''}${e.source.cell ? `, ${e.source.cell}` : ''}`;
+  const name = (e: Evidence) => `${docs.find((d) => d.id === e.source.doc)?.name ?? (e.source.doc === 'description' ? 'your description' : 'document')}${e.source.page ? `, page ${e.source.page}` : ''}${e.source.cell ? `, ${e.source.cell}` : ''}`;
   const pick = <T,>(what: string, t: EvType, keys: string[], gapId: string, conv: (v: number | string, key: string) => T, fallback: T, unit = ''): T => {
     for (const e of acc(ev)) if (e.type === t) for (const k of keys) if (e.values[k] !== undefined && e.values[k] !== '') { const v = conv(e.values[k], k); trace.push({ what, value: `${v}${unit}`, from: name(e) }); return v; }
     const g = gaps.find((x) => x.id === gapId), v = gapValue(g);
@@ -476,13 +494,14 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
   for (const p of prof) if (!profile.length || p[0] - profile[profile.length - 1][0] > 0.5) profile.push(p);
   if (profile.length) { const src = acc(ev).find((e) => e.type === 'profilePoint')!; trace.push({ what: 'Long section', value: `${profile.length} points, CH ${profile[0][0]}–${profile[profile.length - 1][0]} m`, from: name(src) }); }
   const pumped = acc(ev).some((e) => e.type === 'pump' || e.type === 'pumpCurvePoint');
-  const { linked, checks } = surveyLines(ev);
+  const { linked, checks, tees = [] } = surveyLines(ev, gaps), slips = acc(ev).filter((e) => e.type === 'note' && e.values.levelFix !== undefined).map((e) => e.label ?? '');
   const levels = acc(ev).filter((e) => (e.type === 'reservoir' || e.type === 'tank') && Number.isFinite(levelOf(e)) && e.confidence >= SURE && !(linked && linked.length > 1 && linked.some((l) => samePlace(l.to, String(e.values.name ?? e.values.line ?? e.label ?? '')))));
   const lv = (e: Evidence) => N(e.values.level_m ?? e.values.max_level_m ?? e.values.min_level_m);
   // the source is the one nearest the start of the line (by chainage, else the lowest when pumped / highest by gravity)
   const byCh = levels.filter((e) => Number.isFinite(N(e.values.chainage_m))).sort((a, b) => N(a.values.chainage_m) - N(b.values.chainage_m));
-  const start = byCh[0] ?? [...levels].sort((a, b) => (pumped ? lv(a) - lv(b) : lv(b) - lv(a)))[0];
-  const end = byCh.length > 1 ? byCh[byCh.length - 1] : levels.find((e) => e !== start);
+  // the suction side, when a document calls it so; else by place on the line; else by height
+  const start = levels.find((e) => /suction|sump|wet ?well|source|شفط|سحب/i.test(String(e.values.name ?? e.label ?? ''))) ?? byCh[0] ?? [...levels].sort((a, b) => (pumped ? lv(a) - lv(b) : lv(b) - lv(a)))[0];
+  const end = byCh.length > 1 && byCh[byCh.length - 1] !== start ? byCh[byCh.length - 1] : levels.find((e) => e !== start);
   let startLevel: number, endLevel: number;
   if (start) { startLevel = lv(start); trace.push({ what: 'Start water level', value: `${startLevel} m`, from: name(start) }); } else { const g = gaps.find((x) => x.id === 'startLevel'); const v = gapValue(g); startLevel = Number(v ?? (profile[0]?.[1] ?? 0) + (pumped ? 2 : 10)); trace.push({ what: 'Start water level', value: `${startLevel} m`, from: v !== undefined ? 'entered by the engineer' : 'assumed (default)' }); }
   if (end) { endLevel = lv(end); trace.push({ what: 'End water level', value: `${endLevel} m`, from: name(end) }); } else { const g = gaps.find((x) => x.id === 'endLevel'); const v = gapValue(g); endLevel = Number(v ?? (profile[profile.length - 1]?.[1] ?? 0) + 2); trace.push({ what: 'End water level', value: `${endLevel} m`, from: v !== undefined ? 'entered by the engineer' : 'assumed (default)' }); }
@@ -559,7 +578,7 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
   // the tank may be described in a calculation sheet and in a report: the first fills in, the second completes it
   const proposed = props.length ? { ...Object.assign({}, ...[...props].reverse().map((p) => p.values)) as Record<string, number | string>, from: [...new Set(props.map(name))].join(' and ') } : undefined;
   const tankSays = props.length ? tankChecks(props.map((p) => ({ from: name(p), v: p.values }))) : [];
-  return { lines: linked, checks: checks.length || tankSays.length ? [...checks.map(lineCheckText), ...tankSays] : undefined, endLevels, hwC, wallMm, airValveDn, dutyLps: Number.isFinite(qd) ? qd : undefined, proposed, curve, profile, startLevel, endLevel, diameterMm, material, classM, flowLps, kind: pumped ? 'pumped' : 'gravity', pumps, speedRpm, dutyHead, inertia, closureS, airValves, washouts, trace };
+  return { lines: linked, checks: checks.length || tankSays.length || slips.length || tees.length ? [...checks.map(lineCheckText), ...tees, ...slips, ...tankSays] : undefined, endLevels, hwC, wallMm, airValveDn, dutyLps: Number.isFinite(qd) ? qd : undefined, proposed, curve, profile, startLevel, endLevel, diameterMm, material, classM, flowLps, kind: pumped ? 'pumped' : 'gravity', pumps, speedRpm, dutyHead, inertia, closureS, airValves, washouts, trace };
 }
 
 /** Pump head curve through the points read (L/s, m): least-squares quadratic h = a + b·q + c·q², evaluated at
@@ -697,8 +716,8 @@ export async function verifyModel(net: Network, b: BuildBasis): Promise<VerifyIt
   const dq = (q - b.flowLps) / b.flowLps;
   if (b.lines && b.kind === 'pumped') {
     // the pumps find their own point on the system curve: what matters is that they may run there
-    const each = q / Math.max(1, net.pumps.length), qm = b.curve?.[b.curve.length - 1]?.[0];
-    out.push({ what: 'Flow of the pumps', ok: !(qm && each > qm), detail: `${(q * 3.6).toFixed(1)} m³/h in the model (rated ${(b.flowLps * 3.6).toFixed(0)} m³/h)${qm && each > qm ? `: more than the largest flow on the pump curve (${(qm * 3.6).toFixed(1)} m³/h); the pump would run outside its range` : ''}` });
+    const each = q / Math.max(1, net.pumps.length), end = net.pumps[0]?.curve[net.pumps[0].curve.length - 1]?.[0], qm = end ? end * 1000 : undefined, tanks = net.nodes.filter((n) => n.kind === 'reservoir').length - 1;
+    out.push({ what: 'Flow of the pumps', ok: !(qm && each > 1.02 * qm), detail: `${(q * 3.6).toFixed(1)} m³/h in the model (rated ${(b.flowLps * 3.6).toFixed(0)} m³/h)${qm && each > 1.02 * qm ? `: more than the largest flow on the pump curve (${(qm * 3.6).toFixed(1)} m³/h); the pump would run outside its range${tanks > 1 ? ' with every tank open: the study serves one tank at a time where that is the only way they can run' : ''}` : ''}` });
     let pmin = Infinity, at = '';
     for (const p of net.pipes) { const h1 = st.heads.get(p.from)!, h2 = st.heads.get(p.to)!; if (p.from === 'SUMP') continue; for (const k of [...(p.profile ?? [])]) { const v = h1 + ((h2 - h1) * k.s) / p.length - k.z; if (v < pmin) { pmin = v; at = `${p.id} at ${k.s.toFixed(0)} m`; } } }
     out.push({ what: 'Pressure before the event stays positive', ok: pmin > 0, detail: `lowest ${pmin.toFixed(1)} m in ${at}` });

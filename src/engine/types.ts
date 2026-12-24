@@ -119,6 +119,8 @@ export interface AirValve {
   /** Manufacturer curves: [pressure difference kPa, free air flow Nm³/h], inflow and outflow. */
   inCurve?: [number, number][];
   outCurve?: [number, number][];
+  /** Anti-slam valve given by curves: above the switching overpressure (`switchHead`) air leaves by this curve. */
+  slamCurve?: [number, number][];
   /** Treat as junction: the valve is kept in the model but ignored in the run, so results with and
    *  without it can be compared without deleting its settings. */
   treatAsJunction?: boolean;

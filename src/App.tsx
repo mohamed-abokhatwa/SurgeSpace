@@ -14,7 +14,7 @@ import type { StudyState } from './ui/ProtectView';
 import type { CaseRun } from './ui/StandardCases';
 import { DEFAULT_RATES, type Rates } from './app/autopilot/rates';
 import type { ProtectionOption } from './app/autopilot/protect';
-import type { Scenario, ScenarioResult } from './app/autopilot/scenarios';
+import { scenarioNet, type Scenario, type ScenarioResult } from './app/autopilot/scenarios';
 import type { Diagnosis } from './app/diagnose';
 import type { WhatIfRun } from './ui/WhatIf';
 import { countAssumed, settle } from './app/guess';
@@ -493,6 +493,8 @@ export default function App() {
     } catch (e) { if ((e as Error).message !== 'Cancelled') setToast([(e as Error).message]); } finally { setCasesMsg(null); }
   };
   const openCase = (sc: Scenario) => {
+    // a case with a branch shut is another model: it opens beside this one, which stays whole
+    if (sc.shut?.length) { const p = addCase(net, sc.name); setProject({ ...p, ...scenarioNet(net, sc), cases: p.cases, activeCase: p.activeCase } as Network, `Case: ${sc.name}`); void run(undefined, false, true); return; }
     setNet((n) => ({ ...n, event: sc.events[0] ?? { kind: 'none', targets: [], start: 1 }, extraEvents: sc.events.length > 1 ? sc.events.slice(1) : undefined, pumps: sc.pumpsOn ? n.pumps.map((p) => ({ ...p, on: sc.pumpsOn!.includes(p.id) })) : n.pumps, settings: { ...n.settings, duration: Math.max(n.settings.duration, sc.duration) } }), `Case: ${sc.name}`);
     void run(undefined, false, true);
   };

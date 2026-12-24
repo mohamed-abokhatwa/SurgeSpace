@@ -1,5 +1,6 @@
 import type { JobRequest } from '../jobs';
 import type { Network } from '../engine/types';
+import type { ClosingResult } from '../app/closing';
 import type { Branch, ProtectionOption, ProtectionStudy, Rates } from '../app/autopilot/protect';
 import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 
@@ -117,13 +118,20 @@ export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number,
 export async function runStudy(net: Network, o: { rates?: Partial<Rates>; scenarios?: Scenario[]; onMessage?: (m: string) => void; onBase?: (scenarios: Scenario[], base: ScenarioResult[]) => void; onOption?: (p: ProtectionOption) => void } = {}): Promise<{ scenarios: Scenario[]; study: ProtectionStudy }> {
   const log: string[] = [];
   const say = (m: string, d?: { option?: ProtectionOption }) => { if (d?.option) o.onOption?.(d.option); if (m) { log.push(m); o.onMessage?.(m); } };
-  const scenarios = o.scenarios ?? (await import('../app/autopilot/scenarios')).standardScenarios(net);
+  const told: string[] = [];
+  let scenarios = o.scenarios ?? (await import('../app/autopilot/scenarios')).standardScenarios(net, told);
+  for (const t of told) say(t);
   const b = await call<{ base: ScenarioResult[]; branches: Branch[] }>({ type: 'studyBase', net, scenarios }, say);
+  scenarios = (await import('../app/autopilot/protect')).flagGoverning(scenarios, b.base);
   o.onBase?.(scenarios, b.base);
   const parts = await callParallel<{ options: ProtectionOption[] }>(b.branches.map((branch) => ({ type: 'studyBranch' as const, net, scenarios, base: b.base, branch, rates: o.rates })), undefined, (_k, m, d) => say(m, d));
   const bad = parts.find((p): p is Error => p instanceof Error);
   if (bad && parts.every((p) => p instanceof Error)) throw bad;
   const options = parts.flatMap((p) => (p instanceof Error ? [] : p.options));
   const f = await call<{ study: ProtectionStudy }>({ type: 'studyFinish', net, scenarios, base: b.base, options, rates: o.rates }, say);
-  return { scenarios, study: { ...f.study, log } };
+  // the operating limit that goes with the design: how fast the inlet valve of each tank may close
+  const { closingEnds, CLOSING_LAWS } = await import('../app/closing'), bare = f.study.best?.net ?? net;
+  const jobs = closingEnds(bare).flatMap((e) => CLOSING_LAWS.map((law) => ({ type: 'closing' as const, net: bare, tank: e.tank, shut: e.shut, law })));
+  const closing = jobs.length ? (await callParallel<{ closing: ClosingResult | null }>(jobs, undefined, (_k, m, d) => say(m, d))).flatMap((r) => (r instanceof Error || !r.closing ? [] : [r.closing])) : [];
+  return { scenarios, study: { ...f.study, ...(closing.length ? { closing } : {}), ...(told.length ? { told } : {}), log } };
 }

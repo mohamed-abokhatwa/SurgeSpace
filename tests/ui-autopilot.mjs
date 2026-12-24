@@ -101,7 +101,9 @@ try {
   const verdict = await p.locator('.ap-verdict h2').textContent();
   t('the protection is recommended and passes every case', /vessel/i.test(verdict) && (await p.locator('.ap-verdict .pill.good').first().textContent()).match(/(\d+) \/ \1/), verdict);
   t('cases compared without and with the recommendation', await p.locator('.ap-tbl').first().locator('tbody tr').count() >= 4 && await p.locator('.ap-tbl').first().locator('.fail').count() > 0);
-  t('options compared with their costs', await p.locator('.ap-tbl').nth(1).locator('tbody tr').count() >= 3);
+  const tableOf = (title) => p.locator('.ap-result section', { hasText: title }).first().locator('.ap-tbl');
+  t('options compared with their costs', await tableOf('Options compared').locator('tbody tr').count() >= 3);
+  t('the shortest safe closing time of the tank inlet valve is given', /\d+ s/.test(await tableOf('How fast the tank inlet valves may close').locator('tbody tr').first().innerText()));
   t('questions and assumptions listed', (await p.locator('.ap-assume').first().textContent()).includes('asked'));
 
   await p.getByRole('tab', { name: 'Report' }).click();

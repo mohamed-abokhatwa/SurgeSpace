@@ -127,6 +127,7 @@ export interface AirValveModel {
   switchP: number; // overpressure (Pa) where a three-stage valve changes to its small orifice
   inCurve?: [number, number][];
   outCurve?: [number, number][];
+  slamCurve?: [number, number][];
 }
 
 export function airValveModel(a: AirValve): AirValveModel {
@@ -141,6 +142,7 @@ export function airValveModel(a: AirValve): AirValveModel {
     switchP: RHO * G * (a.switchHead ?? 0.3),
     inCurve: a.inCurve,
     outCurve: a.outCurve,
+    slamCurve: a.slamCurve,
   };
 }
 
@@ -152,7 +154,7 @@ export function airValveMassRate(m: AirValveModel, p: number, airMass: number): 
     return orificeMassFlow(m.cdAin, pa, p);
   }
   if (airMass <= 0) return 0;
-  if (m.type === 'curve') return -curveMassFlow(m.outCurve, (p - pa) / 1000);
+  if (m.type === 'curve') return -curveMassFlow(m.slamCurve && p - pa > m.switchP ? m.slamCurve : m.outCurve, (p - pa) / 1000);
   let cdA: number;
   if (m.type === 'threeStage') cdA = p - pa > m.switchP ? m.cdAsmall : m.cdAout;
   else if (m.type === 'releaseOnly') cdA = m.cdAsmall;
@@ -194,11 +196,13 @@ export function savOpening(s: { openTime: number; holdTime: number; closeTime: n
 
 /** Bracketed safeguarded Newton for a decreasing function f on [lo, hi]. Returns the root (or the bound). */
 export function solveDecreasing(f: (x: number) => number, lo: number, hi: number, guess: number): number {
-  let flo = f(lo);
-  if (flo <= 0) return lo;
-  const fhi = f(hi);
-  if (fhi >= 0) return hi;
-  let x = guess > lo && guess < hi ? guess : (lo + hi) / 2;
+  let x = guess > lo && guess < hi ? guess : (lo + hi) / 2, flo = 1;
+  // the answer is nearly always close to the guess: bracket it from there outwards, and only then try the far ends
+  const f0 = f(x); if (Math.abs(f0) < 1e-11) return x;
+  const L = lo, H = hi; let w = 1e-3 * Math.max(1, Math.abs(x)), closed = false;
+  for (let k = 0; k < 9 && !closed; k++, w *= 6) { const y = f0 > 0 ? Math.min(x + w, H) : Math.max(x - w, L), fy = f(y); if (f0 > 0) { if (fy <= 0) { hi = y; closed = true; } else { lo = y; if (y >= H) return H; } } else if (fy >= 0) { lo = y; closed = true; } else { hi = y; if (y <= L) return L; } }
+  if (closed) { if (f0 > 0) lo = Math.max(lo, x); else hi = Math.min(hi, x); if (!(x > lo && x < hi)) x = (lo + hi) / 2; }
+  else { if (f(lo) <= 0) return lo; if (f(hi) >= 0) return hi; if (!(x > lo && x < hi)) x = (lo + hi) / 2; }
   for (let k = 0; k < 80; k++) {
     const fx = f(x);
     if (Math.abs(fx) < 1e-11) break;
@@ -221,7 +225,7 @@ export const VALVE_CURVES: Record<'gate' | 'globe' | 'ball' | 'butterfly' | 'nee
   gate: [0, 0.0167, 0.0313, 0.0556, 0.1, 0.17, 0.333, 0.625, 1.25, 2.5, 5].map((v) => Math.sqrt(v / 5)),
   globe: [0, 0.12, 0.22, 0.33, 0.43, 0.53, 0.63, 0.73, 0.82, 0.91, 1],
   ball: [0, 0.01, 0.03, 0.06, 0.11, 0.18, 0.28, 0.42, 0.6, 0.8, 1],
-  butterfly: [0, 0.01, 0.04, 0.09, 0.16, 0.26, 0.4, 0.57, 0.75, 0.92, 1],
+  butterfly: [0, 0.018, 0.05, 0.1, 0.17, 0.26, 0.4, 0.57, 0.75, 0.92, 1],
   needle: [0, 0.12, 0.24, 0.35, 0.46, 0.56, 0.66, 0.75, 0.84, 0.92, 1],
 };
 

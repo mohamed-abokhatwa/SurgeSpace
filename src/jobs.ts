@@ -3,7 +3,8 @@ import { designChecks, sizeVessel, suggestAirValves, uncertainty } from './engin
 import { solveSteady } from './engine/steady';
 import { runSettled } from './engine/transient';
 import { runChecked } from './engine/accuracy';
-import type { Network } from './engine/types';
+import type { Network, ValveLaw } from './engine/types';
+import { shortestClosing } from './app/closing';
 import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
 import { calibrate, type CalParam } from './app/calibrate';
@@ -26,6 +27,7 @@ export type JobRequest =
   | { id: number; type: 'scenario'; net: Network; scenario: Scenario }
   | { id: number; type: 'studyBase'; net: Network; scenarios: Scenario[] }
   | { id: number; type: 'studyBranch'; net: Network; scenarios: Scenario[]; base: ScenarioResult[]; branch: Branch; rates?: Partial<Rates> }
+  | { id: number; type: 'closing'; net: Network; tank: string; shut: string[]; law: ValveLaw }
   | { id: number; type: 'studyFinish'; net: Network; scenarios: Scenario[]; base: ScenarioResult[]; options: ProtectionOption[]; rates?: Partial<Rates> }
   | { id: number; type: 'optimise'; net: Network; vars?: OptVar[]; generations?: number; population?: number; pipes?: 'class' | 'diameter' };
 
@@ -72,6 +74,8 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'done', options: studyBranch(req.net, req.scenarios, req.base, req.branch, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }), onOption: (o) => post({ id: req.id, type: 'progress', message: '', data: { option: o } }) }) });
     } else if (req.type === 'studyFinish') {
       post({ id: req.id, type: 'done', study: studyFinish(req.net, req.scenarios, req.base, req.options, { rates: req.rates, onProgress: (m) => post({ id: req.id, type: 'progress', message: m }), onOption: (o) => post({ id: req.id, type: 'progress', message: '', data: { option: o } }) }) });
+    } else if (req.type === 'closing') {
+      post({ id: req.id, type: 'done', closing: shortestClosing(req.net, req.tank, req.shut, req.law, (m) => post({ id: req.id, type: 'progress', message: m })) });
     } else if (req.type === 'airValves') {
       const base = runSettled(req.net, { envelopeOnly: true });
       post({ id: req.id, type: 'done', airValves: suggestAirValves(req.net, base, (m) => post({ id: req.id, type: 'progress', message: m })) });

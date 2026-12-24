@@ -14,17 +14,21 @@ export function autopilotProject(base: Network, scenarios: Scenario[], study: Pr
   const forCase = (sc: Scenario) => scenarioNet(design, best?.events?.[sc.id] ? { ...sc, events: best.events[sc.id] } : sc);
   const gov = scenarios.find((s) => s.governing) ?? scenarios[0];
   const label = best && best.id !== 'none' ? 'Recommended' : 'As built';
-  const root = gov ? forCase(gov) : design;
+  // cases that serve one tank at a time leave a branch out: the whole network then heads the list, and every case differs from it
+  const part = scenarios.some((s) => s.shut?.length), whole: Network = { ...design, event: gov?.events[0] ?? design.event, extraEvents: gov && gov.events.length > 1 ? gov.events.slice(1) : undefined };
+  const root = part ? whole : gov ? forCase(gov) : design;
   const rootId = 'ap-root';
   const rootModel = { ...strip(root), name };
-  const cases: ModelCase[] = [{ id: rootId, name: `${label} · ${gov?.name ?? 'operation'}`, notes: best ? `${best.name}. ${best.description}` : undefined, model: rootModel }];
-  scenarios.filter((s) => s !== gov).forEach((sc, i) => {
+  const cases: ModelCase[] = [{ id: rootId, name: part ? `${label} · whole network` : `${label} · ${gov?.name ?? 'operation'}`, notes: best ? `${best.name}. ${best.description}` : undefined, model: rootModel }];
+  let active = rootId, shown = rootModel;
+  scenarios.filter((s) => part || s !== gov).forEach((sc, i) => {
     const m = { ...strip(forCase(sc)), name };
     cases.push({ id: `ap-${i}`, name: `${label} · ${sc.name}`, notes: sc.why, parent: rootId, diff: diffModel(rootModel, m), model: m });
+    if (part && sc === gov) { active = `ap-${i}`; shown = m; }
   });
   if (best && best.id !== 'none' && gov) {
     const m = { ...strip(scenarioNet(base, gov)), name };
     cases.push({ id: 'ap-bare', name: `Without new protection · ${gov.name}`, notes: 'The system as described, for comparison.', model: m });
   }
-  return { ...structuredClone(rootModel), cases, activeCase: rootId } as Network;
+  return { ...structuredClone(shown), cases, activeCase: active } as Network;
 }

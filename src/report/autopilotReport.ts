@@ -4,6 +4,7 @@
 import type { Network } from '../engine/types';
 import { dipRows } from '../engine/dipping';
 import { solveSteady } from '../engine/steady';
+import { closingRows } from '../app/closing';
 import { studyQuality } from '../app/autopilot/quality';
 import type { AutopilotState } from '../app/autopilot/pipeline';
 import type { ProtectionOption } from '../app/autopilot/protect';
@@ -32,11 +33,14 @@ const AR: Record<string, string> = {
   'Description': 'الوصف', 'Operations': 'التشغيل', 'Language': 'اللغة', 'Type of system': 'نوع المنظومة', 'Results with the recommended protection': 'النتائج مع الحماية الموصى بها',
   'Costs are indicative, from the unit rates of the study; replace them with quotations.': 'التكاليف تقديرية من أسعار الوحدات في الدراسة؛ استبدلها بعروض أسعار.',
   'The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.': 'فُحصت التوصية مقابل سرعة موجة ±١٠٪ وزمن شوط ±٢٠٪ وعزم قصور ±١٥٪ ونصف خطوة زمنية عند تكون البخار.',
+  'How fast the tank inlet valves may close': 'أسرع زمن آمن لإغلاق محابس مداخل الخزانات', 'With the pumps running and one tank served, on the recommended design. The slower of the two valve characteristics counts.': 'والمضخات تعمل وخزان واحد يستقبل الماء، على التصميم الموصى به. يُعتمد الزمن الأبطأ من خاصيتي المحبس.',
+  'Tank': 'الخزان', 'Shortest safe time': 'أقصر زمن آمن', 'Twice as slow': 'بضعف الزمن', 'By valve type': 'حسب نوع المحبس', 'butterfly': 'فراشة', 'gate': 'سكينة', 'none': 'لا يوجد',
   'Model': 'النموذج', 'nodes': 'عقدة', 'pipes': 'أنبوب', 'pumps': 'مضخة', 'agree': 'مطابق', 'differ': 'مختلف', 'low': 'منخفضة', 'medium': 'متوسطة', 'high': 'عالية',
   pumped: 'خط ضخ', gravity: 'خط بالجاذبية', network: 'شبكة', hydro: 'محطة كهرومائية', mixed: 'منظومة مختلطة',
 };
 const AR_RE: [RegExp, string][] = [
   [/^Power failure, all running pumps/, 'انقطاع الكهرباء، جميع المضخات العاملة'], [/^Power failure, one pump running/, 'انقطاع الكهرباء، مضخة واحدة عاملة'],
+  [/^Power failure, delivery to (.+) only/, 'انقطاع الكهرباء، الضخ إلى $1 فقط'],
   [/^Controlled stop in (\d+) s/, 'إيقاف متحكم به خلال $1 ث'], [/^Start of an additional pump/, 'تشغيل مضخة إضافية'], [/^Pump start/, 'تشغيل المضخة'],
   [/^Closure of (\S+) in (\d+) s/, 'إغلاق $1 خلال $2 ث'], [/^Opening of (\S+) in (\d+) s/, 'فتح $1 خلال $2 ث'], [/^Load rejection of (\S+)/, 'فصل الحمل عن $1'],
   [/ \(as modelled\)/, ' (كما في النموذج)'], [/^As modelled/, 'كما في النموذج'], [/ \(station (\S+)\)/, ' (محطة $1)'],
@@ -131,7 +135,7 @@ ${asm.length ? table(['Assumption', 'Value', 'Why', 'Confidence'], asm) : `<p>${
 <h2>${T('5. The model and its checks against the documents')}</h2>
 ${S.built ? `<p>${T('Model')}: ${S.built.net.nodes.length} ${T('nodes')}, ${S.built.net.pipes.length} ${T('pipes')}, ${S.built.net.pumps.length} ${T('pumps')}.</p>${verify.length ? table(['Check', 'Result', 'Value'], verify) : ''}${S.built.basis.checks?.length ? `<h3>${T('Documents compared with each other')}</h3><ul>${S.built.basis.checks.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}` : ''}
 <h2>${T('6. Surge cases (without new protection)')}</h2>
-${cases.length ? table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], cases) : ''}
+${cases.length ? table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], cases) : ''}${(st?.told ?? []).map((t) => `<p class="muted">${esc(t)}</p>`).join('')}
 <h2>${T('7. Protection options compared')}</h2>
 ${opts.length ? table(['Option', 'What it adds', 'Cost', 'Passes every case', 'Margin'], opts) : ''}
 <p class="muted">${T('Costs are indicative, from the unit rates of the study; replace them with quotations.')}</p>
@@ -142,6 +146,7 @@ ${table(['Item', 'Qty', 'Cost'], best.items.map((i) => [esc(N(i.what)), esc(N(i.
 ${table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], after)}
 ${st?.robustness ? `<p>${T('The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.')} <b>${T(st.robustness.pass ? 'holds' : 'allow a margin')}</b>.</p>` : ''}`
     : `<p>${T(st?.base.every((r) => r.pass) ? 'Every case passes with the model as it is.' : 'No option passes every case on its own; the engineer must decide. The best compromise is listed first.')}</p>`}
+${st?.closing?.length ? `<h3>${T('How fast the tank inlet valves may close')}</h3><p>${T('With the pumps running and one tank served, on the recommended design. The slower of the two valve characteristics counts.')}</p>${table(['Tank', 'Shortest safe time', 'Highest pressure (m)', 'Twice as slow', 'By valve type'], closingRows(st.closing).map((r) => [`${esc(r.tank)} (DN${Math.round(r.diameter * 1000)})`, r.time === null ? `${T('none')}${r.why ? `: ${esc(r.why)}` : ''}` : `<b>${r.time} s</b>`, r.maxP.toFixed(1), r.longer ? `${r.longer.maxP.toFixed(1)} m (${r.longer.time} s)` : '–', r.by.map((b) => `${T(b.law)} ${b.time === null ? '–' : `${b.time} s`}`).join(' · ')]))}` : ''}
 ${st && studyQuality(st).length ? `<h3>${T('Checks of the calculation')}</h3>${table(['Check', 'Result', 'Value'], studyQuality(st).map((q) => [esc(T(q.what)), `<span class="${q.ok ? 'pass' : 'fail'}">${T(q.ok ? 'pass' : 'fail')}</span>`, esc(q.detail)]))}` : ''}
 ${detailed ? `<section class="appendix"><h2>${T('Appendix: detailed report of the recommended design (governing case)')}</h2>${detailed}</section>` : ''}
 <p class="foot">SurgeSpace ${esc(o.version)} · Autopilot · ${date}</p>

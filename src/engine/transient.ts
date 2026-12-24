@@ -877,7 +877,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     // flow into the vessel that balances the node head with the vessel water head, the connection loss and the
     // inertia of the water in the connection pipe (trapezoidal gas-volume update over the step)
     const gasAfter = (Qs: number) => Math.min(Math.max(vs.Vg - (dt * (Qs + vs.Qs)) / 2, 1e-6), vs.VgMax);
-    const f = (Qs: number) => H - vesselHead(vs, gasAfter(Qs)) - (Qs >= 0 ? vs.rin : vs.rout) * Qs * Math.abs(Qs) - (vs.inert * (Qs - vs.Qs)) / dt;
+    const q0 = 0.005 * vs.Ac; // below 5 mm/s the loss is taken linear: a square law has no slope at rest, and the solver would crawl
+    const f = (Qs: number) => H - vesselHead(vs, gasAfter(Qs)) - (Qs >= 0 ? vs.rin : vs.rout) * Qs * Math.max(Math.abs(Qs), q0) - (vs.inert * (Qs - vs.Qs)) / dt;
     let lo = -50, hi = 50;
     // outflow cannot take more water than is left above the dip tube / bottom
     const qMinEmpty = (-2 * (vs.VgMax - vs.Vg)) / dt - vs.Qs;
@@ -1136,7 +1137,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         if (norm < 1e-9) break;
         const J = Array.from({ length: nv }, () => new Array(nv).fill(0));
         for (let k = 0; k < nv; k++) {
-          const h = 1e-6 * Math.max(1, Math.abs(x[k]));
+          const h = k < free.length ? 2e-6 : 1e-6 * Math.max(1, Math.abs(x[k])); // heads: finely, a tank nearly at rest answers sharply
           const xp = x.slice();
           xp[k] += h;
           const rp = resid(xp);

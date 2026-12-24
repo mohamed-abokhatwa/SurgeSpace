@@ -3,16 +3,19 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { conflicts } from '../src/app/autopilot/pipeline';
+import { briefByRules, conflicts } from '../src/app/autopilot/pipeline';
+import { scenarioNet, standardScenarios } from '../src/app/autopilot/scenarios';
 import { typicalWall, PIPE_MATERIALS } from '../src/app/catalogues';
+import { closingEnds, withInletValve } from '../src/app/closing';
 import { readDwg } from '../src/app/dwg';
-import { buildBasis, buildFromBasis, dxfSummary, findGaps, ruleEvidence, surveyLines, type Evidence, type IntakeDoc } from '../src/app/intake';
+import { buildBasis, buildFromBasis, dxfSummary, findGaps, plainText, ruleEvidence, surveyLines, type Evidence, type IntakeDoc } from '../src/app/intake';
 import { longSections } from '../src/app/longSection';
 import { importModelDb } from '../src/app/modelDb';
 import { readRows } from '../src/app/section';
 import { isStation, parseStation, remark } from '../src/app/stations';
 import { textFacts } from '../src/app/textFacts';
 import { solveSteady } from '../src/engine/steady';
+import { defaultSettings } from '../src/engine/types';
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info: unknown = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info !== '' ? ` (${typeof info === 'string' ? info : JSON.stringify(info)})` : ''}`); ok ? pass++ : fail++; };
@@ -66,6 +69,66 @@ const drawn = (y0: number, from: number, n: number, z: (ch: number) => number, d
   t('a drawing of a line that a table already gives checks it, and says where they differ', both.linked?.length === 3 && both.checks.length === 1 && both.checks[0].stations - both.checks[0].agree === 1 && both.checks[0].worst.ch === 1500, both.checks);
 }
 
+// ── drawings as consultants really draw them ──
+{
+  // headings set by hand a little apart, names on the profile lines, the size on the pipe, stations before zero, valve words beside the chamber
+  const row = (y0: number, chs: number[], z: (ch: number) => number) => {
+    const o = [T('ACCU. DISTANCE', 0.3, y0 + 0), T('GROUND LEVEL ', 0, y0 - 25), T('PIPE INVERT LEVEL', 0.2, y0 - 51), T('DEPTH OF BEDDING', -0.1, y0 - 76), T('PIPE INVERT LEVEL %%C600', 300, y0 + 60), T('GROUND LEVEL', 320, y0 + 100), T('DEPTH IN METER', 60, y0 + 18)];
+    chs.forEach((ch, i) => { const x = 90 + i * 50; o.push(T(ch < 0 ? `0-${String(-ch).padStart(3, '0')}` : `${Math.floor(ch / 1000)}+${String(ch % 1000).padStart(3, '0')}`, x, y0 - 7), T((z(ch) + 2.1).toFixed(3), x, y0 - 34), T(z(ch).toFixed(3), x, y0 - 60), T('2.10', x, y0 - 80)); });
+    return o;
+  };
+  const z = (ch: number) => 700 - 0.01 * Math.abs(ch - 600), all = Array.from({ length: 47 }, (_, i) => -300 + i * 50), a = all.slice(0, 24), b = all.slice(23);
+  const texts = [...row(400, a, z), ...row(0, b, z)], h = (s: string, x: number, y: number) => ({ ...T(s, x, y), h: 4 });
+  // the words of the first valve end at 0+600 (x 990), 90 to the right of where they start
+  texts.push(h('AIR RELEASE VALVE (%%C200mm)', 900, 480));
+  for (const t0 of texts) if (t0.s === z(300).toFixed(3) || t0.s === z(350).toFixed(3)) t0.s = (Number(t0.s) + 10).toFixed(3); // typing errors: 707.000 for 697.000, at 0+300, 0+350 and, the line being even, 0+850, 0+900
+  const s = longSections(texts), l = s[0];
+  t('sheets with headings set by hand, one above the other, are read as one line from before zero', s.length === 1 && l.points.length === 47 && l.points[0].ch === -300 && l.points.at(-1)!.ch === 2000 && l.sheets === 2, s.map((x) => [x.points[0].ch, x.points.at(-1)!.ch, x.points.length, x.sheets]));
+  t('the size written on the pipe is taken', l.points.every((p) => p.dn === 600), l.points[3]);
+  t('a valve belongs to its own sheet, at the high point under its words, with its size', l.items.length === 1 && l.items[0].ch === 600 && l.items[0].dn === 200, l.items);
+  t('a pipe level above the ground is a typing error: one digit put right, and said', l.fixes?.length === 4 && l.fixes.every((f) => f.what === 'pipe' && near(f.now, f.was - 10, 1e-6)) && near(l.points.find((p) => p.ch === 300)!.il!, z(300), 0.002), l.fixes);
+  t('the sign after the station, as in Arabic drawings', parseStation('0+050 -', true) === -50 && parseStation('0-311', true) === -311 && parseStation('22+400') === 22400);
+  t('CAD formatting codes and coded Arabic letters are cleaned', plainText('{\\fArial|b0|i0|c0|p34;Pipe Top Level}') === 'Pipe Top Level' && plainText('{\\W0.8;\\C7;AIR RELEASE VALVE (%%C100mm)}') === 'AIR RELEASE VALVE (%%C100mm)' && plainText('\\U+062E\\U+0637') === 'خط');
+
+  // a branch that leaves the main on its way: asked for, or read from the description
+  const line = (name: string, pts: [number, number][], dnm: number): Evidence[] => pts.map(([ch, lv], i) => ({ id: `${name}${i}`, type: 'profilePoint', values: { chainage_m: ch, level_m: lv, line: name, diameter_mm: dnm }, source: { doc: name, how: 'cad' }, confidence: 0.9, status: 'accepted' }));
+  const main = line('القرعاء', Array.from({ length: 101 }, (_, i) => [i * 100, 700 - i * 0.5]), 600), side = line('البكيرية', Array.from({ length: 51 }, (_, i) => [i * 100, 679 + 0.1 * (i % 5)]), 400);
+  const g0 = findGaps([...main, ...side]), join = g0.find((x) => x.id.startsWith('join:'));
+  t('two long sections that do not meet: where one leaves the other is asked', !!join && join.critical === true && join.id === 'join:البكيرية' && !g0.some((x) => x.id === 'lines'), g0.map((x) => x.id));
+  const answered = findGaps([...main, ...side], g0.map((x) => (x === join ? { ...x, status: 'answered' as const, answer: '4+000' } : x)));
+  const linked = surveyLines([...main, ...side], answered).linked!;
+  t('the main is cut there and the branch joined on', linked.length === 3 && linked[0].to === 'Branch 4+000' && linked[1].from === 'Branch 4+000' && linked[2].from === 'Branch 4+000' && linked[0].points.at(-1)!.ch === 4000 && linked[2].points[0].ch === 4000, linked.map((x) => `${x.from}>${x.to}`));
+  t('a station that is not on the line is asked again', findGaps([...main, ...side], g0.map((x) => (x === join ? { ...x, status: 'answered' as const, answer: '44+000' } : x))).find((x) => x.id === join!.id)?.status === 'open');
+  const brief = briefByRules('Saq station pumps to the Qaraa tank. The Bakriya line branches off at 4+000. 2 duty + 1 standby pumps, each 402.2 m3/h at 31.11 m, 1180 rpm, inertia 1.4 kg.m2. Suction tank level 736.67 m, Qaraa tank level 643.05 m, Bakriya tank level 681.69 m. Hazen-Williams C 130, PN25.').items;
+  const has = (ty: string, k: string, v: number) => brief.some((e) => e.type === ty && near(Number(e.values[k]), v, 0.01));
+  t('the description gives pumps, levels and the branch without AI', has('pump', 'count', 2) && has('pump', 'duty_flow_lps', 111.72) && has('pump', 'duty_head_m', 31.11) && has('pump', 'speed_rpm', 1180) && has('pump', 'inertia_kgm2', 1.4) && has('reservoir', 'level_m', 736.67) && has('reservoir', 'level_m', 643.05) && has('reservoir', 'level_m', 681.69) && has('junction', 'chainage_m', 4000) && has('pipe', 'hw_c', 130) && !brief.some((e) => e.values.design_flow_lps !== undefined), brief.map((e) => e.values));
+  const ev2 = [...main, ...side, ...brief], gaps2 = findGaps(ev2, answered).map((x) => (x.id.startsWith('end:') ? { ...x, status: 'answered' as const, answer: x.id.includes('البكيرية') ? 681.69 : 660 } : x.status === 'open' && x.typical !== undefined ? { ...x, status: 'assumed' as const } : x));
+  const { net } = await buildFromBasis(buildBasis(ev2, gaps2, []), 'Tee');
+  t('Arabic names: every pipe has its own id', new Set(net.pipes.map((p) => p.id)).size === net.pipes.length && net.nodes.filter((n) => n.kind === 'reservoir').length === 3 && near(net.nodes.find((n) => n.id === 'SUMP')!.head!, 736.67, 0.01), net.pipes.map((p) => p.id));
+  const sc = standardScenarios(net), only = sc.filter((x) => x.id.startsWith('pf-to-'));
+  t('a main with two tanks is also run to one tank at a time, the other branch shut', only.length === 2 && only.every((x) => x.shut?.length === 1), only.map((x) => [x.name, x.shut]));
+  const one = scenarioNet(net, only.find((x) => x.name.includes('البكيرية'))!);
+  t('what lies behind the shut valve is left out of the case', one.nodes.filter((n) => n.kind === 'reservoir').length === 2 && one.pipes.length < net.pipes.length && (solveSteady(one).flows.get('PU-1') ?? 0) > 0.01);
+  t('both tanks have an inlet whose closing time can be found', closingEnds(net).length === 2 && !!withInletValve(net, closingEnds(net)[0].tank, 'butterfly'));
+}
+
+// ── a pump schedule with two pumps ──
+{
+  const pump = (id: string, name: string, q: number, h: number, n: number, c: number): Evidence => ({ id, type: 'pump', label: name, values: { name, duty_flow_lps: q, duty_head_m: h, speed_rpm: n }, source: { doc: 'p', page: 1, how: 'ai' }, confidence: c, status: 'accepted' });
+  const two = [pump('a', 'A44-150', 111.7, 30.5, 1180, 0.92), pump('b', 'ZE100-400', 66.7, 224.3, 3570, 0.9)], q = conflicts(two, () => 'pumps.pdf');
+  t('a schedule with two pumps asks which one, once', q.length === 1 && q[0].id === 'pump:which' && q[0].options.length === 2 && String(q[0].suggested).startsWith('A44-150'), q.map((x) => [x.text, x.options.map((o) => o.label)]));
+}
+// ── pumps that cannot fill every tank at once ──
+{
+  const line = (id: string, from: string, to: string, L: number, D: number) => ({ id, from, to, length: L, diameter: D, roughness: 130, wavespeed: 1100, pressureClass: 160 });
+  const node = (id: string, elev: number, head?: number) => ({ id, kind: head === undefined ? 'junction' as const : 'reservoir' as const, x: 0, y: 0, elev, ...(head !== undefined ? { head } : {}) });
+  const net = { name: 'two', nodes: [node('S', 98, 100), node('a', 95), node('b', 95), node('t', 90), node('T1', 70, 75), node('T2', 70, 75)], pipes: [line('p0', 'S', 'a', 10, 0.5), line('p1', 'b', 't', 3000, 0.4), line('p2', 't', 'T1', 3000, 0.4), line('p3', 't', 'T2', 3000, 0.4)],
+    pumps: [{ id: 'P', from: 'a', to: 'b', curve: [[0, 30], [0.13, 22], [0.19, 14]] as [number, number][], efficiency: 0.8, speed: 1480, inertia: 5, checkValve: true, on: true }], valves: [], event: { kind: 'pumpTrip' as const, targets: ['P'], start: 1 }, settings: { ...defaultSettings(), friction: 'HW' as const } };
+  const told: string[] = [], sc = standardScenarios(net, told), wide = standardScenarios({ ...net, pumps: [{ ...net.pumps[0], curve: [[0, 30], [0.3, 22], [0.5, 14]] as [number, number][] }] });
+  t('pumps that would run off their curve with every tank open are studied one tank at a time, and it is said', told.length > 0 && /one tank at a time/.test(told[0]) && sc.every((s) => s.shut?.length) && sc.filter((s) => s.governing).length === 1, { told, sc: sc.map((s) => s.name) });
+  t('pumps that can do it keep the case with every tank', wide.some((s) => s.id.startsWith('pf-all')) && wide.filter((s) => s.id.startsWith('pf-to-')).length === 2, wide.map((s) => s.id));
+}
+
 // ── a DWG written bit by bit (2000 format), read back ──
 {
   class W { b: number[] = []; bit(v: number) { this.b.push(v & 1); } n(v: number, k: number) { for (let i = k - 1; i >= 0; i--) this.bit(v >> i); } rc(v: number) { this.n(v & 255, 8); } rs(v: number) { this.rc(v); this.rc(v >> 8); } rl(v: number) { this.rs(v & 65535); this.rs(v >>> 16); } rd(v: number) { const u = new Uint8Array(new Float64Array([v]).buffer); u.forEach((x) => this.rc(x)); } bs(v: number) { this.n(0, 2); this.rs(v); } bl(v: number) { this.n(0, 2); this.rl(v); } h(code: number, v: number) { this.n((code << 4) | 1, 8); this.rc(v); } text(s: string) { this.bs(s.length); for (const c of s) this.rc(c.charCodeAt(0)); } bytes() { while (this.b.length % 8) this.b.push(0); const o: number[] = []; for (let i = 0; i < this.b.length; i += 8) o.push(parseInt(this.b.slice(i, i + 8).join(''), 2)); return o; } }
@@ -115,10 +178,10 @@ else {
   const mk = (n: string, cols: Record<string, unknown>[]) => { const k = Object.keys(cols[0]); db.exec(`CREATE TABLE \`${n}\` (${k.map((c) => (c === 'ElementID' ? '`ElementID` INTEGER PRIMARY KEY NOT NULL' : `\`${c}\` ${typeof cols[0][c] === 'string' ? "CHAR DEFAULT 'a, b (c)'" : 'DOUBLE'}`)).join(', ')}, CONSTRAINT x UNIQUE(\`${k[0]}\`, \`${k[k.length - 1]}\`${k.length > 2 ? `, \`${k[1]}\`` : ''}))`.replace(/, CONSTRAINT x UNIQUE\([^)]*\)/, '')); const st = db.prepare(`INSERT INTO \`${n}\` VALUES (${k.map(() => '?').join(',')})`); for (const c of cols) st.run(...k.map((x) => c[x] as never)); };
   const point = (x: number, y: number) => { const b = new Uint8Array(21), v = new DataView(b.buffer); b[0] = 1; v.setUint32(1, 1, true); v.setFloat64(5, x / ft, true); v.setFloat64(13, y / ft, true); return b; };
   const N = 400, D = { AlternativeID: 5 };
-  mk('HMIModelingElement', [...Array.from({ length: N }, (_, i) => ({ ElementID: 10 + i, Label: i === 0 ? 'R-1' : i === 1 ? 'PMP-1' : i === N - 1 ? 'Tank' : `J-${i}`, IsDeleted: 0, Notes: i === 5 ? 'long note '.repeat(3000) : '' })), ...Array.from({ length: N - 1 }, (_, i) => ({ ElementID: 1000 + i, Label: `P-${i + 1}`, IsDeleted: 0, Notes: '' }))]);
-  mk('HMIScenario', [{ ScenarioID: 1, IsDeleted: 0 }]); mk('HMIAlternative', [{ AlternativeID: 5, ParentID: null }]); mk('HMIScenarioAlternative', [{ ScenarioID: 1, AlternativeID: 5 }]);
+  mk('HMIModelingElement', [...Array.from({ length: N }, (_, i) => ({ ElementID: 10 + i, Label: i === 0 ? 'R-1' : i === 1 ? 'PMP-1' : i === N - 1 ? 'Tank' : `J-${i}`, IsDeleted: 0, Notes: i === 5 ? 'long note '.repeat(3000) : '' })), ...Array.from({ length: N - 1 }, (_, i) => ({ ElementID: 1000 + i, Label: `P-${i + 1}`, IsDeleted: 0, Notes: '' })), { ElementID: 1, Label: 'Base', IsDeleted: 0, Notes: '' }, { ElementID: 2, Label: 'Higher sump', IsDeleted: 0, Notes: '' }]);
+  mk('HMIScenario', [{ ScenarioID: 1, IsDeleted: 0, ParentID: null }, { ScenarioID: 2, IsDeleted: 0, ParentID: 1 }]); mk('HMIAlternative', [{ AlternativeID: 5, ParentID: null }, { AlternativeID: 6, ParentID: 5 }]); mk('HMIScenarioAlternative', [{ ScenarioID: 1, AlternativeID: 5 }, { ScenarioID: 2, AlternativeID: 6 }]);
   mk('IdahoReservoir', [{ DomainElementID: 10 }]); mk('StandardPump', [{ DomainElementID: 11 }]); mk('DischargeToAtmosphere', [{ DomainElementID: 10 + N - 1 }]); mk('AirValve', [{ DomainElementID: 50 }]);
-  mk('BaseIdahoNode_Physical_Data', Array.from({ length: N }, (_, i) => ({ DomainElementID: 10 + i, ...D, Physical_NodeElevation: (i === 0 ? 20 : i === 1 ? 15 : 15 + i * 0.05) / ft })));
+  mk('BaseIdahoNode_Physical_Data', [...Array.from({ length: N }, (_, i) => ({ DomainElementID: 10 + i, ...D, Physical_NodeElevation: (i === 0 ? 20 : i === 1 ? 15 : 15 + i * 0.05) / ft })), { DomainElementID: 10, AlternativeID: 6, Physical_NodeElevation: 22 / ft }]);
   mk('BaseIdahoNode_HmiDataSetGeometry_Data', Array.from({ length: N }, (_, i) => ({ DomainElementID: 10 + i, ...D, HMIGeometry: point(i * 10, 5) })));
   mk('BaseLink_HMIDataSetTopology_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, HMITopologyStartNodeID: 10 + i, HMITopologyStopNodeID: 11 + i })));
   mk('BaseDirectedNode_HMIDataSetTopology_Data', [{ DomainElementID: 11, ...D, HMITopologyDownstreamLinkID: 1001 }]);
@@ -130,7 +193,9 @@ else {
   mk('IdahoPumpDefinition', [{ SupportElementID: 900, IdahoPumpDefinition_PumpAndMotorInertia: 2 / 0.0421401, IdahoPumpDefinition_FullSpeed: 1480 }]);
   mk('IdahoPumpDefinition_PumpCurve', [[0, 60], [0.03, 50], [0.045, 35]].map(([q, h], i) => ({ ItemID: i, SupportElementID: 900, PumpCurve_Discharge: q / ft ** 3, PumpCurve_Head: h / ft })));
   db.close();
-  const { network: n, notes } = importModelDb(new Uint8Array(readFileSync(file)), 'm'); rmSync(dir, { recursive: true });
+  const bytes = new Uint8Array(readFileSync(file)), last = importModelDb(bytes, 'm'), { network: n, notes } = importModelDb(bytes, 'm', { scenario: 1 }); rmSync(dir, { recursive: true });
+  const sump = (x: typeof n) => x.nodes.find((q) => q.id === 'R-1')!.head!;
+  t('a file with several scenarios opens the last one made, or the one asked for', last.scenario === 2 && near(sump(last.network), 22, 1e-3) && near(sump(n), 20, 1e-3) && last.scenarios.map((x) => x.label).join() === 'Base,Higher sump', last.notes.slice(-1));
   const pu = n.pumps[0], Q = solveSteady(n).flows.get(pu.id)!;
   t('a model database is opened directly: long rows, many pages, feet turned into metres', n.pipes.length === N - 1 && n.nodes.length === N + 1 && near(n.pipes[7].length, 10, 1e-3) && near(n.pipes[7].wavespeed, 1222, 0.1) && near(n.nodes.find((x) => x.id === 'J-7')!.x, 70, 0.02), notes[0]);
   t('the pump keeps its curve, inertia and stop; the free outfall is filled from above', near(pu.inertia, 2, 1e-3) && near(pu.curve[1][0], 0.03, 1e-6) && n.event.kind === 'pumpTrip' && n.nodes.find((x) => x.id === 'Tank')?.topInlet !== undefined && Q > 0.02 && n.nodes.find((x) => x.airValve)?.airValve?.inDiameter === 0.05, `${(Q * 1000).toFixed(1)} L/s`);

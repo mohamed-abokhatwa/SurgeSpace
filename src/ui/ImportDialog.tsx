@@ -19,6 +19,8 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
   const [prof, setProf] = useState({ diameter: 600, wavespeed: 1100, roughness: 0.1, pressureClass: 160, upstream: 'pump' as 'pump' | 'reservoir', upstreamLevel: 100, downstreamLevel: 150, flow: 500, pumps: 2 });
   const [dxfOpt, setDxfOpt] = useState({ tol: 0.5, scale: 1, diameter: 300, wavespeed: 1000, layerFilter: '' });
 
+  const [db, setDb] = useState<{ data: Uint8Array; name: string; list: { id: number; label: string }[]; id: number } | null>(null); // a model file with several scenarios: which one
+
   const fail = (e: unknown) => setErr((e as Error).message);
   const readFile = (accept: string, cb: (f: File) => void) => {
     const i = document.createElement('input');
@@ -72,7 +74,12 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
         {tab === 'db' && (
           <div>
             <p className="small muted">Open the database a WaterGEMS, WaterCAD or other Bentley water model keeps next to its project file: <span className="mono">name.wtg.sqlite</span>. Pipes with their wave speeds, pumps with curve and inertia, valves, air valves, tanks and surge vessels (dipping-tube tanks too), levels and coordinates are read. Nothing is changed in the file.</p>
-            <button className="btn primary" onClick={() => readFile('.sqlite,.db', (f) => void (async () => { try { const { importModelDb } = await import('../app/modelDb'); const m = importModelDb(new Uint8Array(await f.arrayBuffer()), f.name.replace(/\.wtg\.sqlite$|\.\w+$/i, '')); onImport(m.network, m.notes); } catch (e) { fail(e); } })())}>Choose .sqlite file</button>
+            <button className={`btn ${db ? '' : 'primary'}`} onClick={() => readFile('.sqlite,.db', (f) => void (async () => { try { setDb(null); const data = new Uint8Array(await f.arrayBuffer()), name = f.name.replace(/\.wtg\.sqlite$|\.\w+$/i, ''), { importModelDb } = await import('../app/modelDb'), m = importModelDb(data, name); if (m.scenarios.length < 2) onImport(m.network, m.notes); else setDb({ data, name, list: m.scenarios, id: m.scenario }); } catch (e) { fail(e); } })())}>{db ? 'Choose another file' : 'Choose .sqlite file'}</button>
+            {db && <div style={{ marginTop: 12 }}>
+              <label className="field"><span>{db.name} holds {db.list.length} scenarios. Open</span>
+                <select autoFocus value={db.id} onChange={(e) => setDb({ ...db, id: +e.target.value })}>{db.list.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => void (async () => { try { const { importModelDb } = await import('../app/modelDb'), m = importModelDb(db.data, db.name, { scenario: db.id }); onImport(m.network, m.notes); } catch (e) { fail(e); } })()}>Open this scenario</button>
+            </div>}
           </div>
         )}
 

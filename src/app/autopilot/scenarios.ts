@@ -3,8 +3,8 @@
 // slams, failed checks). Pure functions: the same code runs in the app's worker and in the tests.
 import { thin } from '../thin';
 import { designChecks, DEFAULT_CLASS, type Check } from '../../engine/results';
-import { runSettled, type TransientResult } from '../../engine/transient';
 import { solveSteady } from '../../engine/steady';
+import { runSettled, type TransientResult } from '../../engine/transient';
 import { drainsAfterStop, drainText } from '../../engine/drain';
 import { allEvents, type Network, type TransientEvent } from '../../engine/types';
 
@@ -18,6 +18,8 @@ export interface Scenario {
   events: TransientEvent[];
   /** Pumps running in the steady state (undefined = as modelled). */
   pumpsOn?: string[];
+  /** Pipes shut in this case (the branches to the tanks not served). */
+  shut?: string[];
   duration: number;
   /** The case that usually governs the protection (power failure of the main station). */
   governing?: boolean;
@@ -97,17 +99,66 @@ export function waveTravel(net: Network): number {
   return worst;
 }
 
-/** Shortest run: ten round trips of the slowest wave path, or the model's own setting. The run then goes on by itself until
+/** Shortest run: ten round trips of the slowest wave path (three when one takes minutes), or the model's own setting. The run then goes on by itself until
  *  nothing more can change the answer (engine/watch.ts). */
 export function studyDuration(net: Network): number {
   const T = waveTravel(net);
-  return Math.round(Math.max(net.settings.duration, 20, Math.min(900, 10 * 2 * T)));
+  return Math.round(Math.max(net.settings.duration, 20, Math.min(900, 10 * 2 * T, Math.max(200, 3 * 2 * T))));
 }
 
 const operable = (v: Network['valves'][number]) => !v.turbine && !v.control && !v.check && !v.orifice && v.pbv === undefined && !v.gpv;
 
-/** The standard cases for this system. */
-export function standardScenarios(net: Network): Scenario[] {
+/** The tanks a branched pumped main delivers to, each with the pipes that are shut when it is served alone. */
+export function deliveryEnds(net: Network): { tank: string; shut: string[] }[] {
+  if (!net.pumps.length || net.pipes.length - net.nodes.length + 1 > 0) return [];
+  const deg = (id: string) => net.pipes.filter((p) => !p.closed && (p.from === id || p.to === id)), linked = new Set([...net.pumps, ...net.valves].flatMap((x) => [x.from, x.to]));
+  // the suction side: what is reached from the pump suction without passing a pump
+  const side = new Set(net.pumps.map((p) => p.from)), q = [...side];
+  while (q.length) { const n = q.pop()!; for (const l of [...net.pipes, ...net.valves]) { const o = l.from === n ? l.to : l.to === n ? l.from : null; if (o && !side.has(o)) { side.add(o); q.push(o); } } }
+  const tanks = net.nodes.filter((n) => n.kind === 'reservoir' && !side.has(n.id) && !linked.has(n.id) && deg(n.id).length === 1);
+  if (tanks.length < 2) return [];
+  // the way from the pumps to each tank, then the first pipe on it that the tank being served does not use: there the branch is shut
+  const via = new Map<string, { from: string; pipe?: string }>(net.pumps.map((p) => [p.to, { from: '' }])), walk = [...via.keys()];
+  while (walk.length) { const n = walk.shift()!; for (const l of [...net.pipes.filter((p) => !p.closed), ...net.valves]) { const o = l.from === n ? l.to : l.to === n ? l.from : null; if (o && !via.has(o) && !side.has(o)) { via.set(o, { from: n, ...('length' in l ? { pipe: l.id } : {}) }); walk.push(o); } } }
+  const way = (t: string) => { const out: string[] = []; for (let n = t; n && via.has(n); n = via.get(n)!.from) { const p = via.get(n)!.pipe; if (p) out.unshift(p); } return out; };
+  const ways = tanks.map((t) => ({ tank: t.id, way: way(t.id) }));
+  return ways.map((w) => ({ tank: w.tank, shut: [...new Set(ways.filter((o) => o !== w).map((o) => o.way.find((p) => !w.way.includes(p))).filter((p): p is string => !!p))] }));
+}
+
+/** Why an operation cannot be a steady state at all: the pumps left on would run far beyond their curves, or the line would stand
+ *  under suction before anything happens. No surge protection cures that, so it is told and not designed for. */
+export function notOperable(net: Network, sc: Scenario, beyond = 1.1): string | null {
+  const m = scenarioNet(net, sc);
+  let s: ReturnType<typeof solveSteady>; try { s = solveSteady(m); } catch { return null; }
+  for (const p of m.pumps) if (p.on && p.curve.length > 1) { const q = s.flows.get(p.id) ?? 0, end = p.curve[p.curve.length - 1][0]; if (q > beyond * end) return `${p.id}${m.pumps.filter((x) => x.on).length > 1 ? '' : ' alone'} would have to pass ${(q * 3600).toFixed(0)} m³/h, beyond the end of its curve (${(end * 3600).toFixed(0)} m³/h)`; }
+  const low = steadyLowest(m); if (low.p < Math.max(net.settings.minPressure, -9) - 1 && steadyLowest(net).p >= net.settings.minPressure) return `the line would already stand at ${low.p.toFixed(1)} m (${low.at}) before anything happens`;
+  return null;
+}
+/** Lowest steady pressure head along the pipes, at every surveyed point. */
+export function steadyLowest(net: Network): { p: number; at: string } {
+  const s = solveSteady(net), nodes = new Map(net.nodes.map((n) => [n.id, n])); let p = Infinity, at = '';
+  for (const l of net.pipes) { if (l.closed) continue; const a = nodes.get(l.from)!, b = nodes.get(l.to)!, ha = s.heads.get(l.from) ?? NaN, hb = s.heads.get(l.to) ?? NaN;
+    for (const [x, z] of [...(a.kind === 'reservoir' ? [] : [[0, a.elev]]), ...(l.profile ?? []).map((q) => [q.s, q.z]), ...(b.kind === 'reservoir' ? [] : [[l.length, b.elev]])]) { const v = ha + ((hb - ha) * x) / l.length - z; if (v < p) { p = v; at = `${l.id} at ${x.toFixed(0)} m`; } } }
+  return { p, at };
+}
+
+/** The standard cases for this system. `told` receives, in words, the operations that cannot run. */
+export function standardScenarios(net: Network, told?: string[]): Scenario[] {
+  let list = allScenarios(net);
+  // a main with several tanks whose pumps cannot fill them all at once is run to one at a time: every operation then belongs to a tank
+  const all = list.find((s) => s.governing && s.id.startsWith('pf-all')), ends = all ? deliveryEnds(net) : [], why = ends.length > 1 && ends.length <= 4 ? notOperable(net, { ...all!, pumpsOn: undefined }, 1.05) : null;
+  if (why && ends.some((e) => !notOperable(net, { ...all!, shut: e.shut }, 1.1))) {
+    told?.push(`All tanks at once is left out: ${why.replace(' alone', '')}. The main is run to one tank at a time.`);
+    list = list.flatMap((s) => (s.id.startsWith('pf-all') ? [] : s.shut || !s.events.some((e) => e.kind === 'pumpTrip') ? [s] : ends.map((e) => ({ ...s, id: `${s.id}:${e.tank}`, name: `${s.name}, delivery to ${e.tank} only`, shut: e.shut }))));
+    const k = list.findIndex((s) => s.id.startsWith('pf-to-')); if (k >= 0) list[k] = { ...list[k], governing: true };
+  }
+  return list.filter((sc) => {
+    if (sc.governing || !sc.pumpsOn) return true;
+    const no = notOperable(net, sc); if (!no) return true;
+    told?.push(`"${sc.name}" is left out: ${no}. If it can happen on site, a valve has to hold the pumps on their curve.`); return false;
+  });
+}
+function allScenarios(net: Network): Scenario[] {
   const out: Scenario[] = [];
   const dur = studyDuration(net);
   const T = waveTravel(net);
@@ -129,6 +180,11 @@ export function standardScenarios(net: Network): Scenario[] {
           why: 'With a single pump the flow is lower but the pump runs down faster on its own inertia; check valves close earlier.',
           events: [{ kind: 'pumpTrip', targets: [one], start: 1, pumpMode: 'trip' }], pumpsOn: [...net.pumps.filter((p) => !st.pumps.includes(p.id) && p.on).map((p) => p.id), one], duration: dur });
       }
+      // a main with several tanks is often run to one of them at a time: another flow, another head, another grade line
+      const ends = k === 0 ? deliveryEnds(net) : [];
+      if (ends.length > 1 && ends.length <= 4) for (const e of ends) out.push({ id: `pf-to-${e.tank}`, name: `Power failure, delivery to ${e.tank} only${sfx}`,
+        why: `The branches to the other tanks (${ends.filter((o) => o !== e).map((o) => o.tank).join(', ')}) are shut where they leave the main: flow, head and the grade line along the main are different, and so is the surge.`,
+        events: [{ kind: 'pumpTrip', targets: st.running, start: 1, pumpMode: 'trip' }], shut: e.shut, duration: dur });
       out.push({ id: `stop-${k}`, name: `Controlled stop in 20 s${sfx}`,
         why: 'A soft stop (variable-speed drive or soft starter) is the normal shutdown and should be surge-free.',
         events: [{ kind: 'pumpTrip', targets: st.running, start: 1, pumpMode: 'ramp', duration: 20 }], duration: Math.max(dur, 40) });
@@ -169,8 +225,17 @@ export function standardScenarios(net: Network): Scenario[] {
   return out;
 }
 
+/** What is left when branches are shut at the main: the part the pumps still feed. What lies behind a shut valve only drains to
+ *  its own tank and tells nothing about the case. */
+function withoutShut(net: Network, shut: string[]): Network {
+  const pipes = net.pipes.filter((p) => !shut.includes(p.id)), links = [...pipes, ...net.pumps, ...net.valves], keep = new Set(net.pumps.flatMap((p) => [p.from, p.to])), q = [...keep];
+  while (q.length) { const n = q.pop()!; for (const l of links) { const o = l.from === n ? l.to : l.to === n ? l.from : null; if (o && !keep.has(o)) { keep.add(o); q.push(o); } } }
+  return { ...net, nodes: net.nodes.filter((n) => keep.has(n.id)), pipes: pipes.filter((p) => keep.has(p.from)), valves: net.valves.filter((v) => keep.has(v.from)) };
+}
+
 /** The model of a case. */
-export function scenarioNet(net: Network, sc: Scenario): Network {
+export function scenarioNet(whole: Network, sc: Scenario): Network {
+  const net = sc.shut?.length ? withoutShut(whole, sc.shut) : whole;
   const [first, ...rest] = sc.events;
   return {
     ...net,

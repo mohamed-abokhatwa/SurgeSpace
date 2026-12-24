@@ -1,5 +1,5 @@
 // Survey stations as people write them: 4+650, 0-180 (before zero), CH 1+200.5, KM 12+340, or plain metres.
-const PLUS = /^(?:ch(?:ainage)?|km|sta(?:tion)?|st)?[\s.:]*([-−–]?)\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)$/i;
+const PLUS = /^(?:ch(?:ainage)?|km|sta(?:tion)?|st)?[\s.:]*([-−–]?)\s*(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)(\s*[-−–])?$/i; // "0+050 -": the sign of an Arabic drawing, 50 m before zero
 const MINUS = /^(?:ch(?:ainage)?|km|sta(?:tion)?|st)?[\s.:]*(\d+)\s*[-−–]\s*(\d{2,3}(?:[.,]\d+)?)$/i;
 const dec = (s: string) => Number(s.replace(',', '.'));
 
@@ -10,7 +10,7 @@ export function parseStation(v: unknown, inStations = false): number | null {
   const s = String(v ?? '').trim();
   if (!s) return null;
   let m = PLUS.exec(s);
-  if (m) return (m[1] ? -1 : 1) * (Number(m[2]) * 1000 + dec(m[3]));
+  if (m) return (m[1] || m[4] ? -1 : 1) * (Number(m[2]) * 1000 + dec(m[3]));
   if (inStations && (m = MINUS.exec(s))) return -(Number(m[1]) * 1000 + dec(m[2]));
   const n = Number(s.replace(/,(?=\d{3}(\D|$))/g, ''));
   return Number.isFinite(n) && s !== '' ? n : null;

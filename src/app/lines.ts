@@ -15,8 +15,32 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').rep
 const ends = (name: string): [string, string] | null => { const m = /^(.+?)\s+(?:to|till|الى|إلى|→|->|–|-)\s+(.+)$/i.exec(name.trim()); return m && norm(m[1]) && norm(m[2]) ? [m[1].trim(), m[2].trim()] : null; };
 const title = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/(^|\s)(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase());
 
-/** How the lines join: which end meets which. Returns the lines in order from the start, or an error in words. */
-export function linkLines(lines: SurveyLine[]): { lines: LinkedLine[]; how: string } {
+/** A line that leaves another somewhere along its length (a tee): the station on the other line, when it is known. */
+export interface LineJoin { line: string; ch?: number }
+
+/** Branches off the middle of the longest line: the main is cut at each tee, so what follows is lines that meet at ends. */
+function teeLines(L: SurveyLine[], joins: LineJoin[]): { lines: LinkedLine[]; how: string; unjoined: { line: string; onto: string }[] } {
+  const len = (l: SurveyLine) => l.points[l.points.length - 1].ch - l.points[0].ch, main = [...L].sort((a, b) => len(b) - len(a))[0];
+  const P = main.points, c0 = P[0].ch, cL = P[P.length - 1].ch, mid = P[P.length >> 1].ch, short = (n: string) => { const e = ends(n); return title(e ? e[1] : n); };
+  const zAt = (ch: number) => { let i = 1; while (i < P.length - 1 && P[i].ch < ch) i++; const w = (ch - P[i - 1].ch) / Math.max(P[i].ch - P[i - 1].ch, 1e-9); return +(P[i - 1].z + w * (P[i].z - P[i - 1].z)).toFixed(3); };
+  const unjoined: { line: string; onto: string }[] = [], at = new Map<number, SurveyLine[]>();
+  for (const l of L) if (l !== main) { const j = joins.find((x) => x.line === l.name)?.ch, ok = j !== undefined && j > c0 && j < cL; if (!ok) unjoined.push({ line: l.name, onto: main.name }); const ch = ok ? j : mid; at.set(ch, [...(at.get(ch) ?? []), l]); }
+  const cuts = [...at.keys()].sort((a, b) => a - b), node = (ch: number) => `Branch ${formatStation(ch)}`, out: LinkedLine[] = [];
+  const stops = [c0, ...cuts, cL], from = ends(main.name) ? title(ends(main.name)![0]) : 'Station';
+  for (let i = 0; i + 1 < stops.length; i++) {
+    const a = stops[i], b = stops[i + 1], inside = P.filter((p) => p.ch > a + 0.5 && p.ch < b - 0.5), dn = (ch: number) => P.reduce((x, y) => (Math.abs(y.ch - ch) < Math.abs(x.ch - ch) ? y : x)).dn, pt = (ch: number): LinePoint => ({ ch, z: zAt(ch), ...(dn(ch) ? { dn: dn(ch) } : {}) });
+    out.push({ ...main, name: stops.length > 2 ? `${main.name} (${i + 1})` : main.name, points: [pt(a), ...inside, pt(b)], airValves: main.airValves.filter((v) => v.ch >= a && (v.ch < b || b === cL)), washouts: main.washouts.filter((v) => v >= a && v < b), from: i ? node(a) : from, to: b === cL ? short(main.name) : node(b), ...(i ? { parent: out[out.length - 1].name } : {}) });
+  }
+  // the first part, then what leaves its end, and so on: every line comes after the one that feeds it
+  const lines: LinkedLine[] = []; cuts.forEach((ch, i) => { lines.push(out[i]); for (const l of at.get(ch)!) lines.push({ ...l, from: node(ch), to: short(l.name), parent: out[i].name }); }); lines.push(out[out.length - 1]);
+  return { lines, how: 'at the stations given', unjoined };
+}
+
+/** How the lines join: which end meets which. Returns the lines in order from the start; `unjoined` names the lines whose
+ *  place on the main is not known (put at its middle until it is). */
+export function linkLines(lines: SurveyLine[], joins: LineJoin[] = []): { lines: LinkedLine[]; how: string; unjoined?: { line: string; onto: string }[] } {
+  const all = lines.filter((l) => l.points.length >= 2);
+  if (all.length > 1 && joins.some((j) => j.ch !== undefined && all.some((l) => l.name === j.line))) return teeLines(all.map((l) => ({ ...l, points: [...l.points].sort((a, b) => a.ch - b.ch) })), joins);
   const L = lines.filter((l) => l.points.length >= 2).map((l) => ({ ...l, points: [...l.points].sort((a, b) => a.ch - b.ch) }));
   if (L.length === 1) { const e = ends(L[0].name); return { lines: [{ ...L[0], from: e ? title(e[0]) : 'Start', to: e ? title(e[1]) : 'End' }], how: 'one line' }; }
   const named = L.map((l) => ends(l.name));
@@ -46,7 +70,7 @@ export function linkLines(lines: SurveyLine[]): { lines: LinkedLine[]; how: stri
     while (queue.length) { const i = queue.shift()!; if (seen.has(i)) continue; seen.add(i); out.push({ ...L[i], from: parent[i] >= 0 ? nm(parent[i]) : L[i].name && ends(L[i].name) ? title(ends(L[i].name)![0]) : 'Station', to: nm(i), parent: parent[i] >= 0 ? L[parent[i]].name : undefined }); L.forEach((_, k) => { if (parent[k] === i) queue.push(k); }); }
     if (out.length === L.length) return { lines: out, how: 'from their levels' };
   }
-  throw new Error(`${L.length} long sections were found (${L.map((l) => l.name).join('; ')}) but not how they join. Name each one "start to end", for example "Station to junction" and "Junction to north tank".`);
+  return teeLines(L, []);
 }
 
 /** Diameters along a line: a change counts when it holds for three points in a row. */
@@ -118,6 +142,9 @@ export function buildLines(s0: LinesSpec): { net: Network; notes: string[] } {
     const start = uid(root.from); nodes.push({ id: start, kind: 'reservoir', x: 0, y: 0, elev: z0, head: s.startLevel }); place.set(root.from, { id: start, x: 0, y: 0 });
   }
   const kids = (n: string) => s.lines.filter((l) => l.from === n);
+  // a letter for each line, from the place it goes to; Arabic and other names, and a letter already taken, get the next free one
+  const tags = new Map<string, string>(), free = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  for (const l of s.lines) { const own = (/[A-Za-z]/.exec(l.to.replace(/^al\s*-?/i, '')) ?? [''])[0].toUpperCase(), latin = /^[^\p{L}]*[A-Za-z]/u.test(l.to); tags.set(l.name, s.lines.length < 2 ? '' : latin && own && free.includes(own) ? own : free[0] ?? `L${tags.size + 1}`); const k = free.indexOf(tags.get(l.name)!); if (k >= 0) free.splice(k, 1); }
   const angle = new Map<string, number>([[root.name, 0]]);
   s.lines.forEach((l, li) => {
     const P = l.points, c0 = P[0].ch, cL = P[P.length - 1].ch, runs = dnRuns(P, s.diameterMm);
@@ -127,7 +154,7 @@ export function buildLines(s0: LinesSpec): { net: Network; notes: string[] } {
     const last = !kids(l.to).length;
     const xy = (ch: number) => ({ x: +(o.x + (ch - c0) * dir[0]).toFixed(1), y: +(o.y + (ch - c0) * dir[1]).toFixed(1) });
     const zAt = (ch: number) => { let i = 1; while (i < P.length - 1 && P[i].ch < ch) i++; const w = (ch - P[i - 1].ch) / Math.max(P[i].ch - P[i - 1].ch, 1e-9); return P[i - 1].z + Math.min(1, Math.max(0, w)) * (P[i].z - P[i - 1].z); };
-    const tag = s.lines.length > 1 ? `${(/\p{L}/u.exec(l.to.replace(/^al\s*-?/i, '')) ?? ['L'])[0].toUpperCase()}` : '';
+    const tag = tags.get(l.name)!;
     // where the line is cut: air valves and changes of diameter
     const cuts: { ch: number; av?: { dn?: number } ; z: number }[] = [];
     for (const v of l.airValves) if (v.ch > c0 + 1 && v.ch < cL - 1 && !cuts.some((q) => Math.abs(q.ch - v.ch) < 1)) cuts.push({ ch: v.ch, av: { dn: v.dn }, z: v.z ?? zAt(v.ch) });

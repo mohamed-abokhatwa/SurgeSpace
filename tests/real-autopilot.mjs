@@ -58,6 +58,7 @@ try {
   await p.locator('.ap-narr textarea').fill(process.env.NARR ?? '');
   const files = readdirSync(RD).filter((f) => /\.(pdf|xlsx|dwg|dxf|csv)$/i.test(f) && re.test(f)).map((f) => join(RD, f)); log(`${files.length} files`);
   await p.locator('.autopilot .drop input[type=file]').setInputFiles(files);
+  await p.waitForFunction((n) => document.querySelectorAll('.ap-doclist li').length >= n, files.length, { timeout: 120000 }).catch(() => log('not every file was opened'));
   const go = p.getByRole('button', { name: /Start the Autopilot/ }); for (let i = 0; i < 90; i++) { await p.waitForTimeout(1000); if ((await go.isEnabled()) && !(await p.locator('.autopilot .spinner').count())) break; }
   await shot('setup'); log('files opened'); await go.click();
   await p.waitForSelector('.ap-questions, .ap-verdict, .ap-error', { timeout: 3.6e6 }); await shot('questions');
@@ -66,7 +67,8 @@ try {
     for (const q of await p.locator('.ap-q').all()) { const t = await q.locator('b').first().innerText(), v = answers.find(([r]) => r.test(t))?.[1]; if (v !== undefined) await q.locator('.ap-qin').last().fill(v); log('answer', t, v ?? '(suggestion kept)'); }
     await p.locator('.ap-questions').getByRole('button', { name: 'Continue' }).click();
   }
-  await p.waitForSelector('.ap-verdict, .ap-error', { timeout: 1.8e6 }); await p.waitForTimeout(1200); await shot('result');
+  const beat = setInterval(async () => { try { log('…', (await p.locator('.autopilot').innerText()).replace(/\n+/g, ' | ').slice(-300)); await p.screenshot({ path: join(dir, 'now.png') }); } catch { /* page busy */ } }, Number(process.env.BEAT ?? 60000));
+  await p.waitForSelector('.ap-verdict, .ap-error', { timeout: 1.8e6 }); clearInterval(beat); await p.waitForTimeout(1200); await shot('result');
   const tx = await p.locator('.autopilot').innerText(); writeFileSync(join(dir, 'result.txt'), tx); log('DONE', tx.slice(0, 7000));
   for (const tab of ['What was done']) { await p.getByRole('button', { name: tab }).click().catch(() => {}); await p.waitForTimeout(300); writeFileSync(join(dir, 'log-view.txt'), await p.locator('.autopilot').innerText()); }
 } catch (e) { log('ERR', e.message); await shot('error'); log((await p.locator('body').innerText()).slice(0, 1500)); }
