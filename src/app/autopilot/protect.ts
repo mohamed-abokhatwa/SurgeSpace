@@ -437,7 +437,8 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
       const f = fitter(withTanks(tanks), scenarios, gov, say); let vs = f.atPumps();
       if (vs) {
         // the tanks as large as they are used, and a quarter more
-        vs = firm((x) => f.put(withTanks(tanks), x), vs); const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
+        const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
+        vs = firm((x) => f.put(withTanks(sized), x), vs); // with the tanks as they will be built
         const pnet = f.put(withTanks(sized), vs), items = [...fitItems(vs), ...sized.map((t) => { const V = (Math.PI / 4) * t.D ** 2 * 5; return { what: `One-way tank at ${t.id}`, qty: `${V.toFixed(0)} m³ (Ø${t.D} × 5 m)`, cost: feedCost(rates, V) }; })];
         push('vesselFeed', `Air vessel and ${sized.length === 1 ? 'a one-way tank' : `${sized.length} one-way tanks`}`, `The vessel feeds the main while the pumps stop; ${sized.length === 1 ? 'a one-way tank' : 'one-way tanks'} at ${sized.map((t) => t.id).join(', ')} let water in where the main passes high ground, too far away for the vessel. Fill each tank from the main through a small line with a float valve, and keep an air release valve at the point.`, pnet, items);
       } else say('Even with one-way tanks no vessel at the pumps is enough.');
