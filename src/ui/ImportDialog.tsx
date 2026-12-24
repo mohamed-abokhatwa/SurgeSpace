@@ -5,7 +5,7 @@ import { defaultSettings, type Network } from '../engine/types';
 import type { DbMoment } from '../app/modelDb';
 import { download } from './util';
 
-type Tab = 'epanet' | 'db' | 'sheet' | 'profile' | 'dxf';
+type Tab = 'epanet' | 'db' | 'kypipe' | 'sheet' | 'profile' | 'dxf';
 
 const NODE_TEMPLATE = 'id\tx\ty\televation\tdemand (L/s)\ttype\thead\nR1\t0\t0\t100\t\treservoir\t105\nJ1\t500\t0\t92\t5\tjunction\t\nJ2\t1200\t150\t88\t8\tjunction\t\n';
 const PIPE_TEMPLATE = 'id\tfrom\tto\tlength (m)\tdiameter (mm)\troughness (mm)\twave speed (m/s)\tclass (bar)\nP1\tR1\tJ1\t500\t300\t0.1\t1100\tPN16\nP2\tJ1\tJ2\t720\t250\t0.1\t1100\tPN16\n';
@@ -69,7 +69,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
           <button className="btn ghost" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="tabs" style={{ padding: 0, margin: '10px 0 14px' }}>
-          {([['epanet', 'EPANET file'], ['db', 'Bentley model (.sqlite)'], ['sheet', 'Spreadsheet'], ['profile', 'Long-section profile'], ['dxf', 'CAD drawing (DWG, DXF)']] as const).map(([k, l]) => (
+          {([['epanet', 'EPANET file'], ['db', 'Bentley model (.sqlite)'], ['kypipe', 'KYPipe model (.p2k)'], ['sheet', 'Spreadsheet'], ['profile', 'Long-section profile'], ['dxf', 'CAD drawing (DWG, DXF)']] as const).map(([k, l]) => (
             <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setErr(''); }}>{l}</button>
           ))}
         </div>
@@ -79,6 +79,13 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
           <div>
             <p className="small muted">Open an EPANET <span className="mono">.inp</span> file, exported from EPANET, WaterGEMS, WaterCAD, InfoWater or most network tools. Nodes, pipes, pumps, valves, curves and coordinates are read; wave speeds and pump inertia get defaults you can review.</p>
             <button className="btn primary" onClick={() => readFile('.inp,.txt', (f) => f.text().then((t) => { try { const r = parseInp(t, f.name.replace(/\.\w+$/, '')); onImport(r.network, r.notes); } catch (e) { fail(e); } }))}>Choose .inp file</button>
+          </div>
+        )}
+
+        {tab === 'kypipe' && (
+          <div>
+            <p className="small muted">Open a KYPipe or Surge project: <span className="mono">name.p2k</span>. Points with their levels, pipes with lengths, friction, fittings and wave speeds, pumps with their duty point, valves, reservoirs and the pump stop are read. Vessels, the full pump curve and the inertia are not, and the receipt says so. Nothing is changed in the file.</p>
+            <button className="btn primary" onClick={() => readFile('.p2k', (f) => void (async () => { try { const data = new Uint8Array(await f.arrayBuffer()), { importKypipe } = await import('../app/kypipe'), m = importKypipe(data, f.name); onImport(m.network, m.notes); } catch (e) { fail(e); } })())}>Choose .p2k file</button>
           </div>
         )}
 

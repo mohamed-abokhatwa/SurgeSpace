@@ -152,8 +152,23 @@ const drawn = (y0: number, from: number, n: number, z: (ch: number) => number, d
   const file = new Uint8Array([...head, ...le(3), 0, ...le(0), ...le(0), 1, ...le(0), ...le(0), 2, ...le(at), ...le(mapB.length), ...body, ...mapB]);
   const s = dxfSummary(readDwg(file, 'x.dwg'));
   t('DWG: the line, its layer and the text are read', s.layers[0]?.name === 'PIPE' && s.texts[0]?.s === '0+150' && near(s.texts[0].x, 123.25, 1e-9) && /350\.5/.test(s.raw), s.layers);
-  let msg = ''; try { readDwg(new Uint8Array([...'AC1021'].map((c) => c.charCodeAt(0))), 'old.dwg'); } catch (e) { msg = (e as Error).message; }
+  let msg = ''; try { readDwg(new Uint8Array([...'AC1014'].map((c) => c.charCodeAt(0))), 'old.dwg'); } catch (e) { msg = (e as Error).message; }
   t('a DWG format that cannot be read says what to do', /SAVEAS/.test(msg), msg);
+
+  // the 2007 format: the same drawing, its texts apart, one page squeezed, the pages woven with (empty) check bytes
+  const obj7 = (type: number, handle: number, body: (w: W) => void, str: string, refs: (w: W) => void) => { const mk = (size: number) => { const w = new W(); w.bs(type); w.rl(size); w.h(0, handle); w.bs(0); body(w); const from = w.b.length; w.bs(str.length); for (const c of str) w.rs(c.charCodeAt(0)); w.rs(w.b.length - from); w.bit(1); const at = w.b.length; refs(w); return { w, at }; }; const by = mk(mk(0).at).w.bytes(); return [by.length & 255, by.length >> 8, ...by, 0, 0]; };
+  const common7 = (w: W) => { w.bit(0); w.n(2, 2); w.bl(0); w.bit(1); w.bs(256); w.n(1, 2); w.n(0, 2); w.n(0, 2); w.n(0, 2); w.rc(0); w.bs(0); w.rc(0); };
+  const parts7 = [{ h: 16, d: obj7(51, 16, (w) => { w.bl(0); w.bit(1); }, 'خط PIPE', () => {}) }, { h: 17, d: obj7(19, 17, (w) => { common7(w); w.bit(1); w.rd(100); w.n(3, 2); w.rd(350.5); w.rd(200); w.n(0, 2); w.bit(1); w.bit(1); }, '', (w) => { w.h(5, 16); }) }, { h: 18, d: obj7(1, 18, (w) => { common7(w); w.rc(0xff); w.rd(123.25); w.rd(-7); w.bit(1); w.bit(1); w.rd(2.5); }, '0+150', (w) => { w.h(5, 16); }) }];
+  let o7: number[] = [1, 2, 3, 4], ph7 = 0, pl7 = 0; const map7: number[] = []; for (const p of parts7) { map7.push(p.h - ph7, ...mc(o7.length - pl7)); ph7 = p.h; pl7 = o7.length; o7 = [...o7, ...p.d]; }
+  while (o7.length % 32 || o7.length < 32) o7.push(0); const lit: number[] = []; for (let i = 0; i < o7.length; i += 32) for (const k of [24, 16, 8, 0]) lit.push(...o7.slice(i + k, i + k + 8)); const run = o7.length - 23; const squeezed = [15, ...(run < 255 ? [run] : [255, (run - 255) & 255, (run - 255) >> 8]), ...lit, 0xf0, 0];
+  const l8 = (v: number) => [...le(v), 0, 0, 0, 0], weave = (d: number[], k: number) => { const n = Math.ceil(((d.length + 7) & ~7) / k), out = new Array(((n * 255 + 7) >> 3) << 3).fill(0); for (let b2 = 0; b2 < n; b2++) for (let j = 0; j < k; j++) out[b2 + j * n] = d[b2 * k + j] ?? 0; return out; };
+  const map7B = [(map7.length + 2) >> 8, (map7.length + 2) & 255, ...map7, 0, 0, 0, 2, 0, 0], w16 = (x: string) => [...x].flatMap((c) => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8]);
+  const sect = (name: string, size: number, id: number, comp: number) => [...l8(size), ...l8(0xf800), ...l8(0), ...l8(0), ...l8(name.length * 2), ...l8(0), ...l8(4), ...l8(1), ...w16(name), ...l8(0), ...l8(0), ...l8(id), ...l8(size), ...l8(comp), ...l8(0), ...l8(0)];
+  const size7 = o7.length + 15, smB = [...sect('AcDb:Handles', map7B.length, 3, map7B.length), ...sect('AcDb:AcDbObjects', size7, 4, squeezed.length)], pg2 = weave(smB, 239), pg3 = weave(map7B, 251), pg4 = weave(squeezed, 251), pmB = [...l8(512), ...l8(1), ...l8(pg2.length), ...l8(2), ...l8(pg3.length), ...l8(3), ...l8(pg4.length), ...l8(4)], pg1 = weave(pmB, 239); while (pg1.length < 512) pg1.push(0);
+  const H7 = new Array(34).fill(0); H7[3] = 1; H7[10] = H7[11] = pmB.length; H7[22] = H7[25] = smB.length; H7[24] = 2; H7[27] = 1;
+  const f7 = [...'AC1021'].map((c) => c.charCodeAt(0)); while (f7.length < 0x80) f7.push(0); f7.push(...weave([...new Array(32).fill(0), ...H7.flatMap(l8), ...new Array(3 * 239 - 5 - 32 - 272).fill(0)], 239)); while (f7.length < 0x480) f7.push(0); f7.push(...pg1, ...pg2, ...pg3, ...pg4);
+  const s7 = dxfSummary(readDwg(new Uint8Array(f7), 'y.dwg'));
+  t('DWG of AutoCAD 2007: its woven and squeezed pages are read, with texts in any script', s7.layers[0]?.name === 'خط PIPE' && s7.texts[0]?.s === '0+150' && near(s7.texts[0].x, 123.25, 1e-9) && /350\.5/.test(s7.raw), s7.layers);
 }
 
 // ── values stated in the text of a data sheet ──
@@ -194,6 +209,11 @@ else {
   mk('BaseLink_Physical_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Physical_IsUserDefinedLength: 1, Physical_UserDefinedLength: 10 / ft })));
   mk('IdahoPipe_Physical_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Physical_PipeMaterial: 'Ductile Iron', Physical_PipeDiameter: 0.2 / ft, Physical_HazenWilliamsC: 140, Physical_DarcyWeisbachE: 0.00015 / ft, Physical_CompositeMinorLoss: 0 })));
   mk('IdahoPipe_Hammer_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Hammer_WaveSpeed: 1222 / ft })));
+  // a dipping-tube tank whose volume, air space and table of levels disagree; the table is narrow at both ends
+  mk('HydropneumaticTank', [{ DomainElementID: 30 }]);
+  mk('HydropneumaticTank_Physical_Data', [{ DomainElementID: 30, ...D, Physical_HydropneumaticTankVolume: 7 / ft ** 3, Physical_InflowMinorLossCoefficient: 2.5 }]);
+  mk('HydropneumaticTank_Hammer_Data', [{ DomainElementID: 30, ...D, HydroTankType: 2, Hammer_InitialVolumeOfGas: 1.07 / ft ** 3, Hammer_TankInletOrificeDiameter: 0.3 / ft, Hammer_HydroTankPneumRatioOfLosses: 1, Hammer_GasLawExponent: 1.2, Hammer_HTAirInflowOrificeDiameter: 1.2 / ft, Hammer_HTAirOutflowOrificeDiameter: 1.2 / ft, Hammer_DippingTubeDiameter: 1.2 / ft, Hammer_CompressionChamberVolume: 1.5 / ft ** 3, Hammer_TopElevationDippingTube: 19 / ft, Hammer_BottomElevationDippingTube: 18.36 / ft }]);
+  mk('HydropneumaticTank_Hammer_VariableLevelCurve', [[16, 0.2], [16.3, 2], [18.7, 2], [19, 0.2]].map(([z, d], i) => ({ ItemID: i, DomainElementID: 30, ...D, VariableLevelCurve_LiquidLevel: z / ft, VariableLevelCurve_EquivalentDiameter: d / ft })));
   mk('AirValve_Hammer_Data', [{ DomainElementID: 50, ...D, Hammer_AirInflowOrificeDiameter: 0.05 / ft, Hammer_AirOutflowOrificeDiameter: 0.05 / ft, AirValveType: 1 }]);
   mk('StandardPump_Physical_Data', [{ DomainElementID: 11, ...D, Physical_PumpDefinitionID: 900 }]); mk('BasePump_Hammer_Data', [{ DomainElementID: 11, ...D, HammerPumpType: 0, ShutDownType_TimeDelayUntilShutdown: 5 }]);
   mk('IdahoPumpDefinition', [{ SupportElementID: 900, IdahoPumpDefinition_PumpAndMotorInertia: 2 / 0.0421401, IdahoPumpDefinition_FullSpeed: 1480 }]);
@@ -218,9 +238,35 @@ else {
   const tv = n.valves[0], A2 = ((Math.PI / 4) * 0.2 ** 2) ** 2, cd = (1.2 * ft ** 3) / Math.sqrt(ft);
   t('the roughness follows the friction method of the scenario', n.settings.friction === 'DW' && near(n.pipes[3].roughness, 0.15, 1e-4), n.pipes[3].roughness);
   t('a valve keeps its characteristic, its loss when open, the position it starts from and its closing law', tv?.law === 'curve' && near(tv.opening, 0.4, 1e-3) && near(tv.k0, (2 * 9.80665 * A2) / cd ** 2, 0.01) && [n.event, ...(n.extraEvents ?? [])].some((e) => e.kind === 'valveClose' && e.targets[0] === tv.id && e.start === 5 && near(e.curve![0][1], 0.4, 1e-9) && e.curve![1][1] === 0), tv);
+  const ve = n.nodes.find((x) => x.vessel)!.vessel!;
+  t('a tank is as wide as its body, not as its nozzle, and its air space keeps the volume of the file', ve.volume === 7 && near(ve.diameter!, Math.sqrt((4 * 1.5) / (Math.PI * 0.64)), 1e-3) && near(ve.dipTube!.diameter, 0.1, 1e-4) && notes.some((x) => /air space above the dipping tube/.test(x)) && n.receipt!.items.some((i) => i.must && /widest diameter/.test(i.text)), ve);
   const pu = n.pumps[0], Q = solveSteady(n).flows.get(pu.id)!;
   t('a model database is opened directly: long rows, many pages, feet turned into metres', n.pipes.length === N - 1 && n.nodes.length === N + 2 && near(n.pipes[7].length, 10, 1e-3) && near(n.pipes[7].wavespeed, 1222, 0.1) && near(n.nodes.find((x) => x.id === 'J-7')!.x, 70, 0.02), notes[0]);
   t('the pump keeps its curve, inertia and stop; the free outfall is filled from above', near(pu.inertia, 2, 1e-3) && near(pu.curve[1][0], 0.03, 1e-6) && n.event.kind === 'pumpTrip' && n.nodes.find((x) => x.id === 'Tank')?.topInlet !== undefined && Q > 0.02 && n.nodes.find((x) => x.airValve)?.airValve?.inDiameter === 0.05, `${(Q * 1000).toFixed(1)} L/s`);
+}
+
+// ── long sections whose stations are plain metres, and whose rows are of uneven height ──
+{
+  const T = (s1: string, x: number, y: number, rot = 0) => ({ layer: 'T', s: s1, x, y, h: 3, ...(rot ? { rot } : {}) }), chs = [6.15, 45.5, 105.8, 211.4, 385.4, 571.4, 787.4, 1027.4, 1207.4, 1447.4], il = (c: number) => 655 - c / 1000;
+  const a = [T('Ground Elevation ( m)', -60, 74), T('Pipe Invert Elevation ( m)', -57, 55), T('Depth ( m)', -57, 41), T('Distance ( m )', -57, 30), T('Pipe Slope %', -57, 16), T('WASH VALVE', 787, 170, 90), T('AIR VALVE', 6, 180, 90), ...chs.flatMap((c, i) => [T(c.toFixed(2), c, 26 + (i % 3), 90), T((il(c) + 2).toFixed(3), c, 67, 90), T(il(c).toFixed(3), c, 49, 90), T('2.000', c, 39, 90), ...(i ? [T((c - chs[i - 1]).toFixed(2), (c + chs[i - 1]) / 2, 31)] : [])]), T('2.4', 230, 29, 90)];
+  const A = longSections(a)[0]; t('stations written as plain metres beside the lengths between them are found', A?.points.length === chs.length && near(A.points[3].ch, 211.4, 1e-9) && near(A.points[3].il!, 654.789, 1e-3) && near(A.points[3].gl!, 656.789, 1e-3) && A.items.some((q) => q.type === 'washout' && near(q.ch, 787.4, 1e-6)), A);
+  const b = [T('GROUND LEVEL (m)', -97, 158), T('INVERT LEVEL (m)', -97, 116), T('DEPTH (m)', -97, 81), T('DISTANCE (m)', -97, 61), T('SLOPE', -97, 46), T('ACC. DISTANCE (m)', -97, 18), T('DIAMETER (mm)', -97, -16), T('ARV CHAMBER', 211, 232, 90), T('400', 500, -16), ...chs.map((c) => T(`${Math.floor(c / 1000)}+${(c % 1000).toFixed(2).padStart(6, '0')}`, c, -7, 90)), ...chs.flatMap((c) => [T((il(c) + 2).toFixed(3), c, 144, 90), T(il(c).toFixed(3), c, 104, 90)])];
+  const B = longSections(b)[0]; t('rows of uneven height keep their own numbers, and an ARV chamber is an air valve', B?.points.length === chs.length && near(B.points[4].il!, 654.615, 1e-3) && near(B.points[4].gl!, 656.615, 1e-3) && B.points[4].dn === 400 && B.items.some((q) => q.type === 'airValve' && near(q.ch, 211.4, 1e-6)), B);
+}
+
+// ── a KYPipe model, written here cell by cell ─────────────────────────
+{
+  const { importKypipe } = await import('../src/app/kypipe'); const b: number[] = [0x09, 0, 6, 0x10, 0, 6]; const u16 = (x: number) => b.push(x & 255, (x >> 8) & 255), f64 = (x: number) => b.push(...new Uint8Array(new Float64Array([x]).buffer));
+  const sheet = (rows: (Record<number, string | number>)[]) => { b.push(0x0a, 0x09, 0, 6, 0x10, 0, 6); rows.forEach((r, i) => { for (const [c, v] of Object.entries(r)) { if (typeof v === 'number' && Number.isInteger(v) && v >= 0) { b.push(0x7e); u16(i); u16(+c); u16(1); const q = ((v << 2) | 2) >>> 0; b.push(q & 255, (q >> 8) & 255, (q >> 16) & 255, q >>> 24); } else if (typeof v === 'number') { b.push(0x03); u16(i); u16(+c); u16(1); f64(v); } else { b.push(0x04, 9 + v.length); u16(i); u16(+c); u16(1); u16(v.length); b.push(0); for (const ch of v) b.push(ch.charCodeAt(0)); } } }); };
+  sheet([{ 0: 'settings', 3: 1 }]);
+  sheet([{ 0: 'Pump-1', 1: 0, 2: 5, 3: 10.5, 5: 73.5, 6: 11.25, 7: 63, 13: 4, 14: 1, 15: 1778, 19: 21 }, { 0: 'CV-1', 1: 10, 2: 5, 3: 10.5, 13: 12, 14: 2 }, { 0: 'J-1', 1: 20, 2: 5, 3: 10.75, 13: 1, 14: 3 }, { 0: 'SDO-1', 1: 30, 2: 5, 3: 10.75, 13: 13, 14: 4 }, { 1: 500, 2: 5, 3: 12, 13: 1, 14: 5 }, { 0: 'R-1', 1: 1000, 2: 5, 3: 14, 4: 14, 13: 3, 14: 6 }]);
+  sheet([{ 0: 'P-1', 1: 'Pump-1', 3: 'CV-1', 5: 1.5, 6: 250, 7: 130, 17: '2', 26: 1222.6 }, { 0: 'P-2', 1: 'J-1', 3: 'CV-1', 5: 2, 6: 250, 7: 130, 26: 1222.6 }, { 0: 'P-3', 1: 'J-1', 3: 'SDO-1', 5: 10, 6: 300, 7: 140, 26: 625.9 }, { 0: 'P-4', 1: 'SDO-1', 3: 'N5', 5: 1000, 6: 300, 7: 140, 26: 625.9 }, { 0: 'P-5', 1: 'N5', 3: 'R-1', 5: 900, 6: 300, 7: 140, 26: 625.9 }]);
+  sheet([{ 0: '45Elbow, long radius', 1: '1', 2: 0.2 }, { 0: '*90Elbow, standard', 1: '2', 2: 0.75 }]); sheet([{ 0: 'pump-1', 1: 2, 2: 'speed ratio', 3: 1 }, { 0: 'pump-1', 1: 2, 2: 'trip', 3: '---' }]);
+  for (let i = 0; i < 20; i++) b.push(0);
+  const { network: k, notes: kn } = importKypipe(new Uint8Array(b), 'line.p2k'), st = solveSteady(k), q = st.flows.get('Pump-1 unit')!;
+  t('a KYPipe file: points, pipes, fittings, wave speeds and the duty of the pump', k.pipes.length === 5 && near(k.pipes[3].length, 1000, 1e-6) && near(k.pipes[0].minorLoss ?? 0, 0.75, 1e-9) && near(k.pipes[4].wavespeed, 625.9, 1e-6) && near(k.pumps[0].curve[1][0], 0.063, 1e-9) && near(k.nodes.find((x) => x.id === 'Pump-1 suction')!.head!, 11.25, 1e-9) && k.name === 'line', kn);
+  t('its valve faces away from the pump whichever way its pipes were drawn, and the line runs', st.converged && q > 0.04 && near(st.flows.get('P-2')!, -q, 1e-6) && k.valves[0].check === true, q);
+  t('its pump stop is kept, and what was not read is said', k.event.kind === 'pumpTrip' && k.event.targets[0] === 'Pump-1 unit' && k.event.start === 2 && k.receipt!.items.some((i) => i.group === 'left' && i.must && /SDO-1/.test(i.text)) && k.receipt!.items.some((i) => i.must && /inertia/.test(i.text)), k.receipt!.items.map((i) => i.text));
 }
 
 console.log(`${pass} passed, ${fail} failed`);

@@ -352,7 +352,7 @@ export const AR_PANELS: Record<string, string> = {
   'Go to the workspace': 'الانتقال إلى مساحة العمل', 'Start a project': 'ابدأ مشروعًا', 'Build from drawings with AI': 'إنشاء النموذج من المخططات بالذكاء الاصطناعي',
   'Plans, long sections, data sheets, DXF or Excel: the copilot reads them, asks for what is missing, builds and tests the model.': 'المخططات والقطاعات الطولية وصحائف البيانات وملفات DXF أو Excel: يقرؤها المساعد ويطلب ما ينقص ثم ينشئ النموذج ويختبره.',
   'A pumped or gravity main from its long section in four short steps.': 'خط ضخ أو جاذبية من قطاعه الطولي في أربع خطوات قصيرة.', 'Blank model': 'نموذج فارغ', 'Draw the network yourself.': 'ارسم الشبكة بنفسك.',
-  'EPANET .inp, spreadsheet, long section, DXF or GIS layer.': 'ملف EPANET أو جدول أو قطاع طولي أو DXF أو طبقة GIS.', 'A SurgeSpace project file (.surge.json).': 'ملف مشروع SurgeSpace ‏(.surge.json).',
+  'EPANET, WaterGEMS and KYPipe models, spreadsheet, long section, CAD or GIS layer.': 'نماذج EPANET و WaterGEMS و KYPipe أو جدول أو قطاع طولي أو CAD أو طبقة GIS.', 'A SurgeSpace project file (.surge.json).': 'ملف مشروع SurgeSpace ‏(.surge.json).',
   Recent: 'الأحدث', Examples: 'أمثلة', 'Last session': 'الجلسة السابقة', 'New in 3.0': 'الجديد في 3.0', Tip: 'نصيحة', Learn: 'تعلّم', 'Take the 1-minute tour': 'جولة في دقيقة واحدة',
   'Quick start and tutorials': 'البدء السريع والدروس', 'Show this page when SurgeSpace starts': 'اعرض هذه الصفحة عند بدء SurgeSpace', 'Start page': 'صفحة البداية',
   Drawings: 'المخططات', Review: 'المراجعة', 'Missing data': 'البيانات الناقصة', Protection: 'الحماية',

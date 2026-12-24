@@ -3,8 +3,9 @@
 // of the Godunov type). Nodes, pumps, valves and devices are written again here from their equations, and nothing is taken from
 // the engine but the physical constants and the steady state, which is checked before it is used. An error in one of the two
 // programs therefore shows as a difference between them.
-import { G, HB, HV, NU, RHO, applyFluid, type Network, type NetNode, type Pipe, type Pump, type TransientEvent, type Valve } from '../engine/types';
+import { G, HB, HV, NU, RHO, applyFluid, type Network, type NetNode, type Pipe, type CheckValveSpec, type Pump, type TransientEvent, type Valve } from '../engine/types';
 import { partPumps } from '../engine/prepare';
+import { shutsAtOnce } from '../engine/devices';
 
 const PI4 = Math.PI / 4, AIR = 287.1 * 293.15; // R·T of air at 20 °C, J/kg
 
@@ -25,17 +26,17 @@ export interface SecondResult {
 /** What this program does not calculate. With any of these the run has no second opinion. */
 export function notCovered(net: Network): string[] {
   const out = new Set<string>(), ev = [net.event, ...(net.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
-  const real = (s?: { mode: string; openTime?: number }) => !!s && (s.mode !== 'ideal' || !!s.openTime);
+  const real = (s?: CheckValveSpec) => !!s && !shutsAtOnce(s);
   for (const n of net.nodes) {
     if (n.airValve?.closeTime && !n.airValve.treatAsJunction) out.add('an air valve that closes slowly');
     if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir'); if (n.outlet?.closes) out.add('an outlet that closes');
   }
-  for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); if (real(p.checkValve)) out.add('a check valve that closes late'); }
+  for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); }
   for (const p of net.pumps) {
-    if (p.fourQuadrant) out.add('a pump that turns backwards'); if (p.checkValve && real(p.checkSpec)) out.add('a check valve that closes late');
+    if (p.fourQuadrant) out.add('a pump that turns backwards'); if (p.checkValve && real(p.checkSpec)) out.add('a check valve inside a pump that closes late');
     if (!p.checkValve) out.add('a pump without a check valve'); if (p.vsd && p.vsd.active !== false) out.add('a pump that holds a pressure by its speed'); if (p.motor && ev.some((e) => e.pumpMode === 'start' && e.targets.includes(p.id))) out.add('a motor start by its torque curve'); if (p.power) out.add('a constant-power pump');
   }
-  for (const v of net.valves) { if (v.control?.active) out.add('a control valve that keeps acting'); if (v.turbine) out.add('a turbine'); if (real(v.checkSpec)) out.add('a check valve that closes late'); }
+  for (const v of net.valves) { if (v.control?.active) out.add('a control valve that keeps acting'); if (v.turbine) out.add('a turbine'); }
   if (ev.some((e) => e.pumpMode === 'speed' || e.pumpMode === 'torque')) out.add('a speed or torque law of a drive');
   if (net.settings.engine === 'rigid') out.add('a run with rigid water columns');
   return [...out];
@@ -99,6 +100,27 @@ function rotor(p: Pump): Rotor {
 /** Air through an orifice, kg/s, from absolute pressure a to b, Pa. */
 const orifice = (cda: number, a: number, b: number) => { if (a <= b || cda <= 0) return 0; const r = Math.max(b / a, 0.528), k = r > 0.528 ? Math.sqrt(7 * (r ** (2 / 1.4) - r ** (2.4 / 1.4))) : 0.686; return (cda * a * k) / Math.sqrt(AIR); };
 
+/** The disc of a check valve: it stays open while the water turns, and starts to shut by its own rule. */
+function disc(c: CheckValveSpec, A: number, shutNow: boolean) {
+  const K = (c.kOpen ?? 1) / (2 * G * A * A), past: number[] = []; let turned = NaN, from = NaN, share = 1, opened = NaN, limit = c.mode === 'velocity' ? Math.max(0, c.reverseVelocity ?? 0.3) : 0;
+  const d = {
+    shut: shutNow, extra: () => (share >= 1 ? 0 : K * (1 / Math.max(share, 1e-3) ** 2 - 1)),
+    /** At the start of a step: v = velocity through it and dh = head over it at the end of the last one. */
+    move(v: number, dh: number, now: number, dt: number) {
+      if (d.shut) { if (dh > (c.openHead ?? 1e-3)) { d.shut = false; share = c.openTime ? 0.02 : 1; opened = now - dt; turned = from = NaN; past.length = 0; } return; }
+      if (shutsAtOnce(c)) { if (v <= 1e-9) d.shut = true; return; }
+      if (from === from) { share = c.closeTime ? 1 - (now - from) / c.closeTime : 0; if (share <= 1e-3) { share = 0; d.shut = true; } return; }
+      if (c.openTime && share < 1) share = Math.min(1, Math.max(0.02, (now - opened) / c.openTime));
+      const last = past[past.length - 1] ?? v; past.push(v); while ((past.length - 1) * dt > 0.1 && past.length > 3) past.shift();
+      if (v > 1e-9) { turned = NaN; return; }
+      if (turned !== turned) { turned = last > v ? now - dt - (dt * -v) / (last - v) : now - dt; if (c.mode === 'dynamic') { const a = (past[0] - v) / Math.max((past.length - 1) * dt, dt), t = byX(c.dynamic ?? [[0, 0]]); limit = line(t, Math.max(a, 0)); } }
+      const go = c.mode === 'ideal' || (c.mode === 'delay' ? now - turned >= (c.delay ?? 0) : -v >= limit); if (!go) return;
+      from = c.mode === 'delay' ? Math.max(turned + (c.delay ?? 0), now - dt) : now - dt; share = c.closeTime ? 1 - (now - from) / c.closeTime : 0; if (share <= 1e-3) { share = 0; d.shut = true; }
+    },
+  };
+  return d;
+}
+
 /** Water depth in a tank for a volume of water in it. */
 function depths(shape: string, D: number, L: number, V: number): (w: number) => number {
   const H = shape === 'vertical' ? L : D; if (shape === 'vertical') return (w) => w / (PI4 * D * D);
@@ -118,7 +140,7 @@ function partValves(net: Network, st: SecondInput): { net: Network; st: SecondIn
   const nodes = [...net.nodes], valves = [...net.valves], heads = new Map(st.heads), flows = new Map(st.flows);
   const pipes = net.pipes.map((p) => {
     if (!p.checkValve || p.closed) return p; const a = net.nodes.find((n) => n.id === p.from)!, id = `${p.id}|after the valve`, k = p.checkValve.kOpen ?? 1, D = p.checkValve.diameter ?? p.diameter, q = Math.max(0, st.flows.get(p.id) ?? 0);
-    nodes.push({ id, kind: 'junction', x: a.x, y: a.y, elev: a.elev }); valves.push({ id, from: p.from, to: id, diameter: D, k0: Math.max(k, 1e-3), opening: 1, check: true });
+    nodes.push({ id, kind: 'junction', x: a.x, y: a.y, elev: a.elev }); valves.push({ id, from: p.from, to: id, diameter: D, k0: Math.max(k, 1e-3), opening: 1, check: true, checkSpec: p.checkValve });
     heads.set(id, q > 1e-9 ? st.heads.get(p.from)! - (Math.max(k, 1e-3) * q * q) / (2 * G * (PI4 * D * D) ** 2) : st.heads.get(p.to)!); flows.set(id, q); flows.set(p.id, q);
     return { ...p, from: id, checkValve: undefined };
   });
@@ -278,8 +300,10 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   for (const v of net0.valves) {
     const Av = PI4 * v.diameter ** 2, i = at.get(v.from)!, j = at.get(v.to)!, q = st.flows.get(v.id) ?? 0, A = acts('valve', v.id), a0 = st.openings?.get(v.id) ?? openArea(v, v.opening); let k0 = v.k0 / (2 * G * Av * Av), open = a0; const dH = H0[i] - H0[j];
     if (Math.abs(q) > 1e-9 && a0 > 0) { if (v.pbv !== undefined || v.gpv?.length) k0 = Math.max((a0 * a0 * Math.abs(dH)) / (q * q), 1e-9); else if (!v.control) gapAt(v.id, (k0 / (a0 * a0)) * q * Math.abs(q) - dH); }
+    const Av2 = PI4 * (v.checkSpec?.diameter ?? v.diameter) ** 2, atOnce = shutsAtOnce(v.checkSpec), flap = v.check && v.checkSpec && (!atOnce || v.checkSpec.openHead) ? disc(v.checkSpec, Av2, q <= 0 || a0 <= 0) : null;
     let s = v.control ? strokeFor(v, a0) : v.opening, cur: (typeof A)[number] | null = null, sAt = s;
-    const l: Link = { i, j, Q: q, th: 1, flow: (dh) => (open <= 0 ? 0 : v.check && dh <= 0 ? 0 : loss(k0 / (open * open), k0 / (open * open))(dh)) };
+    const l: Link = { i, j, Q: q, th: 1, flow: (dh) => (open <= 0 ? 0 : flap?.shut ? 0 : flap && !atOnce ? loss(k0 / (open * open) + flap.extra(), k0 / (open * open) + flap.extra())(dh) : v.check && dh <= 0 ? 0 : loss(k0 / (open * open), k0 / (open * open))(dh)) };
+    if (flap) before.push(() => flap.move(l.Q / Av2, headNow[i] - headNow[j], now, dt));
     if (A.length) before.push(() => {
       for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { sAt = cur ? s : sAt; cur = a; } }
       if (!cur) return; const e = cur.e;

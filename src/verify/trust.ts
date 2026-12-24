@@ -71,8 +71,11 @@ export function verify(net: Network, r: TransientResult, budget = 240000): Trust
   if (!missing.length && r.ok) {
     const st = solveSteady(net), T = r.steps * r.dt;
     // over the time in which the extremes were still made, with the same time step, or a coarser one when that would take too long
-    const D = Math.min(T, Math.max(60, 1.2 * (r.settle?.tLastExtreme ?? T))), time = (steps: number) => { const t0 = Date.now(); secondRun(net, st, { duration: steps * r.dt, dt: r.dt }); return Date.now() - t0; }; time(20); const start = time(1), perStep = Math.max(time(100) - start, 1) / 100;
+    // the line has its own extremes, often long after the highest and lowest pressure of the whole system
+    let made = r.settle?.tLastExtreme ?? T; const pipeOf = new Map(net.pipes.map((p) => [p.id, p])); for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { const p = pipeOf.get(e.id), ha = p ? st.heads.get(p.from) : undefined, hb = p ? st.heads.get(p.to) : undefined, rest = ha === undefined || hb === undefined ? NaN : ha + ((hb - ha) * e.s[i]) / Math.max(e.s[e.s.length - 1], 1e-9); if (!(Math.abs(e.hMax[i] - rest) < 0.5)) made = Math.max(made, e.tMax[i]); if (!(Math.abs(e.hMin[i] - rest) < 0.5)) made = Math.max(made, e.tMin[i]); }
+    const short = Math.min(T, Math.max(60, 1.2 * (r.settle?.tLastExtreme ?? T))); let D = Math.min(T, Math.max(short, 1.05 * made)); const time = (steps: number) => { const t0 = Date.now(); secondRun(net, st, { duration: steps * r.dt, dt: r.dt }); return Date.now() - t0; }; time(20); const start = time(1), perStep = Math.max(time(100) - start, 1) / 100;
     let dt = r.dt; while (perStep * (D / dt) > budget * 0.35 && dt < r.dt * 3) dt *= 1.25;
+    if (perStep * (D / dt) > budget * 0.8) D = Math.max(short, Math.min(D, (0.8 * budget * dt) / perStep));
     const b = secondRun(net, st, { duration: D, dt, budget });
     if (!b) lines.push({ state: 'check', text: 'The second calculation did not finish' });
     else {
@@ -83,7 +86,7 @@ export function verify(net: Network, r: TransientResult, budget = 240000): Trust
         const w = b.pipes[e.id]; if (!w || !close.has(e.id)) continue; const N = w.max.length, L = e.s[e.s.length - 1];
         for (let k = 0; k < N; k++) {
           const x = ((k + 0.5) / N) * L; let i = 1; while (i < e.s.length - 1 && e.s[i] < x) i++; const f = (x - e.s[i - 1]) / Math.max(e.s[i] - e.s[i - 1], 1e-9), mix = (a: ArrayLike<number>) => a[i - 1] + (a[i] - a[i - 1]) * f, z = mix(e.z);
-          swing = Math.max(swing, mix(e.hMax) - mix(e.hMin)); see(mix(e.hMax) - z, w.max[k] - z, false, `${e.id} @ ${Math.round(x)} m`); see(mix(e.hMin) - z, w.min[k] - z, true, `${e.id} @ ${Math.round(x)} m`);
+          swing = Math.max(swing, mix(e.hMax) - mix(e.hMin)); if (e.tMax[i] <= D) see(mix(e.hMax) - z, w.max[k] - z, false, `${e.id} @ ${Math.round(x)} m`); if (e.tMin[i] <= D) see(mix(e.hMin) - z, w.min[k] - z, true, `${e.id} @ ${Math.round(x)} m`);
         }
       }
       for (const id of b.resolved) { const z = by.get(id)!.elev; see(r.nodeMax[id] - z, b.nodeMax[id] - z, false, id); see(r.nodeMin[id] - z, b.nodeMin[id] - z, true, id); }

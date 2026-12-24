@@ -1,5 +1,5 @@
 // Surge protection device physics, kept free of the time loop so each relation can be tested on its own.
-import { G, HB, RHO, type AirValve, type MotorStart, type SurgeVessel, type TurbineCharacteristic } from './types';
+import { G, HB, RHO, type AirValve, type CheckValveSpec, type MotorStart, type SurgeVessel, type TurbineCharacteristic } from './types';
 
 export const RAIR = 287.1; // J/(kg·K)
 export const TAIR = 293.15; // K
@@ -271,6 +271,11 @@ export function controlArea(kq: number, Q: number, dH: number): number {
 
 // ── check valves ────────────────────────────────────────────────────────
 /** Reverse velocity at which a check valve closes, from its dynamic characteristic (deceleration → velocity). */
+/** A check valve that follows the flow without a lag: no reverse flow, no slam. */
+export function shutsAtOnce(s?: CheckValveSpec): boolean {
+  return !s || (!s.openTime && (s.mode === 'ideal' || (s.mode === 'delay' && !s.delay && !s.closeTime)));
+}
+/** Reverse velocity at closure from the maker's curve. */
 export function dynamicReverseVelocity(curve: [number, number][] | undefined, decel: number): number {
   if (!curve || !curve.length) return 0;
   return Math.max(0, interpTable(curve, Math.max(decel, 0)));

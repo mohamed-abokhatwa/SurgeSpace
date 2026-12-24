@@ -16,7 +16,7 @@ import { runRigid } from './rigid';
 import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve } from './hydraulics';
 import { solveSteady, type SteadyResult } from './steady';
 import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
-import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, savOpening, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
+import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, savOpening, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
 import { prepareNetwork } from './prepare';
 import { joinSeries, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
@@ -324,9 +324,9 @@ interface CvState {
 }
 
 type Element =
-  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number } }
-  | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; cv?: CvState; kq: number }
-  | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; inert: number; pipe: number };
+  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number } }
+  | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; need?: number; cv?: CvState; kq: number }
+  | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; need?: undefined; inert: number; pipe: number };
 
 export function runTransient(net: Network, opt: RunOptions = {}): TransientResult {
   if (net.settings.engine === 'rigid') return runRigid(net, opt);
@@ -587,7 +587,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     pendingRise.push({ k: slams.length - 1, node, tEnd: t + Math.min(Math.max(2 * L, 0.2), 2), h0, left: 3 });
   };
   const makeCv = (spec: CheckValveSpec | undefined, A: number): CvState | undefined => {
-    if (!spec || (spec.mode === 'ideal' && !spec.openTime)) return undefined;
+    if (!spec || shutsAtOnce(spec)) return undefined;
     const nw = Math.max(2, Math.round(0.1 / dt));
     return { spec, A, kcv: (spec.kOpen ?? 1) / (2 * G * A * A), state: 'open', s: 1, tRev: -1, tStart: 0, vr: spec.mode === 'velocity' ? Math.max(spec.reverseVelocity ?? 0.3, 0) : 0, ring: new Float64Array(nw + 1), nRing: 0, vLast: 0 };
   };
@@ -618,7 +618,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const q = ks.reduce((sum, k) => sum + (steady.flows.get(net.pumps[k].id) ?? 0), 0);
     const e: Extract<Element, { kind: 'pump' }> = {
       kind: 'pump', idx: ks[0], ids: ks.map((k) => net.pumps[k].id), m, curve: pumpCurve(p), i: nIdx.get(p.from)!, j: nIdx.get(p.to)!, Q: q, alpha: p.on ? s0 : 0, alphaSet: s0, tripped: false, on: p.on,
-      closed: !p.on || q <= 0, check: p.checkValve && (!p.checkSpec || (p.checkSpec.mode === 'ideal' && !p.checkSpec.openTime)),
+      closed: !p.on || q <= 0, check: p.checkValve && shutsAtOnce(p.checkSpec), need: p.checkSpec?.openHead,
       cv: p.checkValve ? makeCv(p.checkSpec, area(p.checkSpec?.diameter ?? net.pipes.find((x) => x.from === p.to || x.to === p.to)?.diameter ?? 0.3)) : undefined, T: 0, I: p.inertia * (opt.inertiaFactor ?? 1), w: omegaRated(p),
       a, b: b / m, c: c / (m * m), ta: tq.ta, tb: tq.tb / m, tc: tq.tc / (m * m),
       ...(p.fourQuadrant ? { fq: fourQuadrant(p) } : {}),
@@ -633,7 +633,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const A = area(v.diameter);
     const a0 = steady.openings?.get(v.id) ?? valveArea(v, v.opening);
     const q = steady.flows.get(v.id) ?? 0;
-    const e: Extract<Element, { kind: 'valve' }> = { kind: 'valve', idx: k, i: nIdx.get(v.from)!, j: nIdx.get(v.to)!, Q: q, open: a0, base: a0, closed: a0 <= 0, check: !!v.check && (!v.checkSpec || (v.checkSpec.mode === 'ideal' && !v.checkSpec.openTime)), cv: v.check ? makeCv(v.checkSpec, area(v.checkSpec?.diameter ?? v.diameter)) : undefined, kq: v.k0 / (2 * G * A * A) };
+    const e: Extract<Element, { kind: 'valve' }> = { kind: 'valve', idx: k, i: nIdx.get(v.from)!, j: nIdx.get(v.to)!, Q: q, open: a0, base: a0, closed: a0 <= 0, check: !!v.check && shutsAtOnce(v.checkSpec), need: v.checkSpec?.openHead, cv: v.check ? makeCv(v.checkSpec, area(v.checkSpec?.diameter ?? v.diameter)) : undefined, kq: v.k0 / (2 * G * A * A) };
     if ((v.pbv !== undefined || v.gpv?.length) && Math.abs(q) > 1e-9 && a0 > 0) {
       // pressure-breaker / general-purpose valve: its steady head loss becomes a fixed restriction for the surge run
       const dh = Math.abs((steady.heads.get(v.from) ?? 0) - (steady.heads.get(v.to) ?? 0));
@@ -1065,6 +1065,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     };
     const hasCheck = e.check;
     if (hasCheck && res(0) >= 0) return finish(0, true); // non-return valve shut: flow would reverse
+    if (hasCheck && e.closed && e.need) { finish(0, true); if (Hn[e.i] + (e.kind === 'pump' ? pHead(e, 0, e.alpha) : 0) - Hn[e.j] <= e.need) return; } // it lifts only at its opening head
     // bracket the root (res is increasing in Q)
     let q0 = hasCheck ? Math.max(e.Q, 1e-9) : e.Q;
     let f0 = res(q0);
@@ -1139,7 +1140,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         e.Q = 0;
         const al = alphaAt(e, 0);
         const lift = e.kind === 'pump' ? pHead(e, 0, al) : 0;
-        if (e.kind !== 'rigid' && e.check && e.cv?.state !== 'closed' && Hn[e.i] + lift > Hn[e.j] + 1e-6 && canPass(e)) { e.closed = false; reopened = true; }
+        if (e.kind !== 'rigid' && e.check && e.cv?.state !== 'closed' && Hn[e.i] + lift > Hn[e.j] + (e.need ?? 1e-6) && canPass(e)) { e.closed = false; reopened = true; }
       }
       if (!reopened) { for (const k of c.els) { const e = elements[k]; if (e.closed && e.kind === 'pump') e.alpha = alphaAt(e, 0); } return; }
     }

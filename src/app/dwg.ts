@@ -1,7 +1,7 @@
 // AutoCAD drawings (.dwg) read directly, written from the published description of the format. Only what a surge
 // model needs is taken: the lines, polylines, texts and block positions of the model space with their layers. They are
-// handed on as a small DXF, so everything that reads a DXF reads a DWG too. Formats: 2000, 2004–2006 and 2010 to today.
-// The 2007–2009 format is packed differently and is turned away with a message that says what to do.
+// handed on as a small DXF, so everything that reads a DXF reads a DWG too. Formats: 2000 to today.
+// The 2007–2009 format is packed in its own way: pages woven together with check bytes, and literals written out of order.
 
 const SAVE_AS = 'In AutoCAD use SAVEAS and choose DXF or a 2018 drawing, then add that file.';
 
@@ -107,6 +107,68 @@ function sections(d: Uint8Array): (name: string) => Part {
   };
 }
 
+// ── the 2007–2009 format ───────────────────────────────────────────────
+const i64 = (d: Uint8Array, o: number) => u32(d, o) + i32(d, o + 4) * 2 ** 32;
+/** Undo the weaving: block after block, k data bytes of every 255; the check bytes are left out. */
+function unweave(src: Uint8Array, blocks: number, k: number): Uint8Array { const out = new Uint8Array(blocks * k); for (let b = 0, o = 0; b < blocks; b++) for (let j = 0; j < k; j++) out[o++] = src[b + j * blocks]; return out; }
+/** For runs of 1 to 31 new bytes: the pieces in the order they are written, [where in the source, how many]. */
+const PIECES: [number, number][][] = [[], [[0, 1]], [[0, 2]], [[0, 3]], [[0, 4]], [[4, 1], [0, 4]], [[5, 1], [1, 4], [0, 1]], [[5, 2], [1, 4], [0, 1]], [[0, 8]], [[8, 1], [0, 8]], [[9, 1], [1, 8], [0, 1]], [[9, 2], [1, 8], [0, 1]], [[8, 4], [0, 8]], [[12, 1], [8, 4], [0, 8]], [[13, 1], [9, 4], [1, 8], [0, 1]], [[13, 2], [9, 4], [1, 8], [0, 1]], [[0, 16]],
+  [[9, 8], [8, 1], [0, 8]], [[17, 1], [1, 16], [0, 1]], [[16, 3], [0, 16]], [[16, 4], [0, 16]], [[20, 1], [16, 4], [0, 16]], [[20, 2], [16, 4], [0, 16]], [[20, 3], [16, 4], [0, 16]], [[16, 8], [0, 16]], [[17, 8], [16, 1], [0, 16]], [[25, 1], [17, 8], [16, 1], [0, 16]], [[25, 2], [17, 8], [16, 1], [0, 16]], [[24, 4], [16, 8], [0, 16]], [[28, 1], [24, 4], [16, 8], [0, 16]], [[28, 2], [24, 4], [16, 8], [0, 16]], [[30, 1], [26, 4], [18, 8], [2, 16], [0, 2]]];
+function unpack2007(src: Uint8Array, size: number): Uint8Array {
+  const out = new Uint8Array(size), end = src.length; let i = 0, o = 0, op = src[i++], n = 0, off = 0;
+  const piece = (at: number, len: number) => { // two and three bytes are written backwards, sixteen as two halves the other way round
+    if (len === 2 || len === 3) for (let k = len - 1; k >= 0; k--) out[o++] = src[at + k];
+    else if (len === 16) { out.set(src.subarray(at + 8, at + 16), o); out.set(src.subarray(at, at + 8), o + 8); o += 16; }
+    else { out.set(src.subarray(at, at + len), o); o += len; }
+  };
+  const order = () => {
+    const c = op >> 4;
+    if (c === 0) { n = (op & 15) + 0x13; off = src[i++]; op = src[i++]; n += (op >> 3) & 16; off += ((op & 0x78) << 5) + 1; }
+    else if (c === 1) { n = (op & 15) + 3; off = src[i++]; op = src[i++]; off += ((op & 0xf8) << 5) + 1; }
+    else if (c === 2) { off = src[i] | (src[i + 1] << 8); i += 2; n = op & 7; if (op & 8) { off++; n += src[i++] << 3; op = src[i++]; n += ((op & 0xf8) << 8) + 0x100; } else { op = src[i++]; n += op & 0xf8; } }
+    else { n = c; off = op & 15; op = src[i++]; off += ((op & 0xf8) << 1) + 1; }
+  };
+  if (op >> 4 === 2) { i += 2; n = src[i++] & 7; }
+  while (i < end && o < size) {
+    if (!n) { n = op + 8; if (n === 0x17) { let q = src[i++]; n += q; if (q === 0xff) do { q = src[i] | (src[i + 1] << 8); i += 2; n += q; } while (q === 0xffff && i < end); } }
+    if (o + n > size) throw new Error('unknown instruction');
+    while (n >= 32) { piece(i + 16, 16); piece(i, 16); i += 32; n -= 32; }
+    for (const [at, len] of PIECES[n]) piece(i + at, len); i += n; n = 0;
+    if (i >= end) break;
+    op = src[i++]; order();
+    for (;;) {
+      if (o + n > size || off > o) throw new Error('unknown instruction');
+      for (let k = 0; k < n; k++, o++) out[o] = out[o - off];
+      n = op & 7; if (n || i >= end) break;
+      op = src[i++]; if (op >> 4 === 0) break; if (op >> 4 === 15) op &= 15;
+      order();
+    }
+  }
+  return out;
+}
+
+function sections2007(d: Uint8Array): (name: string) => Part {
+  const raw = unweave(d.subarray(0x80, 0x80 + 0x3d8), 3, 239), packed = i32(raw, 24), head = packed > 0 ? unpack2007(raw.subarray(32, 32 + packed), 0x110) : raw.slice(32, 32 + 0x110), H = (k: number) => i64(head, 8 * k);
+  const system = (at: number, comp: number, size: number, times: number) => { const blocks = Math.ceil((((comp + 7) & ~7) * times) / 239), u = unweave(d.subarray(at, at + blocks * 255), blocks, 239); return comp < size ? unpack2007(u.subarray(0, comp), size) : u.slice(0, size); };
+  const pm = system(0x480 + H(7), H(10), H(11), H(3)), pages = new Map<number, number>(); for (let i = 0, at = 0x480; i + 16 <= pm.length; i += 16) { const size = i64(pm, i), id = i64(pm, i + 8); if (size <= 0) break; if (id > 0) pages.set(id, at); at += size; }
+  const sm = system(pages.get(H(24))!, H(22), H(25), H(27)), parts = new Map<string, { size: number; list: { at: number; id: number; size: number; comp: number }[] }>();
+  for (let i = 0; i + 64 <= sm.length;) {
+    const size = i64(sm, i), len = i64(sm, i + 32), n = i64(sm, i + 56); i += 64; if (len < 0 || len > 400 || n < 0 || n > 1e6) break; let name = ''; for (let j = 0; j + 1 < len; j += 2) { const c = sm[i + j] | (sm[i + j + 1] << 8); if (c) name += String.fromCharCode(c); } i += len;
+    const list: { at: number; id: number; size: number; comp: number }[] = []; for (let j = 0; j < n; j++, i += 56) list.push({ at: i64(sm, i), id: i64(sm, i + 16), size: i64(sm, i + 24), comp: i64(sm, i + 32) });
+    if (name) parts.set(name, { size, list });
+  }
+  return (name) => {
+    const s = parts.get(name); if (!s) throw new Error(name); const list = [...s.list].sort((a, b) => a.at - b.at), open = new Map<number, Uint8Array>();
+    const page = (k: number): Uint8Array => {
+      const have = open.get(k); if (have) return have; const p = list[k], at = pages.get(p.id); let out: Uint8Array = new Uint8Array(p.size);
+      if (at !== undefined) { const blocks = Math.ceil(((p.comp + 7) & ~7) / 251), u = unweave(d.subarray(at, at + blocks * 255), blocks, 251); out = p.comp < p.size ? unpack2007(u.subarray(0, p.comp), p.size) : u.slice(0, p.size); }
+      if (open.size > 200) open.delete(open.keys().next().value as number); open.set(k, out); return out;
+    };
+    const find = (at: number) => { let a = 0, b = list.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (list[m].at <= at) a = m; else b = m - 1; } return a; };
+    return { length: Math.max(s.size, ...(list.length ? [list[list.length - 1].at + list[list.length - 1].size] : [])), get: (at, n) => { const out = new Uint8Array(n); for (let k = find(at); k < list.length && list[k].at < at + n; k++) { const pg = page(k), o = at - list[k].at; out.set(pg.subarray(Math.max(0, o), Math.max(0, Math.min(pg.length, o + n))), Math.max(0, -o)); } return out; } };
+  };
+}
+
 /** Where every object of the drawing starts, by its handle. */
 function objectMap(m: Uint8Array): Map<number, number> {
   const out = new Map<number, number>(); let i = 0;
@@ -124,13 +186,13 @@ type P2 = [number, number];
 interface Ent { type: 'LINE' | 'LWPOLYLINE' | 'TEXT' | 'INSERT'; layer: number; space: number | null; pts: P2[]; z?: number[]; text?: string; h?: number; rot?: number; closed?: boolean; block?: number }
 
 export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, string>; blocks: Map<number, string> } {
-  const ver = String.fromCharCode(...d.slice(0, 6)), V = { AC1015: 2000, AC1018: 2004, AC1024: 2010, AC1027: 2013, AC1032: 2018 }[ver];
+  const ver = String.fromCharCode(...d.slice(0, 6)), V = { AC1015: 2000, AC1018: 2004, AC1021: 2007, AC1024: 2010, AC1027: 2013, AC1032: 2018 }[ver];
   if (!V) throw new Error(ver);
   let src: Part = { length: d.length, get: (at, n) => d.subarray(at, at + n) }, map: Uint8Array;
   if (V === 2000) {
     let at = 0, size = 0; for (let k = 0, n = u32(d, 0x15); k < n; k++) if (d[0x19 + 9 * k] === 2) { at = u32(d, 0x1a + 9 * k); size = u32(d, 0x1e + 9 * k); }
     map = d.subarray(at, at + size);
-  } else { const sec = sections(d), h = sec('AcDb:Handles'); map = h.get(0, h.length); src = sec('AcDb:AcDbObjects'); }
+  } else { const sec = V === 2007 ? sections2007(d) : sections(d), h = sec('AcDb:Handles'); map = h.get(0, h.length); src = sec('AcDb:AcDbObjects'); }
   const ents: Ent[] = [], layers = new Map<number, string>(), blocks = new Map<number, string>();
   const cp = new TextDecoder({ 28: 'windows-1250', 29: 'windows-1251', 30: 'windows-1252', 33: 'windows-1254', 34: 'windows-1253', 35: 'windows-1255', 36: 'windows-1256' }[d[0x13] | (d[0x14] << 8)] ?? 'windows-1252');
   const found: { own: number; e: Ent }[] = [];
@@ -146,22 +208,22 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       const table = type === 51 || type === 49;
       if (!table && ![1, 7, 19, 44, 77].includes(type)) continue;
       objs = r.d = src.get(start, i + size + 4);
-      // texts lie apart, at the end of the data (2010 on)
+      // texts lie apart, at the end of the data (2007 on)
       let str: Bits | null = null;
-      if (V >= 2010) {
+      if (V >= 2007) {
         const f = new Bits(objs, hAt - 1);
         if (f.b()) { const s = new Bits(objs, hAt - 17); let n = s.rs(), at2 = hAt - 17; if (n & 0x8000) { const hi = new Bits(objs, hAt - 33); n = (n & 0x7fff) | (hi.rs() << 15); at2 = hAt - 33; } str = new Bits(objs, at2 - n); }
       }
-      const text = () => { if (V >= 2010) { if (!str) return ''; const n = str.bs(); let s = ''; for (let q = 0; q < n; q++) s += String.fromCharCode(str.rs()); return s; } const n = r.bs(), u = new Uint8Array(n); for (let q = 0; q < n; q++) u[q] = r.rc(); return cp.decode(u).replace(/\0+$/, ''); };
+      const text = () => { if (V >= 2007) { if (!str) return ''; const n = str.bs(); let s = ''; for (let q = 0; q < n; q++) s += String.fromCharCode(str.rs()); return s; } const n = r.bs(), u = new Uint8Array(n); for (let q = 0; q < n; q++) u[q] = r.rc(); return cp.decode(u).replace(/\0+$/, ''); };
       r.h(); for (let n = r.bs(); n; n = r.bs()) { r.h(); r.p += n * 8; }
-      if (table) { r.bl(); if (V >= 2004) r.b(); (type === 51 ? layers : blocks).set(own, text()); continue; }
+      if (table) { r.bl(); if (V >= 2004) r.b(); (type === 51 ? layers : blocks).set(own, text().replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, c: string) => String.fromCharCode(parseInt(c, 16)))); continue; }
       if (r.b()) r.p += (V >= 2010 ? r.bll() : r.rl()) * 8;
       const mode = r.bb(), react = r.bl(), noX = V >= 2004 ? r.b() : 0; if (V >= 2013) r.b();
       const noLinks = V < 2004 ? r.b() : 1;
       let colourRef = false;
       if (V >= 2004) { const c = r.bs(); if (c & 0x8000) r.bl(); colourRef = !!(c & 0x4000); if (c & 0x2000) r.bl(); } else r.bs();
       r.bd(); const lt = r.bb() === 3 ? 1 : 0, ps = r.bb() === 3 ? 1 : 0; let extra = lt + ps; // references that follow the layer
-      if (V >= 2010) { if (r.bb() === 3) extra++; r.rc(); extra += r.b() + r.b() + r.b(); }
+      if (V >= 2007) { if (r.bb() === 3) extra++; r.rc(); } if (V >= 2010) extra += r.b() + r.b() + r.b();
       r.bs(); r.rc();
       const e: Ent = { type: 'LINE', layer: 0, space: null, pts: [] };
       if (type === 19) { const flat = r.b(), x = r.rd(), x2 = r.dd(x), y = r.rd(), y2 = r.dd(y); e.pts = [[x, y], [x2, y2]]; if (!flat) { const z = r.rd(); e.z = [z, r.dd(z)]; } }
@@ -175,7 +237,7 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
         e.type = 'TEXT'; const f = r.rc(); if (!(f & 1)) r.rd(); const x = r.rd(), y = r.rd(); if (!(f & 2)) { r.dd(x); r.dd(y); } r.be(); r.bt();
         if (!(f & 4)) r.rd(); e.rot = f & 8 ? 0 : r.rd(); e.h = r.rd(); if (!(f & 16)) r.rd(); e.pts = [[x, y]]; e.text = text();
       } else if (type === 44) {
-        e.type = 'TEXT'; e.pts = [[r.bd(), r.bd()]]; r.bd(); r.bd(); r.bd(); r.bd(); const dx = r.bd(), dy = r.bd(); r.bd(); r.bd(); if (V >= 2010) r.bd(); e.h = r.bd(); e.rot = Math.atan2(dy, dx); r.bs(); r.bs(); r.bd(); r.bd(); e.text = text();
+        e.type = 'TEXT'; e.pts = [[r.bd(), r.bd()]]; r.bd(); r.bd(); r.bd(); r.bd(); const dx = r.bd(), dy = r.bd(); r.bd(); r.bd(); if (V >= 2007) r.bd(); e.h = r.bd(); e.rot = Math.atan2(dy, dx); r.bs(); r.bs(); r.bd(); r.bd(); e.text = text();
       } else { e.type = 'INSERT'; e.pts = [[r.bd(), r.bd()]]; }
       // the handle part: owner, reactors, dictionary, colour, layer … and the block of an insert at its end
       const q = new Bits(objs, hAt), next = () => refOf(q.h(), own);
@@ -210,7 +272,7 @@ export function dwgToDxf(d: Uint8Array): string {
 export function readDwg(data: Uint8Array, name: string): string {
   const ver = String.fromCharCode(...data.slice(0, 6));
   if (!/^AC10\d\d$/.test(ver)) throw new Error(`${name} is not an AutoCAD drawing.`);
-  if (!['AC1015', 'AC1018', 'AC1024', 'AC1027', 'AC1032'].includes(ver)) throw new Error(`${name} is saved in ${ver === 'AC1021' ? 'the AutoCAD 2007 format' : 'an old AutoCAD format'}, which cannot be read directly. ${SAVE_AS}`);
+  if (!['AC1015', 'AC1018', 'AC1021', 'AC1024', 'AC1027', 'AC1032'].includes(ver)) throw new Error(`${name} is saved in an AutoCAD format from before 2000, which cannot be read directly. ${SAVE_AS}`);
   let out: string;
   try { out = dwgToDxf(data); } catch { throw new Error(`${name} could not be read: the drawing is damaged or protected. ${SAVE_AS}`); }
   if (!/\n(LINE|LWPOLYLINE|TEXT|INSERT)\n/.test(out)) throw new Error(`${name}: no lines or texts were found in the model space.`);

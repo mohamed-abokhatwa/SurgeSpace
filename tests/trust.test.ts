@@ -2,11 +2,12 @@
 // with another program's report; and the elements added with it (pump control valve, submersible pump, wet well, outflows).
 import { runTransient } from '../src/engine/transient';
 import { solveSteady } from '../src/engine/steady';
-import { defaultSettings, type Network } from '../src/engine/types';
+import { defaultSettings, type CheckValveSpec, type Network } from '../src/engine/types';
 import { secondRun, notCovered } from '../src/verify/second';
 import { slim, trustNow, verify } from '../src/verify/trust';
 import { confirmReceipt, openReceipt, receiptFromNotes } from '../src/app/receipt';
 import { against, readExtremes } from '../src/app/otherResults';
+import { healthCheck as health } from '../src/app/health';
 import { parseInp } from '../src/engine/inp';
 import { placeSubmersible } from '../src/app/edit';
 import { partPumps } from '../src/engine/prepare';
@@ -24,6 +25,15 @@ const gapOf = (n: Network) => { const st = solveSteady(n), a = runTransient(n, {
   const wrong = slim(runTransient(n)); wrong.envelopes = wrong.envelopes.map((e) => ({ ...e, hMax: e.hMax.map((h) => h + 12) })); t('a run that is 12 m wrong is not', verify(n, wrong).verdict === 'check'); }
 { const n = main({ nodes: main().nodes.map((x) => (x.id === 'D' ? { ...x, vessel: { volume: 3, gasVolume: 0.3, n: 1.2, connDiameter: 0.25, kIn: 2.5, kOut: 1, shape: 'vertical' as const, diameter: 1.2, bottomElev: 97, dipTube: { length: 0.8, diameter: 0.25 } } } : x)) }), g = gapOf(n); t('a dipping-tube tank is calculated twice, too', !notCovered(n).length && g.v < 0.02 * g.swing, `${g.v.toFixed(3)} m of ${g.swing.toFixed(0)}`); }
 { const n = main({ nodes: main().nodes.map((x) => (x.id === 'T' ? { ...x, topInlet: x.head! + 1 } : x)) }), g = gapOf(n); t('and a tank filled from the top', !notCovered(n).length && g.v < 0.02 * g.swing, `${g.v.toFixed(3)} m of ${g.swing.toFixed(0)}`); }
+// check valves that shut late, on a branch where the flow turns round
+{ const P = (id: string, from: string, to: string, length: number, d = 0.4) => ({ id, from, to, length, diameter: d, roughness: 0.1, wavespeed: 1000, pressureClass: 160 }), J = (id: string, elev: number) => ({ id, kind: 'junction' as const, x: 0, y: 0, elev });
+  const net = (spec: CheckValveSpec, onPipe: boolean): Network => ({ name: 'b', nodes: [{ id: 'A', kind: 'reservoir', x: 0, y: 0, elev: 50, head: 100 }, J('V1', 20), J('V2', 20), J('J', 10), ...(onPipe ? [] : [J('K', 10)]), { id: 'B', kind: 'reservoir', x: 5, y: 0, elev: 50, head: 80 }, { id: 'C', kind: 'reservoir', x: 5, y: 5, elev: 20, head: 40 }], pipes: [P('P1', 'A', 'V1', 400), P('P2', 'V2', 'J', 300), { ...P('P4', onPipe ? 'J' : 'K', 'B', 900), ...(onPipe ? { checkValve: spec } : {}) }, P('P5', 'J', 'C', 1200, 0.25)], pumps: [], valves: [{ id: 'V', from: 'V1', to: 'V2', diameter: 0.4, k0: 0.2, opening: 1 }, ...(onPipe ? [] : [{ id: 'CV', from: 'J', to: 'K', diameter: 0.4, k0: 0.5, opening: 1, check: true, checkSpec: spec }])], event: { kind: 'valveClose', targets: ['V'], start: 1, duration: 25 }, settings: { ...defaultSettings(), duration: 30, runLength: 'fixed', unsteadyFriction: false } } as Network);
+  const specs: CheckValveSpec[] = [{ mode: 'delay', delay: 0.3, closeTime: 0.5 }, { mode: 'velocity', reverseVelocity: 0.3 }, { mode: 'velocity', reverseVelocity: 0.2, closeTime: 0.8, openHead: 2 }, { mode: 'dynamic', dynamic: [[0, 0], [1, 0.2], [5, 0.6]] }, { mode: 'ideal', openTime: 2 }, { mode: 'delay', delay: 1.5, kOpen: 2 }]; let worst = 0, slams = 0, out = 0;
+  for (const spec of specs) for (const onPipe of [true, false]) { const n = net(spec, onPipe), st = solveSteady(n), a = runTransient(n, { steady: st, dtMax: 0.01 }), b = secondRun(n, st, { duration: 30, dt: a.dt })!; out += notCovered(n).length; slams += a.slams.length; worst = Math.max(worst, Math.abs(Math.max(...a.envelopes.find((e) => e.id === 'P4')!.hMax) - Math.max(...b.pipes.P4.max))); }
+  t('check valves that shut late slam alike in both calculations', out === 0 && slams === 12 && worst < 1.5, `${worst.toFixed(2)} m`);
+  const lift = (openHead?: number) => { const n = net({ mode: 'ideal', openHead }, false); n.nodes.find((x) => x.id === 'A')!.head = 82.5; n.pipes = n.pipes.filter((p) => p.id !== 'P5'); n.nodes = n.nodes.filter((x) => x.id !== 'C'); n.valves[0].opening = 0; n.event = { kind: 'valveOpen', targets: ['V'], start: 1, duration: 5 }; const r = runTransient(n); return Math.max(...r.checkValves.CV.flow); };
+  t('a check valve that shuts at once also needs its opening head', lift() > 0.02 && lift(8) < 1e-6, [lift(), lift(8)].map((q) => q.toExponential(2)).join(' / ')); }
+{ const n = main({ nodes: main().nodes.map((x) => (x.id === 'D' ? { ...x, vessel: { volume: 7, gasVolume: 1.07, n: 1.2, connDiameter: 0.3, kIn: 2.7, kOut: 2.7, shape: 'vertical' as const, diameter: 0.2, bottomElev: 97 } } : x)) }); t('a tank as thin as its nozzle is refused before the run', health(n).some((h) => h.level === 'error' && /m long/.test(h.title) && !!h.fix)); }
 { const n = main(); n.pumps[0].checkValve = false; t('what the second calculation cannot do is said', notCovered(n).length === 1 && verify(n, slim(runTransient(n))).verdict !== 'verified'); }
 { const n = main(); n.nodes[3].elev = 175; const v = verify(n, slim(runTransient(n))); t('a steady state below vapour pressure is refused', v.verdict === 'check' && v.lines.some((l) => /cannot exist/.test(l.text))); }
 { const n = main(); n.nodes[3].guess = ['elev']; const r = runTransient(n); t('assumed values keep a result from being verified', trustNow(n, r, { verdict: 'verified', lines: [] }).verdict === 'check'); }

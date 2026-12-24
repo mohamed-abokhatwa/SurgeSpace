@@ -105,6 +105,9 @@ export function healthCheck(net: Network): Issue[] {
       if (n.vessel || n.airValve || n.tank || n.sav || n.relief || n.outlet) out.push({ level: 'warn', title: `Source ${n.id}: devices on a source are ignored`, ref: r });
     }
     if (n.vessel && n.vessel.gasInput !== 'precharge' && n.vessel.gasVolume >= n.vessel.volume) out.push({ level: 'error', title: `Air vessel ${n.id}: gas volume must be less than the vessel volume`, ref: r, fix: { label: 'Start half full of gas', apply: mapNode(n.id, (x) => ({ ...x, vessel: { ...x.vessel!, gasVolume: x.vessel!.volume / 2 } })) } });
+    if (n.vessel?.diameter && n.vessel.shape !== 'sphere') { // a diameter typed as that of the connection makes a tank as tall as a mast, and its water column pulls the gas below vacuum
+      const D = n.vessel.diameter, long = n.vessel.volume / ((Math.PI / 4) * D * D); if (long > 12 * D && long > 6) { const d = Math.ceil(Math.cbrt((4 * n.vessel.volume) / (Math.PI * 3)) * 20) / 20; out.push({ level: 'error', title: `Air vessel ${n.id}: with a diameter of ${D} m it would be ${long.toFixed(0)} m long`, detail: 'Enter the diameter of the tank body, not of its connection.', ref: r, fix: { label: `Diameter ${d} m`, apply: mapNode(n.id, (x) => ({ ...x, vessel: { ...x.vessel!, diameter: d } })) } }); }
+    }
     if (n.tank && n.tank.topElev <= n.tank.bottomElev) out.push({ level: 'error', title: `Tank ${n.id}: top must be above the bottom`, ref: r, fix: { label: 'Top 5 m above the bottom', apply: mapNode(n.id, (x) => ({ ...x, tank: { ...x.tank!, topElev: x.tank!.bottomElev + 5 } })) } });
   }
 

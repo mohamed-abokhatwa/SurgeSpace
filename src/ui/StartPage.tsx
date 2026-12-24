@@ -67,7 +67,7 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
               {card('new', 'Blank model', 'Draw the network yourself.', act.blank)}
               {card('open', 'Open project…', 'A SurgeSpace project file (.surge.json).', act.open)}
               {card('wave', 'New model wizard', 'A pumped or gravity main from its long section in four short steps.', act.wizard)}
-              {card('import', 'Import', 'EPANET .inp, spreadsheet, long section, DXF or GIS layer.', act.importFile)}
+              {card('import', 'Import', 'EPANET, WaterGEMS and KYPipe models, spreadsheet, long section, CAD or GIS layer.', act.importFile)}
               {card('report', 'Build from drawings with AI', 'Step by step: you review every value the AI reads, with its place on the page.', act.aiDrawings, 'wide')}
             </div>
           </section>

@@ -18,7 +18,7 @@ export function confirmReceipt(n: Network, keys?: string[], ok = true): Network 
 
 /** The notes of an importer, sorted: what it put in by itself, what it could not take, and what it read. */
 export function receiptFromNotes(file: string, notes: string[], more: ReceiptItem[] = []): Receipt {
-  const put = /was put in|were put in|put in for|assumed|got a wave speed|had no coordinates/i, lost = /not supported|ignored|not carried over|taken as an open valve|modelled as an open valve|no head loss curve/i, plain = /had no coordinates/i;
+  const put = /was put in|were put in|put in for|assumed|got a wave speed|had no coordinates|widest diameter of the table/i, lost = /not supported|ignored|not carried over|taken as an open valve|modelled as an open valve|no head loss curve/i, plain = /had no coordinates/i;
   const items = notes.map((text, k): ReceiptItem => ({ key: `n${k}`, text, group: lost.test(text) ? 'left' : put.test(text) ? 'assumed' : 'read', ...((lost.test(text) || put.test(text)) && !plain.test(text) ? { must: true } : {}) }));
   return { file, items: [...items, ...more] };
 }

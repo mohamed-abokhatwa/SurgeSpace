@@ -227,7 +227,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
         y[k] = p[k] * net.valves[l.ref].pbv! * (q < 0 ? -1 : 1);
       } else if (l.kind === 'valve') {
         const kv = valveKv(net.valves[l.ref], cst[k] === 'open' ? 1 : areas.get(net.valves[l.ref].id)!);
-        const dh = Math.max(2 * kv * Math.abs(q), 1e-7);
+        const dh = Math.max(2 * kv * Math.abs(q), 1e-5); // as for the pipes
         p[k] = 1 / dh;
         y[k] = p[k] * kv * q * Math.abs(q);
       } else {
