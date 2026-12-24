@@ -17,7 +17,7 @@ import { summarise, margin, pumpStations, runScenarios, scenarioNet, steadyLowes
 export { DEFAULT_RATES, type Rates } from './rates';
 import { drainsAfterStop, drainText } from '../../engine/drain';
 import { DEFAULT_RATES, type Rates } from './rates';
-import { fitter, type FitVessel } from './vesselFit';
+import { VESSEL_SIZES, fitter, type FitVessel } from './vesselFit';
 
 export interface CostItem { what: string; qty: string; cost: number }
 export interface ProtectionOption {
@@ -351,15 +351,27 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     }
     return { pnet, items, done };
   };
+  /** The search runs on a coarse grid with a time cap: a design that just misses in the full calculation gets the next sizes until it holds. */
+  const firm = (make: (vs: FitVessel[]) => Network, vs0: FitVessel[]): FitVessel[] => {
+    let vs = vs0, cases = [gov, ...scenarios.filter((q) => q.id !== gov.id && q.events.some((e) => e.kind === 'pumpTrip'))];
+    for (let k = 0; k < 5; k++) {
+      const m = make(vs), rs: ScenarioResult[] = []; let bad: ScenarioResult | null = null;
+      for (const q of cases) { const r = runScenarios({ ...m, settings: { ...m.settings, minPressure: aim.limit } }, [q])[0]; rs.push(r); if (r.minP < aim.target || r.fails.some((x) => /empties|below/.test(x))) { bad = r; cases = [q, ...cases.filter((x) => x !== q)]; break; } }
+      if (!bad || k === 4) return vs;
+      vs = vs.map((v) => ({ ...v, V: VESSEL_SIZES.find((x) => x > v.V * 1.05) ?? v.V })); say(`The full calculation still falls to ${bad.minP.toFixed(1)} m at ${bad.minAt}: ${vs.map((v) => `${v.V} m³ at ${v.node}`).join(', ')}…`);
+    }
+    return vs;
+  };
   const fitItems = (vs: FitVessel[]) => vs.map((v) => ({ what: `Air vessel at ${v.node}`, qty: `${v.V} m³`, cost: vesselCost(rates, v.V) }));
   if (stations.length && isNetwork && branch === 'vessel') {
     // a network: every vessel sized on its own side of the pumps, then smaller ones inside the network compared with one at the pumps
     say(`Sizing an air vessel at ${stations.map((s) => s.key.split('>')[1]).join(' and ')}…`);
-    const f = fitter(net, scenarios, gov, say), one = f.atPumps();
+    const f = fitter(net, scenarios, gov, say), one0 = f.atPumps(), one = one0 && firm((x) => f.put(net, x), one0);
     if (one) push('vessel', 'Air vessel at the pumps', `A hydropneumatic vessel at each pump station discharge feeds the network when the pumps stop${one.some((v) => v.side === 'suction') ? '; the suction main, which surges on its own side of the pumps, has its own vessel' : ''}.`, f.put(net, one), fitItems(one));
     else say('No vessel at the pumps alone is enough: the pressure falls where it cannot reach in time.');
     say('Looking for places inside the network where smaller vessels do the same…');
-    for (const many of f.spread(one, (vs) => vs.reduce((c, v) => c + vesselCost(rates, v.V), 0))) {
+    for (const many0 of f.spread(one0, (vs) => vs.reduce((c, v) => c + vesselCost(rates, v.V), 0))) {
+      const many = firm((x) => f.put(net, x), many0);
       const inside = many.filter((v) => v.side === 'delivery').length - stations.length, suc = many.some((v) => v.side === 'suction');
       if (inside > 0) push(`vessels-${inside}`, `${many.length} air vessels, ${inside} of them inside the network`, `A smaller vessel at the pumps and ${inside > 1 ? 'others' : 'another'} near the places where the pressure falls${suc ? '; the suction main has its own vessel' : ''}. More sites to build, power and maintain.`, f.put(net, many), fitItems(many));
     }
@@ -422,10 +434,10 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
       if (now <= 0) break;
     }
     if (tanks.length) {
-      const f = fitter(withTanks(tanks), scenarios, gov, say), vs = f.atPumps();
+      const f = fitter(withTanks(tanks), scenarios, gov, say); let vs = f.atPumps();
       if (vs) {
         // the tanks as large as they are used, and a quarter more
-        const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
+        vs = firm((x) => f.put(withTanks(tanks), x), vs); const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
         const pnet = f.put(withTanks(sized), vs), items = [...fitItems(vs), ...sized.map((t) => { const V = (Math.PI / 4) * t.D ** 2 * 5; return { what: `One-way tank at ${t.id}`, qty: `${V.toFixed(0)} m³ (Ø${t.D} × 5 m)`, cost: feedCost(rates, V) }; })];
         push('vesselFeed', `Air vessel and ${sized.length === 1 ? 'a one-way tank' : `${sized.length} one-way tanks`}`, `The vessel feeds the main while the pumps stop; ${sized.length === 1 ? 'a one-way tank' : 'one-way tanks'} at ${sized.map((t) => t.id).join(', ')} let water in where the main passes high ground, too far away for the vessel. Fill each tank from the main through a small line with a float valve, and keep an air release valve at the point.`, pnet, items);
       } else say('Even with one-way tanks no vessel at the pumps is enough.');
