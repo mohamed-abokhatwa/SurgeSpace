@@ -1,5 +1,5 @@
-// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.1, taken from the demo build.
-//   npm run build:demo && node scripts/store-shots.mjs store/images/v3
+// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.2, taken from the demo build.
+//   npm run build:demo && node scripts/store-shots.mjs store/images/v32
 // The AI steps use a stand-in AI server inside the browser (no account needed), as in the interface tests.
 import { chromium } from 'playwright';
 import { spawn, execFileSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = process.argv[2] ?? join(here, '..', 'store', 'images', 'v3');
+const out = process.argv[2] ?? join(here, '..', 'store', 'images', 'v32');
 mkdirSync(out, { recursive: true });
 const tmp = join(tmpdir(), `ss-shots-${process.pid}`); mkdirSync(tmp, { recursive: true });
 const ky4 = join(tmp, 'KY4 distribution plan.dxf');
@@ -55,7 +55,7 @@ try {
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: body.model, content, stop_reason: isDoc ? 'tool_use' : 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } }) });
   });
   await p.addInitScript(() => { try { localStorage.setItem('surgespace.tour', 'seen'); } catch { /* */ } });
-  const shot = async (name, caption) => { await p.waitForTimeout(700); await p.screenshot({ path: join(out, name) }); shots.push([name, caption]); console.log(name); };
+  const shot = async (name, caption) => { await p.locator('.toast button').first().click({ timeout: 300 }).catch(() => {}); await p.waitForTimeout(700); await p.screenshot({ path: join(out, name) }); shots.push([name, caption]); console.log(name); };
   const menu = async (m, item, sub) => { await p.locator('.menu-btn', { hasText: new RegExp(`^${m}$`) }).click(); if (sub) { await p.locator('.menu-item', { hasText: item }).hover(); await p.locator('.menu-item', { hasText: sub }).first().click(); } else await p.locator('.menu-item', { hasText: item }).first().click(); };
   await p.goto(`http://localhost:${port}/`);
   await p.waitForSelector('.start', { timeout: 20000 });
@@ -98,9 +98,25 @@ try {
   await p.waitForTimeout(1200);
   await p.keyboard.press('F5');
   await p.waitForFunction(() => !document.querySelector('.run-screen') && (document.querySelector('.statusbar')?.textContent ?? '').includes('Run OK'), null, { timeout: 120000 });
-  await p.locator('.dtab', { hasText: 'Waterfall' }).click().catch(() => {});
+  await p.locator('.dtab', { hasText: 'Pressure map' }).click().catch(() => {});
   await shot('03-waterfall.png', 'Pressure along the main over time in the waterfall view, with the long section and envelopes');
 
+
+  // what 3.2 adds: a result calculated twice, designs compared, what an import read, the live report
+  const ran = () => p.waitForFunction(() => !document.querySelector('.run-screen') && (document.querySelector('.statusbar')?.textContent ?? '').includes('Run OK'), null, { timeout: 120000 });
+  await menu('File', 'Open example', 'Looped network'); await p.waitForTimeout(1200); await p.keyboard.press('F5'); await ran();
+  await p.waitForFunction(() => /Verified/.test(document.querySelector('.trust-kpi')?.textContent ?? ''), null, { timeout: 90000 });
+  await p.locator('.dtab', { hasText: /^Checks/ }).click(); await p.locator('.trustcard .ck-more').first().click().catch(() => {});
+  await shot('12-verified.png', 'Every result is calculated twice, by two separate programs, and says plainly whether it is verified');
+  await menu('File', 'Open example', 'no protection'); await p.waitForTimeout(1200); await p.keyboard.press('F5'); await ran();
+  await p.locator('.stage').nth(3).click(); await p.waitForTimeout(400); await p.locator('.pv-start .btn.primary').click();
+  await p.waitForSelector('.pv-best', { timeout: 600000 }); await shot('13-protection.png', 'Protection designs sized, tested in every case, costed and compared, with the one to choose and why');
+  await p.locator('.stage').nth(4).click(); await p.waitForTimeout(2500); await shot('14-report.png', 'The engineering report, live beside its options, in English or Arabic');
+  await p.keyboard.press('Control+k'); await p.locator('.pal-in').fill('import (epanet'); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('.modal .btn.primary').first().click()]); await fc.setFiles(join(here, '..', 'validation', 'data', 'ky4.inp'));
+  await p.waitForSelector('.receipt', { timeout: 30000 }); await shot('15-import-receipt.png', 'After an import: what was read, what was assumed, and what the file holds that was not read');
+  await p.locator('.modal button[aria-label=Close]').first().click().catch(() => p.keyboard.press('Escape'));
+  await menu('File', 'Open example', 'pump trip'); await p.waitForTimeout(1200); await p.keyboard.press('F5'); await ran();
   // 4. copilot
   await p.locator('.ptab', { hasText: 'Copilot' }).click();
   await p.waitForSelector('.copilot-body textarea', { timeout: 20000 });

@@ -1951,8 +1951,11 @@ export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?
     const g = gridOf(net, opt), ms = (g.points * (own / g.dt)) / 12500;
     if (ms > 0.1 * maxMs) {
       const c = runTransient(net, { ...opt, envelopeOnly: true, fixedDt: 3 * g.dt, until: { min: own, max, ms: maxMs } }), w = c.settle!.watch!;
+      const D = Math.ceil((w.pending.length ? w.at : Math.min(w.at, Math.max(own, w.calm * 1.35 + 5))) / 5 - 1e-9) * 5;
+      // one of many runs of a search, with a time of its own: the coarser one answers; what is chosen in the end is run in full
+      if (c.ok && opt.envelopeOnly && o.maxRuntimeMs && (g.points * (D / g.dt)) / 12500 > o.maxRuntimeMs) { if (w.pending.length) c.warnings.unshift(`The run may still be too short at ${Math.round(w.at)} s: ${w.pending.join('; ')}. Allow a longer run in Run Setup.`); return c; }
       if (c.ok && w.at > own + 1) {
-        const D = Math.ceil((w.pending.length ? w.at : Math.min(w.at, Math.max(own, w.calm * 1.35 + 5))) / 5 - 1e-9) * 5, r = runTransient({ ...net, settings: { ...net.settings, duration: D } }, { ...opt, observe: true });
+        const r = runTransient({ ...net, settings: { ...net.settings, duration: D } }, { ...opt, observe: true });
         r.settle!.watch = w; r.runtimeMs += c.runtimeMs;
         if (w.beyond.length && !w.pending.length) r.warnings.unshift(`Not simulated, because it comes after the longest run allowed (${max} s): ${w.beyond.join('; ')}.`);
         r.warnings.unshift(w.pending.length ? `The run may still be too short at ${Math.round(D)} s: ${w.pending.join('; ')}. Allow a longer run in Run Setup.` : `Run lengthened from ${own} s to ${Math.round(w.at)} s: ${w.seen.length ? w.seen.slice(-3).join('; ') : 'the pressures had not settled'}.${D < w.at - 1 ? ` The time after ${D} s, in which the extremes no longer change, was followed with a coarser step.` : ''}`);

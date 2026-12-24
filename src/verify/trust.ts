@@ -96,7 +96,7 @@ export function verify(net: Network, r: TransientResult, budget = 240000): Trust
         const one = Math.min(lo[0], lo[1]) < -9.3 && Math.max(lo[0], lo[1]) > -9; // the column breaks in one calculation and not in the other
         if (!one && key <= Math.max(1, Math.min((boil ? 0.03 : cav ? 0.05 : 0.02) * swing, 0.04 * Math.abs(hi[1])))) lines.unshift({ state: 'ok', text: 'A second, separately written calculation gives the same highest and lowest pressure', detail: s });
         else lines.unshift({ state: 'check', text: boil ? 'The water column separates, and the pressure when it closes again is uncertain: the second calculation differs' : cav ? 'A valve closes with a slam, and the height of its pressure spike is uncertain: the second calculation differs' : 'The second calculation gives a different highest or lowest pressure', detail: s });
-        if (worst > Math.max(3, (cav ? 0.2 : 0.06) * swing)) lines.push({ state: 'check', text: 'At one place the two calculations differ more', detail: where });
+        if (worst > Math.max(3, (cav ? 0.1 : 0.06) * swing)) lines.push({ state: 'check', text: 'At one place the two calculations differ more', detail: where });
       }
       const Q = Math.max(1e-6, ...net.pipes.map((p) => Math.abs(st.flows.get(p.id) ?? 0)));
       if (b.steady.mass > 1e-3 * Q + 1e-6) lines.push({ state: 'check', text: 'The steady flows do not balance at a node', detail: `${b.steady.node} ${(b.steady.mass * 1000).toFixed(2)} L/s` });

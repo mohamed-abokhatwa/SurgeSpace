@@ -28,11 +28,11 @@
   <div class="head reveal"><div class="eyebrow"><span class="n">ii</span>Every element</div><h2>Model it <em>as built.</em></h2></div>
   <div class="ledger reveal">
     <div><h3>Network</h3><ul><li>Junctions, fixed- and varying-level sources, storage tanks</li><li>Pipes, including <b>viscoelastic</b> plastic pipes</li><li>Bends kept along the pipe and in the long section</li><li>Real map coordinates, background plans and aerials</li></ul></div>
-    <div><h3>Pumps and turbines</h3><ul><li>Pumps with inertia and <b>four-quadrant</b> characteristics</li><li>Variable-speed drives and motor starters (DOL, star–delta, soft start)</li><li>Hydro turbines with governors and runner characteristics</li><li>Pump curves fitted from points, data sheets or graphs</li></ul></div>
-    <div><h3>Valves</h3><ul><li>Line valves: gate, globe, ball, butterfly, needle or your curve</li><li>Non-return valves: ideal, delayed, or the dynamic characteristic</li><li>Pressure reducing, sustaining and breaking, flow control</li><li>Inline orifices</li></ul></div>
-    <div><h3>Air vessels</h3><ul><li>Vertical, horizontal or sphere; gas volume or bladder pre-charge</li><li>Dip tube, connection inertia, separate in and out losses</li><li>Check valve with bypass; polytropic gas</li><li><b>Sized automatically</b> to a minimum-pressure target</li></ul></div>
+    <div><h3>Pumps and turbines</h3><ul><li>Pumps with inertia and <b>four-quadrant</b> characteristics</li><li><b>Submersible pumps</b> in a wet well whose level moves</li><li>Control valves that open and close with the pump</li><li>Speed and torque laws of a drive</li><li>Variable-speed drives and motor starters (DOL, star–delta, soft start)</li><li>Hydro turbines with governors and runner characteristics</li><li>Pump curves fitted from points, data sheets or graphs</li></ul></div>
+    <div><h3>Valves</h3><ul><li>Line valves: gate, globe, ball, butterfly, needle or your curve</li><li>Non-return valves: ideal, delayed, slow to open, or the dynamic characteristic</li><li>Pressure reducing, sustaining and breaking, flow control</li><li>Inline orifices</li></ul></div>
+    <div><h3>Air vessels</h3><ul><li>Vertical, horizontal or sphere; gas volume or bladder pre-charge</li><li>Dip tube, connection inertia, separate in and out losses</li><li><b>Dipping-tube tanks</b> (vented), sized with their calculation sheet</li><li>Check valve with bypass; polytropic gas</li><li><b>Sized automatically</b> to a minimum-pressure target</li></ul></div>
     <div><h3>Air valves</h3><ul><li>Double-acting, three-stage anti-slam, vacuum breaker, release only</li><li>Manufacturer curves; every orifice and Cd editable</li><li>Air-valve slam detected and shown on the map</li><li><b>Planned</b> by AWWA M51 practice and tested in surge runs</li></ul></div>
-    <div><h3>Other protection</h3><ul><li>Surge tanks: simple, throttled, differential, variable area</li><li>One-way feed tanks</li><li>Surge anticipator and pressure relief valves</li><li>Timed blow-offs and burst discs</li></ul></div>
+    <div><h3>Other protection</h3><ul><li>Surge tanks: simple, throttled, differential, variable area</li><li>One-way feed tanks</li><li>Surge anticipator and pressure relief valves</li><li>Timed blow-offs, outlets that close, rating curves and burst discs</li></ul></div>
   </div>
 </div></section>
 
@@ -46,6 +46,9 @@
         <div><span class="gem em"></span><span><b>Rigid-column engine</b> for slow operations and surge-tank oscillation, on networks of thousands of pipes</span></div>
         <div><span class="gem em"></span><span><b>Daily operation</b> (extended period): demand patterns, controls and rules, leakage and pressure-driven demand, tank levels, energy</span></div>
         <div><span class="gem em"></span><span><b>Water quality</b>: water age, source tracing and chlorine</span></div>
+        <div><span class="gem em"></span><span><b>A second calculation</b> of every run by a separate program, with a clear verdict</span></div>
+        <div><span class="gem em"></span><span>Runs that find their own length and prove their accuracy with half the time step</span></div>
+        <div><span class="gem em"></span><span><b>Filling and draining</b> of the line, and a what-if study of any input</span></div>
         <div><span class="gem em"></span><span>Steady state by the global gradient algorithm, as EPANET, with control valves</span></div>
       </div>
     </div>
@@ -62,7 +65,7 @@
         <div><span class="gem em"></span><span>Results sweep across the network; the waves travel and reflect in the <b>animated surge view</b></span></div>
         <div><span class="gem em"></span><span>Vapour cavities show where they form; check-valve and air-valve slams flash on the map</span></div>
         <div><span class="gem em"></span><span>Long sections with envelopes, linked to the drawing</span></div>
-        <div><span class="gem em"></span><span>A <b>waterfall</b> (3D) view of pressure over time; graphs of any variable</span></div>
+        <div><span class="gem em"></span><span>A <b>map</b> of pressure over distance and time; stacked graphs that compare runs</span></div>
         <div><span class="gem em"></span><span>The surge animation exported as a video</span></div>
       </div>
     </div>
@@ -71,9 +74,12 @@
 </div></section>
 
 <section class="band"><div class="wrap">
-  <div class="head reveal"><div class="eyebrow"><span class="n">v</span>Design the protection</div><h2>From the problem <em>to the fix.</em></h2></div>
+  <div class="head reveal"><div class="eyebrow" id="design"><span class="n">v</span>Design the protection</div><h2>From the problem <em>to the fix.</em></h2></div>
   <div class="g3 vitrine reveal">
     <div><h3 class="h2b" style="font-size:25px">Autopilot</h3><p class="sub" style="font-size:15px">The whole study from your description and documents: every credible case, protection options tested against each, ranked by cost, and the report in your language.</p></div>
+    <div><h3 class="h2b" style="font-size:25px">Designs compared</h3><p class="sub" style="font-size:15px">Vessels, dipping-tube tanks, one-way tanks, air valves, flywheels and slower valves, each sized and run in every case. The cheapest that also holds with uncertain inputs is recommended, with the reason.</p></div>
+    <div><h3 class="h2b" style="font-size:25px">Your limits</h3><p class="sub" style="font-size:15px">The lowest pressure allowed (&#8722;3 m recommended) and the margin to keep above it are yours to set for each project.</p></div>
+    <div><h3 class="h2b" style="font-size:25px">Networks and long mains</h3><p class="sub" style="font-size:15px">Up to four vessels placed where a network needs them; one-way tanks on the hills of a long main; every operating moment of an irrigation network checked.</p></div>
     <div><h3 class="h2b" style="font-size:25px">Sized for you</h3><p class="sub" style="font-size:15px">Automatic air vessel sizing, air valve planning and sizing, and a vessel sized with the air valve plan in place.</p></div>
     <div><h3 class="h2b" style="font-size:25px">Least cost</h3><p class="sub" style="font-size:15px">A genetic algorithm chooses vessels, air valves, pipe classes or diameters for the lowest cost that passes the checks.</p></div>
     <div><h3 class="h2b" style="font-size:25px">Checked</h3><p class="sub" style="font-size:15px">Design checks against pipe class, minimum pressure, column separation, device limits and turbine overspeed.</p></div>
@@ -86,10 +92,10 @@
 <section class="band"><div class="wrap">
   <div class="head reveal"><div class="eyebrow"><span class="n">vi</span>Works with your data</div><h2>In from anywhere, <em>out to anyone.</em></h2></div>
   <div class="ledger reveal">
-    <div><h3>Import and export</h3><ul><li><b>EPANET .inp</b> with pumps, control valves, controls, rules, patterns and vertices</li><li>Excel and CSV tables, long-section profiles</li><li>Project files and envelopes as CSV</li></ul></div>
-    <div><h3>CAD and GIS</h3><ul><li>DXF in and out; an AutoCAD plug-in</li><li>GeoJSON; QGIS and ArcGIS Pro plug-ins</li><li>Street and satellite maps with terrain levels</li></ul></div>
+    <div><h3>Import and export</h3><ul><li><b>EPANET .inp</b> with pumps, control valves, controls, rules, patterns and vertices</li><li><b>Model databases</b> of other surge programs, with a receipt of what was read, assumed and not read</li><li>Excel and CSV tables, long-section profiles</li><li>Project files and envelopes as CSV</li></ul></div>
+    <div><h3>CAD and GIS</h3><ul><li>DWG and DXF long sections and plans; DXF out; an AutoCAD plug-in</li><li>GeoJSON; QGIS and ArcGIS Pro plug-ins</li><li>Street and satellite maps with terrain levels</li></ul></div>
     <div><h3>Live plant data</h3><ul><li>MQTT, OPC UA and Modbus</li><li>Historian files</li><li><b>Calibration</b> to field data</li></ul></div>
-    <div><h3>The report</h3><ul><li>Title page, summary, profile, all inputs</li><li>Results for every node and pipe, devices, slams and checks</li><li>In your units and language; the basis of the model and every assumption</li></ul></div>
+    <div><h3>The report</h3><ul><li>Live beside its options; PDF, Word or web page</li><li>A <b>client page</b> that plays the surge in any browser</li><li>Results for every node and pipe, devices, slams and checks</li><li>In your units and language; the basis of the model and every assumption</li></ul></div>
     <div><h3>Automation</h3><ul><li>A <a class="inl" href="{{p}}docs/api.html">command API</a> — the same commands the interface and the copilot use</li><li>Skeletonisation for large networks</li></ul></div>
     <div><h3>AI, if you want it</h3><ul><li>Model from documents and drawings</li><li>A copilot that runs the engines and explains the results</li><li><a class="inl" href="{{p}}ai.html">How the AI works</a></li></ul></div>
   </div>

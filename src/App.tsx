@@ -1526,7 +1526,7 @@ export default function App() {
         onOpen={(n, notes, vessel) => { setIntakeOpen(false); openBuilt(n, notes, true, vessel, 'Model from documents'); }} />}
       {dialog === 'wizard' && <WizardDialog onClose={() => setDialog(null)} onBuilt={(n, notes, go) => openBuilt(n, notes, go, go, 'New model wizard')} />}
       {dialog === 'map' && <MapDialog net={net} setNet={setNet} onClose={() => setDialog(null)} onToast={setToast} />}
-      {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n.receipt || !notes.length ? n : { ...n, receipt: receiptFromNotes(n.name, notes) }, notes, false, 'imported'); }} />}
+      {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n.receipt || !notes.length ? n : { ...n, receipt: receiptFromNotes(n.name, notes) }, notes, false, 'imported'); setStage('build'); setDock('min'); }} />}
       {dialog === 'receipt' && <ReceiptDialog net={net} setNet={(f) => annotate(f)} onClose={() => setDialog(null)} />}
       {dialog === 'setup' && <RunSetupDialog result={result} net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
       {dialog === 'catalogues' && <CataloguesDialog net={net} onClose={() => setDialog(null)} onApplyWave={selected.some((r) => r.type === 'pipe') ? (a) => { const ids = new Set(selected.filter((r) => r.type === 'pipe').map((r) => r.id)); setNet((n) => ({ ...n, pipes: n.pipes.map((p) => (ids.has(p.id) ? { ...p, wavespeed: a } : p)) }), 'Wave speed'); setDialog(null); } : undefined} />}
