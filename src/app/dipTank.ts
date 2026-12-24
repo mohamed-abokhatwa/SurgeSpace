@@ -43,7 +43,7 @@ export function resizeDip(net: Network, node: string, v: SurgeVessel, V: number)
 
 export interface DipTrial { V: number; share: number; length: number; min: number; at: string; max: number; ok: boolean; /** What fails, in words. */ why?: string }
 /** The smallest volume that passes, with the tube length that serves it best. `test` returns null when the tank does not fit. */
-export function searchDip(test: (V: number, share: number) => DipTrial | null, o: { fixedTube?: boolean; say?: (m: string) => void } = {}): { best: DipTrial | null; closest: DipTrial | null; tried: DipTrial[]; largest: number } {
+export function searchDip(test: (V: number, share: number) => DipTrial | null, o: { fixedTube?: boolean; /** Networks: stop when three sizes, the last many times the first, all leave vapour pressure somewhere. */ giveUp?: boolean; say?: (m: string) => void } = {}): { best: DipTrial | null; closest: DipTrial | null; tried: DipTrial[]; largest: number } {
   const memo = new Map<string, DipTrial | null>(), tried: DipTrial[] = [];
   const run = (V: number, k: number) => { const key = `${V}|${k}`; if (!memo.has(key)) { const r = test(V, SHARES[k]); memo.set(key, r); if (r) { tried.push(r); o.say?.(`${V} m³, tube ${r.length.toFixed(2)} m: lowest pressure ${r.min.toFixed(1)} m${r.ok ? ', passes' : ''}`); } } return memo.get(key)!; };
   let k0 = 2;
@@ -67,6 +67,7 @@ export function searchDip(test: (V: number, share: number) => DipTrial | null, o
     if (r.ok) { hi = i; break; }
     // twice the volume that hardly helps: something out of the tank's reach governs
     if (lo >= 0 && i >= 13 && closest !== r) break;
+    if (o.giveUp && i >= 9 && closest!.min < -9.5) return { best: null, closest, tried, largest };
     lo = i;
   }
   if (hi < 0) { // the largest that still fits
