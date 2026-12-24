@@ -49,5 +49,16 @@ export function textFacts(doc: IntakeDoc, newId: () => string): Evidence[] {
     }
     if ((m = /air valve.{0,60}?(?:orifice )?(?:diameter|size)\D{0,6}(\d{2,3}) ?mm/i.exec(l))) add(pg, 'airValve', 'diameter_mm', n(m[1]), `Air valve orifice ${m[1]} mm`, 0.75);
   }
+  // the settings table of a dipping-tube tank in a report
+  for (const [at, { n: pg, lines: own }] of pages.entries()) {
+    if (!own.some((l) => /(?:tank|vessel) volume/i.test(l)) || !own.some((l) => /dipping[- ]?tube/i.test(l))) continue;
+    const lines = [...own, ...(pages[at + 1]?.lines ?? [])]; // a table may run on to the next page
+    const v: Record<string, number> = {}, take = (k: string, re: RegExp, f = 1) => { for (const [i, l] of lines.entries()) { const m = re.exec(l.replace(/ \| /g, ' ').replace(/\s+/g, ' ')) ?? (l.length < 90 ? re.exec(`${l} ${lines[i + 1] ?? ''}`.replace(/ \| /g, ' ').replace(/\s+/g, ' ')) : null); if (m && v[k] === undefined && Number.isFinite(n(m[1]))) v[k] = +(n(m[1]) * f).toFixed(4); } };
+    take('volume_m3', /(?:tank|vessel) volume\D{0,8}([\d.,]+) ?m[\d³]?/i); take('gas_m3', /initial (?:gas|air) volume\D{0,8}([\d.,]+) ?m[\d³]?/i); // a raised 3 stands on a line of its own
+    take('tank_diameter_m', /(?:tank|vessel) diameter\D{0,8}([\d.,]+) ?m\b/i); take('tube_length_m', /tube length\D{0,8}([\d.,]+) ?m\b/i); take('tube_diameter_m', /tube diameter\D{0,8}([\d.,]+) ?mm/i, 0.001);
+    take('tube_top_m', /top of (?:the )?dipping tube\D{0,20}([\d.,]+) ?m\b/i); take('tube_end_m', /bottom of (?:the )?dipping tube\D{0,20}([\d.,]+) ?m\b/i); take('bottom_m', /tank elevations?\D{0,6}([\d.,]+) ?m\b/i);
+    take('conn_diameter_m', /pipe connecting (?:the )?(?:tank|vessel)\D{0,20}(\d+) ?mm/i, 0.001);
+    if (v.volume_m3 && (v.tube_length_m || v.tube_top_m) && !seen.has('tank')) { seen.add('tank'); out.push({ id: newId(), type: 'note', label: `Dipping-tube tank ${v.volume_m3.toFixed(2)} m³ (proposed design)`, values: { device: 'dippingTube', ...v }, source: { doc: doc.id, page: pg, how: 'table' }, confidence: 0.85, status: 'proposed' }); }
+  }
   return out;
 }

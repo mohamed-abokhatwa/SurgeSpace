@@ -133,7 +133,7 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     // length needed so far
     // the search runs at the model's run length (fast); the answer is then checked, and grown if needed, on runs
     // long enough for the slow parts of the surge (return swing, air leaving the high points)
-    const r = settled ? runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 30000 }) : runTransient(trial, { steady, envelopeOnly: true });
+    const r = settled ? runSettled(withDuration(trial, runLen), { steady, envelopeOnly: true }, { maxRuntimeMs: 30000 }) : runTransient(withDuration(trial, runLen), { steady, envelopeOnly: true });
     if (settled) runLen = Math.max(runLen, r.settle?.duration ?? 0);
     const s = summary(only ? { ...r, envelopes: r.envelopes.filter((e) => only.has(e.id)) } : r);
     let ratio = 0;
@@ -163,6 +163,8 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     }
     return { V: hi, gf, minP: hiRes.minP, ratio: hiRes.ratio, lo };
   };
+  // the length this system needs with a vessel in place, whatever run length the model has
+  settled = true; evaluate(15, 0.5); settled = false; tried.length = 0; runLen = Math.min(runLen, Math.max(net.settings.duration, 900));
   onProgress?.('Initial gas 50 %…');
   let b50 = search(0.5, 0.2, 5);
   // none at 50 %: a gas-rich vessel may pass where the water empties (or the reverse), so search the others in full —
@@ -203,8 +205,18 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
       }
     }
   }
+  // a size that passes between sizes that fail is luck (air pockets that happen to close softly), not a design: the size
+  // recommended and one a fifth larger must pass too; if not, look further up
+  const recommended = (V: number) => Math.ceil(V * 1.1 * 2) / 2;
+  if (best) onProgress?.('Checking the sizes around it…');
+  for (let k = 0; best && k < 12; k++) {
+    const V = recommended(best.V), at = evaluate(V, best.gf), up = at.pass ? evaluate(V * 1.2, best.gf) : at;
+    if (at.pass && up.pass) { best = { ...best, minP: at.minP, ratio: at.ratio }; break; }
+    const next = (at.pass ? V * 1.2 : V) * 1.1;
+    best = next < 3000 && k < 11 ? { ...best, V: next } : null;
+  }
   if (!best) return { ok: false, node: nodeId, volume: 0, gasVolume: 0, connDiameter: conn, minPressure: NaN, maxPressureRatio: NaN, tried, message: `No vessel up to 3,000 m³ meets the criteria at this location: the lowest pressure stays at ${tried.length ? tried[tried.length - 1].minPressure.toFixed(1) : '?'} m (${lastMinAt}), out of the vessel's reach. Protect that part of the network there (air valves, a feed tank or a second vessel), try another location, or a higher pipe class.` };
-  const V = Math.ceil(best.V * 1.1 * 2) / 2; // 10 % margin, rounded up to 0.5 m³
+  const V = recommended(best.V); // 10 % margin, rounded up to 0.5 m³
   return {
     ok: true, node: nodeId, volume: V, gasVolume: Math.round(V * best.gf * 100) / 100, connDiameter: conn, minPressure: best.minP, maxPressureRatio: best.ratio, tried,
     message: `Smallest passing vessel ${best.V.toFixed(1)} m³ (initial gas ${Math.round(best.gf * 100)} %); recommended ${V} m³ with a 10 % margin and a DN${Math.round(conn * 1000)} connection.`,

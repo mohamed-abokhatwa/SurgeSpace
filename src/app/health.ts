@@ -1,7 +1,7 @@
 import { estimateInertia } from '../engine/hydraulics';
 // Model Health Check: finds problems before a run (broken links, missing data, implausible values), with the
 // element each one concerns so the user can jump to it.
-import { allEvents, type Network } from '../engine/types';
+import { allEvents, barometricHead, type Network } from '../engine/types';
 import type { ElRef } from './edit';
 import { joinTank, pipeLengthFromDrawing } from './edit';
 import { assumptions } from './guess';
@@ -10,6 +10,12 @@ import { assumptions } from './guess';
 export interface Issue { level: 'error' | 'warn' | 'info'; title: string; detail?: string; ref?: ElRef; fix?: { label: string; apply: (n: Network) => Network } }
 const mapPipe = (id: string, f: (p: Network['pipes'][number]) => Network['pipes'][number]) => (n: Network): Network => ({ ...n, pipes: n.pipes.map((p) => (p.id === id ? f(p) : p)) });
 const mapNode = (id: string, f: (p: Network['nodes'][number]) => Network['nodes'][number]) => (n: Network): Network => ({ ...n, nodes: n.nodes.map((p) => (p.id === id ? f(p) : p)) });
+
+/** Height of the site above the sea, from the pipe levels, when they are clearly heights (over 150 m); null otherwise. */
+export function siteLevel(net: Network): number | null {
+  const z = net.nodes.filter((n) => n.kind === 'junction').map((n) => n.elev).sort((a, b) => a - b), m = z[z.length >> 1];
+  return m !== undefined && m >= 150 && m < 5000 ? Math.round(m / 10) * 10 : null;
+}
 
 export function healthCheck(net: Network): Issue[] {
   const out: Issue[] = [];
@@ -21,6 +27,8 @@ export function healthCheck(net: Network): Issue[] {
   linkIds.forEach((c, id) => c > 1 && out.push({ level: 'error', title: `Duplicate link id ${id}`, detail: `${c} pipes, pumps or valves share this id.` }));
 
   if (!net.nodes.some((n) => n.kind === 'reservoir')) out.push({ level: 'error', title: 'No reservoir or tank', detail: 'Add at least one reservoir, sump or tank to set the heads.' });
+  const site = siteLevel(net);
+  if (site && net.settings.siteElevation === undefined) out.push({ level: 'info', title: `The site looks to be about ${site} m above sea level`, detail: `Atmospheric pressure there is ${barometricHead(site).toFixed(1)} m of water, not 10.3 m: the water boils sooner and trapped air is smaller. Set the site level, or ignore this when your levels use a local datum.`, fix: { label: `Set the site at ${site} m`, apply: (n) => ({ ...n, settings: { ...n.settings, siteElevation: site } }) } });
   if (!net.pipes.length) out.push({ level: 'error', title: 'No pipes', detail: 'Draw at least one pipe.' });
 
   const degree = new Map<string, number>();

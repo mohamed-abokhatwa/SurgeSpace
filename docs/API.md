@@ -118,7 +118,7 @@ Split a pipe and insert a junction, a link (pump, valve…) or a protection devi
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `pipe` | string | yes | Pipe id |
-| `kind` | string (junction, pump, turbine, lineValve, nrv, prv, psv, fcv, orifice, airVessel, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | What to insert |
+| `kind` | string (junction, pump, turbine, lineValve, nrv, prv, psv, fcv, orifice, airVessel, dipTank, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | What to insert |
 | `fraction` | number | yes | Position along the pipe, 0–1 |
 
 ## set_properties
@@ -133,22 +133,22 @@ Change fields of one or more elements of the same type. Node fields: label, x, y
 
 ## add_device
 
-Put a protection device on a junction: vessel, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc. Optional values as in set_device.
+Put a protection device on a junction: vessel, dippingTubeTank, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc. Optional values as in set_device.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `node` | string | yes | Junction id |
-| `device` | string (vessel, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
+| `device` | string (vessel, dippingTubeTank, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
 | `values` | object |  | Device field → value (see set_device) |
 
 ## set_device
 
-Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm. anticipator: low_set_m, diameter_mm, open_s, hold_s, close_s. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
+Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, tank_diameter_m, bottom_level_m, air_inlet_mm, air_outlet_mm, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm. anticipator: low_set_m, diameter_mm, open_s, hold_s, close_s. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `node` | string | yes | Junction id |
-| `device` | string (vessel, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
+| `device` | string (vessel, dippingTubeTank, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
 | `values` | object | yes | Field → value |
 
 ## remove_device
@@ -158,7 +158,7 @@ Remove a protection device from a junction.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `node` | string | yes | Junction id |
-| `device` | string (vessel, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
+| `device` | string (vessel, dippingTubeTank, airValve, standpipe, feedTank, anticipator, relief, blowoff, burstDisc) | yes | Device |
 
 ## delete_elements
 
@@ -350,6 +350,17 @@ Find the smallest air vessel at a junction that keeps every point above the mini
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `node` | string | yes | Junction id (usually the pump discharge) |
+
+## size_dipping_tube_tank (read only)
+
+Find the smallest dipping-tube tank (vented, no compressor) at a junction, and the tube length that serves it best, for the operation set in the model and the lowest pressure allowed in the project. Does not change the model: apply it with add_device, device dippingTubeTank.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `node` | string | yes | Junction id (usually the pump discharge) |
+| `max_height_m` | number |  | Largest height the site allows |
+| `max_diameter_m` | number |  | Largest diameter the site allows |
+| `tube_length_m` | number |  | Tube length, when it is fixed |
 
 ## suggest_air_valves (read only)
 

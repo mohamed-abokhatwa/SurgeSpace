@@ -9,6 +9,7 @@ import { drainsAfterStop, drainText } from '../engine/drain';
 import { fmtQ, useUnits } from '../app/units';
 import { tr } from '../app/i18n';
 import { BeforeAfter } from './BeforeAfter';
+import { LimitField } from './LimitField';
 import { RatesEditor } from './RatesEditor';
 
 export interface StudyState { net: Network; scenarios: Scenario[]; base: ScenarioResult[]; options: ProtectionOption[]; message: string; done?: ProtectionStudy; error?: string }
@@ -17,8 +18,8 @@ const money = (x: number, cur: string) => (x >= 1e6 ? `${cur} ${(x / 1e6).toFixe
 
 const worst = (rs: ScenarioResult[]) => ({ min: Math.min(...rs.map((r) => r.minP)), max: Math.max(...rs.map((r) => r.maxP)), ratio: Math.max(...rs.map((r) => r.maxRatio)), fails: rs.filter((r) => !r.pass).length });
 
-export function ProtectView({ net, study, stale, running, route, rates, setRates, locked, onStart, onStop, onApply, onCase, manual }: {
-  net: Network; study: StudyState | null; stale: boolean; running: boolean; route: [string, string]; rates: Rates; setRates: (r: Rates) => void; locked: boolean;
+export function ProtectView({ net, onLimit, study, stale, running, route, rates, setRates, locked, onStart, onStop, onApply, onCase, manual }: {
+  net: Network; onLimit: (v: number) => void; study: StudyState | null; stale: boolean; running: boolean; route: [string, string]; rates: Rates; setRates: (r: Rates) => void; locked: boolean;
   onStart: () => void; onStop: () => void; onApply: (o: ProtectionOption) => void; onCase: (o: ProtectionOption) => void; manual: ReactNode;
 }) {
   const units = useUnits();
@@ -35,7 +36,8 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
       <div>
         <h3>{tr('Find the protection that works, and compare')}{locked && <span className="pro-tag">Pro</span>}</h3>
         <p>{tr('SurgeSpace designs each sensible kind of protection for this line, runs every standard case on it (power failure, starts, stops, valve closures), and compares pressures and cost. You choose.')}</p>
-        <ul className="pv-kinds"><li>{tr('Air vessel at the pumps')}</li><li>{tr('Air valves along the line')}</li><li>{tr('Vessel with air valves')}</li><li>{tr('Flywheels on the pumps')}</li><li>{tr('Feed tank at the high point')}</li><li>{tr('Slower valve closure')}</li></ul>
+        <ul className="pv-kinds"><li>{tr('Dipping-tube tank at the pumps')}</li><li>{tr('Air vessel at the pumps')}</li><li>{tr('Air valves along the line')}</li><li>{tr('Vessel with air valves')}</li><li>{tr('Flywheels on the pumps')}</li><li>{tr('Feed tank at the high point')}</li><li>{tr('Slower valve closure')}</li></ul>
+        <LimitField value={net.settings.minPressure} onChange={onLimit} />
         <div className="row" style={{ gap: 8 }}>
           <button className="btn primary big" onClick={onStart} disabled={!net.pipes.length || running}>{tr('Compare protection options')}</button>
           <button className="btn" onClick={() => setByHand((v) => !v)}>{tr('Size one device myself')}</button>
@@ -55,6 +57,7 @@ export function ProtectView({ net, study, stale, running, route, rates, setRates
               : <span className="pv-msg">{study.done?.best ? <><b>{study.done.best.name}</b> {tr('is the best choice: it passes every case at the lowest cost.')}</> : tr('No single option passes every case. The best compromise is first.')}</span>}
           {!running && <button className={`btn small ${stale ? 'primary' : ''}`} onClick={onStart}>{stale ? tr('The model changed: compare again') : tr('Compare again')}</button>}
         </div>
+        <LimitField value={net.settings.minPressure} onChange={onLimit} hint={false} />
         {b0 && <div className="pv-card none"><div className="pv-ct"><b>{tr('As it is now')}</b><span className={`pv-res ${b0.fails ? 'bad' : 'good'}`}>{b0.fails ? `${b0.fails} ${tr('of')} ${study.base.length} ${tr('cases fail')}` : tr('passes every case')}</span></div><div className="pv-nums"><span>{tr('Lowest')} <b>{P(b0.min)}</b></span><span>{tr('Highest')} <b>{P(b0.max)}</b></span></div></div>}
         {list.map((o) => { const w = worst(o.results), best = study.done?.best === o || study.done?.best?.id === o.id; return (
           <button key={o.id} className={`pv-card ${cur?.id === o.id ? 'on' : ''} ${o.pass ? 'pass' : 'fail'}`} onClick={() => setPick(o.id)} aria-pressed={cur?.id === o.id}>

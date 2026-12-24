@@ -23,7 +23,8 @@ export function upgradeProject(raw: unknown): Network {
   p.valves ??= [];
   p.event ??= { kind: 'none', targets: [], start: 1 };
   p.event.targets ??= [];
-  p.settings = { ...defaultSettings(), ...(p.settings ?? {}) };
+  // a file written before the limit was stored keeps the limit it was made with
+  p.settings = { ...Object.assign(defaultSettings(), { minPressure: -5 }), ...(p.settings ?? {}) };
   p.name ??= 'Untitled model';
   for (const n of p.nodes) if (n.kind !== 'reservoir' && n.kind !== 'junction') n.kind = 'junction';
   // 2 → 3: nothing to convert; the version field is added on save

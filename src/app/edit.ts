@@ -167,7 +167,7 @@ export function insertOnPipe(net: Network, pipeId: string, kind: ElementKind, u:
   const sp = splitPipe(net, pipeId, u, d);
   let n = sp.net;
   if (kind === 'junction') return { net: n, id: sp.node, type: 'node' };
-  if (['airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'].includes(kind)) {
+  if (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'].includes(kind)) {
     n = { ...n, nodes: n.nodes.map((x) => (x.id === sp.node ? { ...x, ...deviceDefaults(kind, x, p.diameter) } : x)) };
     return { net: n, id: sp.node, type: 'node' };
   }

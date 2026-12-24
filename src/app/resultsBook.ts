@@ -1,4 +1,5 @@
 // Results workbook: model data and surge / daily-operation results, one sheet per table.
+import { dipRows } from '../engine/dipping';
 import { pipeForces, type Check } from '../engine/results';
 import type { EPSResult } from '../engine/eps';
 import type { TransientResult } from '../engine/transient';
@@ -24,6 +25,7 @@ export function resultsBook(net: Network, r: TransientResult | null, checks: Che
     })] });
   if (net.pumps.length) sheets.push({ name: 'Pumps', rows: [['Pump', 'From', 'To', 'Curve (L/s : m)', 'Efficiency (%)', 'Speed (rpm)', 'Inertia (kg·m²)', 'Non-return valve', 'Steady flow (L/s)', 'Lowest speed (%)', 'Reverse flow'],
     ...net.pumps.map((p) => [p.id, p.from, p.to, p.curve.map(([q, h]) => `${r3(q * 1000)}:${r3(h)}`).join(', '), r3(p.efficiency * 100), p.speed, p.inertia, p.checkValve, r ? r3((r.steady.flows[p.id] ?? 0) * 1000) : null, r?.pumps[p.id] ? r3(Math.min(...Array.from(r.pumps[p.id].speed)) * 100) : null, r?.pumps[p.id]?.reverseFlow ?? null])] });
+  for (const n of net.nodes) if (n.vessel?.dipTube) sheets.push({ name: `Tank ${n.id}`.slice(0, 31), rows: [['Dipping-tube tank', 'How', 'Value', 'Unit'], ...dipRows(n.vessel, n.elev, net.settings, r?.steady.heads[n.id]).map((x) => [x.what, x.how, x.value === undefined ? '' : +x.value.toFixed(4), x.unit === 'm³' ? 'm³' : 'm'])] });
   if (checks.length) sheets.push({ name: 'Design checks', rows: [['Result', 'Check', 'Detail'], ...checks.map((c) => [c.level, c.title, c.detail])] });
   if (r) {
     const ids = net.nodes.filter((n) => r.nodeHead[n.id]).slice(0, 200).map((n) => n.id);

@@ -5,7 +5,7 @@ import type { NetNode, Network } from '../engine/types';
 export type ElementKind =
   | 'junction' | 'reservoir' | 'levelSource'
   | 'pipe' | 'pump' | 'turbine' | 'lineValve' | 'nrv' | 'prv' | 'psv' | 'fcv' | 'orifice'
-  | 'airVessel' | 'airValve' | 'standpipe' | 'feedTank' | 'anticipator' | 'relief' | 'blowoff' | 'burstDisc';
+  | 'airVessel' | 'dipTank' | 'airValve' | 'standpipe' | 'feedTank' | 'anticipator' | 'relief' | 'blowoff' | 'burstDisc';
 
 export type Placement = 'node' | 'link' | 'device';
 
@@ -34,6 +34,7 @@ export const ELEMENTS: ElementInfo[] = [
   { kind: 'fcv', name: 'Flow Limiter', short: 'FCV', group: 'Links', placement: 'link', description: 'Holds the flow at its set value. Click a junction to put it there, a pipe to split it, or empty space to place it on its own.' },
   { kind: 'orifice', name: 'Inline Orifice', short: 'Orifice', group: 'Links', placement: 'link', description: 'A fixed restriction (orifice plate, reducer, partly closed valve) with a loss coefficient. Click a junction to put it there, a pipe to split it, or empty space to place it on its own.' },
   { kind: 'airVessel', name: 'Air Vessel', short: 'Vessel', group: 'Protection', placement: 'device', key: 'A', description: 'Closed tank with a gas cushion (vertical, horizontal or sphere; with or without a bladder).' },
+  { kind: 'dipTank', name: 'Dipping-Tube Tank', short: 'Dip tank', group: 'Protection', placement: 'device', key: 'D', description: 'Tank open to the air through a tube that hangs in it: trapped air softens the first drop, then outside air enters. No compressor.' },
   { kind: 'airValve', name: 'Air Valve', short: 'Air valve', group: 'Protection', placement: 'device', key: 'K', description: 'Lets air in on low pressure and out when water returns: double-acting, anti-slam, vacuum breaker, release only or catalogue curves.' },
   { kind: 'standpipe', name: 'Open Standpipe', short: 'Standpipe', group: 'Protection', placement: 'device', description: 'Open surge tower that feeds the pipe on down-surges and overflows on up-surges.' },
   { kind: 'feedTank', name: 'Feed Tank', short: 'Feed tank', group: 'Protection', placement: 'device', description: 'One-way tank: a non-return valve lets water into the pipe only when the pressure drops below the tank level.' },
@@ -50,6 +51,7 @@ export function deviceDefaults(kind: ElementKind, node: NetNode, pipeD = 0.3): P
   const round = (x: number, s: number) => Math.max(s, Math.round(x / s) * s);
   switch (kind) {
     case 'airVessel': return { vessel: { volume: round(D * 40, 1), gasVolume: round(D * 20, 0.5), n: 1.2, connDiameter: round(D * 0.6, 0.05), kIn: 2.5, kOut: 0.5 } };
+    case 'dipTank': { const Dt = Math.max(0.6, round(D * 4, 0.1)), H = +(3 * Dt).toFixed(1), tube = round(D / 4, 0.025); return { vessel: { volume: +((Math.PI / 4) * Dt * Dt * H).toFixed(3), gasVolume: 0.05, n: 1.2, connDiameter: round(D * 0.6, 0.05), kIn: 2.5, kOut: 1, shape: 'vertical', diameter: +Dt.toFixed(2), bottomElev: +(node.elev + 1.5).toFixed(2), dipTube: { length: +(H * 0.35).toFixed(2), diameter: +tube.toFixed(3), airIn: +tube.toFixed(3), airOut: Math.max(0.025, +(tube / 2).toFixed(3)) } } }; }
     case 'airValve': return { airValve: { type: 'double', inDiameter: round(D / 4, 0.025), outDiameter: round(D / 16, 0.005), cdIn: 0.6, cdOut: 0.6 } };
     case 'standpipe': return { tank: { diameter: round(D * 6, 0.5), bottomElev: node.elev, topElev: node.elev + 30, connDiameter: D, kIn: 1, kOut: 0.5 } };
     case 'feedTank': return { tank: { diameter: round(D * 8, 0.5), bottomElev: node.elev + 5, topElev: node.elev + 10, connDiameter: D, kIn: 1, kOut: 0.5, oneWay: true, initialLevel: node.elev + 9 } };
@@ -64,7 +66,7 @@ export function deviceDefaults(kind: ElementKind, node: NetNode, pipeD = 0.3): P
 /** Devices carried by a node, as element kinds (for the explorer, icons and labels). */
 export function nodeDevices(n: NetNode): ElementKind[] {
   const out: ElementKind[] = [];
-  if (n.vessel) out.push('airVessel');
+  if (n.vessel) out.push(n.vessel.dipTube ? 'dipTank' : 'airVessel');
   if (n.airValve) out.push('airValve');
   if (n.tank) out.push(n.tank.oneWay ? 'feedTank' : 'standpipe');
   if (n.sav) out.push('anticipator');
@@ -80,7 +82,7 @@ export function nodeKind(n: NetNode): ElementKind {
 /** Remove a device kind from a node. */
 export function removeDevice(n: NetNode, kind: ElementKind): NetNode {
   const x = { ...n };
-  if (kind === 'airVessel') delete x.vessel;
+  if (kind === 'airVessel' || kind === 'dipTank') delete x.vessel;
   if (kind === 'airValve') delete x.airValve;
   if (kind === 'standpipe' || kind === 'feedTank') delete x.tank;
   if (kind === 'anticipator') delete x.sav;
@@ -117,7 +119,8 @@ export function explorerGroups(net: Network): ExplorerGroup[] {
     g('psv', 'Pressure sustainers', vk('psv')),
     g('fcv', 'Flow limiters', vk('fcv')),
     g('orifice', 'Inline orifices', vk('orifice')),
-    g('airVessel', 'Air vessels', nodesOf((n) => !!n.vessel)),
+    g('airVessel', 'Air vessels', nodesOf((n) => !!n.vessel && !n.vessel.dipTube)),
+    g('dipTank', 'Dipping-tube tanks', nodesOf((n) => !!n.vessel?.dipTube)),
     g('airValve', 'Air valves', nodesOf((n) => !!n.airValve)),
     g('standpipe', 'Open standpipes', nodesOf((n) => !!n.tank && !n.tank.oneWay)),
     g('feedTank', 'Feed tanks', nodesOf((n) => !!n.tank?.oneWay)),

@@ -1,6 +1,9 @@
 // The Autopilot study report: what was given, what was assumed, every case, every protection option compared, the
 // recommendation and its robustness — then the detailed engineering report of the recommended design as an appendix.
 // English or Arabic (the language of the user's description; other languages get the English edition).
+import type { Network } from '../engine/types';
+import { dipRows } from '../engine/dipping';
+import { solveSteady } from '../engine/steady';
 import { studyQuality } from '../app/autopilot/quality';
 import type { AutopilotState } from '../app/autopilot/pipeline';
 import type { ProtectionOption } from '../app/autopilot/protect';
@@ -11,6 +14,7 @@ const money = (x: number) => Math.round(x).toLocaleString('en-US');
 
 // ── Arabic edition: fixed phrases, and the names the engine gives to cases, options and items ──
 const AR: Record<string, string> = {
+  'Dipping-tube tank: calculation': 'خزان الأنبوب الغاطس: الحسابات', 'Quantity': 'الكمية', 'How': 'طريقة الحساب', 'given': 'معطى', 'from the model': 'من النموذج', 'Tank diameter D': 'قطر الخزان D', 'Tank height H': 'ارتفاع الخزان H', 'Bottom level': 'منسوب القاع', 'Top level': 'منسوب القمة', 'Tube length L': 'طول الأنبوب L', 'Tube diameter d': 'قطر الأنبوب d', 'Tank volume': 'حجم الخزان', 'Compression chamber': 'غرفة الانضغاط', 'Tube end level': 'منسوب نهاية الأنبوب', 'Hydraulic grade line before the surge': 'خط الميل الهيدروليكي قبل المطرقة', 'Atmospheric pressure': 'الضغط الجوي', 'Air at the start': 'الهواء عند البداية', 'Water level at the start': 'منسوب الماء عند البداية', 'Water out before outside air enters': 'الماء الخارج قبل دخول الهواء الخارجي', 'Water below the tube, left to feed the line': 'الماء أسفل الأنبوب لتغذية الخط', 'Lowest pressure of the trapped air': 'أدنى ضغط للهواء المحبوس',
   'Automated surge study': 'دراسة الطرق المائي الآلية', 'Prepared by SurgeSpace Autopilot for the engineer\'s review. Not approved until checked and signed by the responsible engineer.': 'أعدّها الطيّار الآلي في SurgeSpace لمراجعة المهندس. غير معتمدة حتى يدققها ويوقعها المهندس المسؤول.',
   'Date': 'التاريخ', 'System': 'المنظومة', 'Recommendation': 'التوصية', 'Indicative cost': 'التكلفة التقديرية',
   '1. Summary': '١. الملخص', '2. The system as described': '٢. المنظومة كما وصفها المهندس', '3. Sources and basis of the model': '٣. المصادر وأساس النموذج',
@@ -65,6 +69,8 @@ export function autopilotReport(S: AutopilotState, o: { version: string; detaile
   const date = new Date().toISOString().slice(0, 10);
   const rows = (cells: (string | number)[][]) => cells.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'number' ? c : c}</td>`).join('')}</tr>`).join('');
   const table = (head: string[], body: (string | number)[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(T(h))}</th>`).join('')}</tr></thead><tbody>${rows(body)}</tbody></table>`;
+  /** The calculation sheet of each dipping-tube tank in the design. */
+  const tankSheets = (n: Network) => { const at = n.nodes.filter((x) => x.vessel?.dipTube); if (!at.length) return ''; let heads: Map<string, number> | undefined; try { heads = solveSteady(n).heads; } catch { /* shown without the line pressure */ } return at.map((x) => `<h3>${T('Dipping-tube tank: calculation')} (${esc(x.id)})</h3>${table(['Quantity', 'How', 'Value'], dipRows(x.vessel!, x.elev, n.settings, heads?.get(x.id)).map((d) => [esc(T(d.what)), esc(T(d.how)), d.value === undefined ? '–' : `${d.value.toFixed(d.digits)} ${d.unit === 'm³' ? 'm³' : 'm'}`]))}`).join(''); };
   const res = (x: { pass: boolean }) => `<span class="${x.pass ? 'pass' : 'fail'}">${T(x.pass ? 'pass' : 'fail')}</span>`;
   const optItems = (op: ProtectionOption) => op.items.slice(0, 8).map((i) => `${esc(N(i.what))} (${esc(N(i.qty))})`).join('<br>') + (op.items.length > 8 ? `<br>+ ${op.items.length - 8}` : '') || '–';
 
@@ -131,7 +137,7 @@ ${opts.length ? table(['Option', 'What it adds', 'Cost', 'Passes every case', 'M
 <p class="muted">${T('Costs are indicative, from the unit rates of the study; replace them with quotations.')}</p>
 <h2>${T('8. Recommended protection')}</h2>
 ${best ? `<div class="reco"><b>${esc(N(best.name))}</b> — ${esc(best.description)}</div>
-${table(['Item', 'Qty', 'Cost'], best.items.map((i) => [esc(N(i.what)), esc(N(i.qty)), `${money(i.cost)} ${cur}`]))}
+${table(['Item', 'Qty', 'Cost'], best.items.map((i) => [esc(N(i.what)), esc(N(i.qty)), `${money(i.cost)} ${cur}`]))}${tankSheets(best.net)}
 <h3>${T('Results with the recommended protection')}</h3>
 ${table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], after)}
 ${st?.robustness ? `<p>${T('The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.')} <b>${T(st.robustness.pass ? 'holds' : 'allow a margin')}</b>.</p>` : ''}`

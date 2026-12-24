@@ -188,7 +188,7 @@ export function sheetEvidence(doc: IntakeDoc): Evidence[] {
     if (/tube/.test(hdr.join(' ')) && /tank/.test(hdr.join(' ')) && /volume/.test(hdr.join(' '))) {
       // the design of a dipping-tube tank, as its suppliers give it: kept as the proposed protection, to be tested
       const row = body[0], g = (re: RegExp) => { const k = hdr.findIndex((h) => re.test(h)); return k >= 0 ? num(row, k) : undefined; };
-      const v = { volume_m3: g(/tank volume/), tank_diameter_m: g(/tank diameter/), tube_diameter_m: g(/tube diameter/), tube_length_m: g(/tube length/), bottom_m: g(/tank.*elevation|elevation.*tank/) };
+      const v = { volume_m3: g(/tank volume/), tank_diameter_m: g(/tank diameter/), tube_diameter_m: g(/tube diameter/), tube_length_m: g(/tube length/), bottom_m: g(/tank.*elevation|elevation.*tank/), tube_top_m: g(/tube top/), tube_end_m: g(/tube bottom/), chamber_m3: g(/chamber/), gas_m3: g(/gas volume|air volume/), hgl_m: g(/hgl|hydraulic grade|grade line/), atm_m: g(/atmospheric/) };
       if (v.volume_m3 && v.tube_length_m) out.push({ id: newId(), type: 'note', label: `Dipping-tube tank ${v.volume_m3.toFixed(2)} m³ (proposed design)`, values: { device: 'dippingTube', ...Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined)) as Record<string, number> }, source: { doc: doc.id, cell: `${sh.name}!A${hi + 2}`, how: 'table' }, confidence: 0.95, status: 'proposed' });
     } else if (cCh >= 0 && (cLv >= 0 || cGr >= 0)) {
       const asSt = inStations(body.map((r) => r[cCh])), rowOf = body.map((r) => sh.rows.indexOf(r) + 1);
@@ -555,8 +555,11 @@ export function buildBasis(ev: Evidence[], gaps: Gap[], docs: { id: string; name
     const k = trace.findIndex((x) => x.what === 'End water level'); if (k >= 0 && linked.length > 1) trace.splice(k, 1);
     const t = trace.find((x) => x.what === 'Long section'); if (t) t.value = linked.map((l) => `${l.from} to ${l.to}: ${l.points.length} points, ${((l.points[l.points.length - 1].ch - l.points[0].ch) / 1000).toFixed(2)} km`).join('; ');
   }
-  const prop = acc(ev).find((e) => e.type === 'note' && e.values.device === 'dippingTube'), proposed = prop ? { ...prop.values, from: name(prop) } : undefined;
-  return { lines: linked, checks: checks.length ? checks.map(lineCheckText) : undefined, endLevels, hwC, wallMm, airValveDn, dutyLps: Number.isFinite(qd) ? qd : undefined, proposed, curve, profile, startLevel, endLevel, diameterMm, material, classM, flowLps, kind: pumped ? 'pumped' : 'gravity', pumps, speedRpm, dutyHead, inertia, closureS, airValves, washouts, trace };
+  const props = acc(ev).filter((e) => e.type === 'note' && e.values.device === 'dippingTube').sort((a, b) => b.confidence - a.confidence);
+  // the tank may be described in a calculation sheet and in a report: the first fills in, the second completes it
+  const proposed = props.length ? { ...Object.assign({}, ...[...props].reverse().map((p) => p.values)) as Record<string, number | string>, from: [...new Set(props.map(name))].join(' and ') } : undefined;
+  const tankSays = props.length ? tankChecks(props.map((p) => ({ from: name(p), v: p.values }))) : [];
+  return { lines: linked, checks: checks.length || tankSays.length ? [...checks.map(lineCheckText), ...tankSays] : undefined, endLevels, hwC, wallMm, airValveDn, dutyLps: Number.isFinite(qd) ? qd : undefined, proposed, curve, profile, startLevel, endLevel, diameterMm, material, classM, flowLps, kind: pumped ? 'pumped' : 'gravity', pumps, speedRpm, dutyHead, inertia, closureS, airValves, washouts, trace };
 }
 
 /** Pump head curve through the points read (L/s, m): least-squares quadratic h = a + b·q + c·q², evaluated at
@@ -600,6 +603,21 @@ export function materialId(name: string): string {
 
 export interface IntakeState { docs: { id: string; name: string; kind: DocKind; pages: number }[]; evidence: Evidence[]; gaps: Gap[]; summaries: Record<string, string>; trace?: BuildBasis['trace'] }
 export const emptyIntake = (): IntakeState => ({ docs: [], evidence: [], gaps: [], summaries: {} });
+
+/** What the documents say about a dipping-tube tank, checked against geometry and against each other. */
+export function tankChecks(docs: { from: string; v: Record<string, number | string> }[]): string[] {
+  const out: string[] = [], N = (v: Record<string, number | string>, k: string) => (v[k] === undefined ? NaN : Number(v[k])), off = (a: number, b: number, tol: number) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) > tol * Math.max(Math.abs(b), 1e-9);
+  for (const { from, v } of docs) {
+    const D = N(v, 'tank_diameter_m'), L = N(v, 'tube_length_m'), d = N(v, 'tube_diameter_m') || 0, top = N(v, 'tube_top_m'), end = N(v, 'tube_end_m'), z = N(v, 'bottom_m'), V = N(v, 'volume_m3'), gas = N(v, 'gas_m3'), ch = (Math.PI / 4) * (D * D - d * d) * L;
+    if (Math.abs(top - L - end) > 0.02) out.push(`${from}: the levels of the dipping tube differ from its length. Top ${top} m less ${L} m gives ${(top - L).toFixed(2)} m, but its lower end is given as ${end} m.`);
+    if (off((Math.PI / 4) * D * D * (top - z), V, 0.03)) out.push(`${from}: the tank volume differs from its size. Ø${D} m between ${z} and ${top} m holds ${((Math.PI / 4) * D * D * (top - z)).toFixed(2)} m³, not ${V} m³.`);
+    if (off(N(v, 'chamber_m3'), ch, 0.03)) out.push(`${from}: the compression chamber differs from its size: ${ch.toFixed(3)} m³ by Ø${D} m and ${L} m, ${N(v, 'chamber_m3')} m³ given.`);
+    if (gas > ch * 1.01) out.push(`${from}: the initial air volume of ${gas} m³ differs from what this tank can hold as air. The space around the tube is only ${ch.toFixed(2)} m³ and the line pressure compresses it further.${Math.abs(V - ch - gas) < 0.06 * V ? ` ${gas} m³ is about the water below the tube.` : ''}`);
+  }
+  const names: [string, string, string][] = [['volume_m3', 'tank volume', 'm³'], ['tank_diameter_m', 'tank diameter', 'm'], ['tube_length_m', 'tube length', 'm'], ['tube_diameter_m', 'tube diameter', 'm'], ['tube_end_m', 'lower end of the tube', 'm'], ['gas_m3', 'initial air volume', 'm³']];
+  for (const [k, what, u] of names) { const a = docs.filter((x) => Number.isFinite(N(x.v, k))); for (const x of a.slice(1)) { const p = N(a[0].v, k), q = N(x.v, k); if (Math.abs(p - q) > (/end/.test(k) ? 0.02 : 0.03 * Math.abs(p))) out.push(`The documents differ on the ${what} of the dipping-tube tank: ${+p.toFixed(3)} ${u} in ${a[0].from}, ${+q.toFixed(3)} ${u} in ${x.from}.`); } }
+  return out;
+}
 
 /** The tank described in the documents, as a vessel of the model. */
 function proposalOf(v: Record<string, number | string>, net: Network): Network['proposal'] {

@@ -78,7 +78,8 @@ export interface SurgeVessel {
   /** Dipping-tube tank (vented, hybrid): a tube hangs from the top of the tank and is open to the atmosphere through an
    *  air valve. Above the tube's lower end the trapped air is a gas cushion; once the water falls below it, outside
    *  air enters, so the tank then works as an open tank and its pressure cannot fall below atmospheric. No compressor
-   *  is needed: the cushion is the air trapped in the space around the tube when the tank fills. */
+   *  is needed: the cushion is the air trapped in the space around the tube when the tank fills. Just before the tube
+   *  is uncovered that air is stretched below atmospheric pressure (see engine/dipping.ts). */
   dipTube?: DippingTube;
 }
 
@@ -732,6 +733,8 @@ export interface CaseListDiff {
 /** All operations of a run: the main event plus the extra ones. */
 export const allEvents = (net: Pick<Network, 'event' | 'extraEvents'>): TransientEvent[] => [net.event, ...(net.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
 
+/** Lowest pressure recommended for a new project, m gauge. The limit itself belongs to each project (settings.minPressure). */
+export const RECOMMENDED_MIN_PRESSURE = -3;
 export const defaultSettings = (): Settings => ({
   friction: 'DW',
   duration: 60,
@@ -741,7 +744,7 @@ export const defaultSettings = (): Settings => ({
   unsteadyFriction: true,
   gasFraction: 1e-7,
   pressureDependentDemand: true,
-  minPressure: -5,
+  minPressure: RECOMMENDED_MIN_PRESSURE,
 });
 
 export const area = (d: number) => (Math.PI / 4) * d * d;

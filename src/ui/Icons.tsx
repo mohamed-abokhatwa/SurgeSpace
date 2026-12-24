@@ -23,6 +23,7 @@ export const ELEMENT_ICONS: Record<ElementKind, ReactNode> = {
   fcv: <><path d="M2 14h3M19 14h3" /><path d="M5 9l14 10V9L5 19z" /><path d="M7 4.5h10M15 2.5l2 2-2 2" /></>,
   orifice: <><path d="M2 12h8M14 12h8" /><path d="M10 4v5M10 15v5M14 4v5M14 15v5" /><path d="M10 4h4M10 20h4" /></>,
   airVessel: <><rect x="7" y="2.5" width="10" height="15" rx="5" /><path d="M8 11h8" /><path d="M12 17.5V21M5 21h14" /></>,
+  dipTank: <><rect x="6.5" y="4.5" width="11" height="13" rx="1.5" /><path d="M7 11h3M14 11h3" /><path d="M10.5 2v10M13.5 2v10" /><path d="M12 17.5V21M5 21h14" /></>,
   airValve: <><path d="M12 21v-6M5 21h14" /><path d="M12 15L6 5h12z" /><path d="M9 3l3-2 3 2" /></>,
   standpipe: <><path d="M7 3v16h10V3" /><path d="M7 10h10" /><path d="M12 19v2M4 21h16" /></>,
   feedTank: <><path d="M5 3v9h14V3" /><path d="M5 7h14" /><path d="M12 12v9M9 15l3 3 3-3" /></>,

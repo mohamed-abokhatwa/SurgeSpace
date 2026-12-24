@@ -436,7 +436,7 @@ export function Canvas({
             const d = ((hA + hB) / 2 - (hs[k] + hs[k2]) / 2) / sScale;
             const t = Math.sign(d) * Math.min(1, Math.abs(d)) ** 0.75;
             sub(grp(lut[Math.round((t + 1) * 128)], lw + Math.abs(t) * lw * 0.9), p, sp, u0, u1);
-          } else sub(grp(pressureColor(Math.round((hA + hB) / 2 - zAt((u0 + u1) / 2)), p.cls, theme.dark), lw), p, sp, u0, u1);
+          } else sub(grp(pressureColor(Math.round((hA + hB) / 2 - zAt((u0 + u1) / 2)), p.cls, theme.dark, net.settings.minPressure), lw), p, sp, u0, u1);
           k = k2;
         }
       } else if (env) {
@@ -447,7 +447,7 @@ export function Canvas({
           const i0 = Math.floor((g * (n - 1)) / nSeg), i1 = Math.floor(((g + 1) * (n - 1)) / nSeg);
           let pv = md === 'max' ? -Infinity : Infinity;
           for (let i = i0; i <= i1; i++) { const v = arr[i] - env.z[i]; pv = md === 'max' ? Math.max(pv, v) : md === 'min' ? Math.min(pv, v) : v; }
-          sub(grp(pressureColor(Math.round(pv), p.cls, theme.dark), lw), p, sp, env.s[i0] / p.L, env.s[i1] / p.L);
+          sub(grp(pressureColor(Math.round(pv), p.cls, theme.dark, net.settings.minPressure), lw), p, sp, env.s[i0] / p.L, env.s[i1] / p.L);
         }
       }
       if (live && dashes && screenLen > 14) {
@@ -663,7 +663,7 @@ export function Canvas({
         if (!many || isS || n.vessel || n.airValve || geo.typical * s > 30) {
           const r = isS ? 5.5 : net.nodes.length > 80 ? 2.6 : 4;
           ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fillStyle = Number.isFinite(pNow) && md === 'pressure' ? pressureColor(pNow, 100, theme.dark) : theme.panel; ctx.fill();
+          ctx.fillStyle = Number.isFinite(pNow) && md === 'pressure' ? pressureColor(pNow, 100, theme.dark, net.settings.minPressure) : theme.panel; ctx.fill();
           ctx.strokeStyle = isS ? theme.sel : theme.text; ctx.lineWidth = isS ? 2.4 : 1.3; ctx.stroke();
           if ((n.demand ?? 0) > 0 && !many) { ctx.strokeStyle = theme.muted; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + 9, y + 9); ctx.moveTo(x + 9, y + 5); ctx.lineTo(x + 9, y + 9); ctx.lineTo(x + 5, y + 9); ctx.stroke(); }
         }

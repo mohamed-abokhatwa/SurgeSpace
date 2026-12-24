@@ -1,5 +1,6 @@
 // Dialogs: Run Setup, Units, Catalogues (materials, liquids, wave speed calculator), Model Health Check,
 // Project details, Element Defaults and Help.
+import { LimitField } from './LimitField';
 import { AccuracyTable, RunLength } from './AccuracyTable';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Network, Settings } from '../engine/types';
@@ -109,10 +110,10 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
         {tab === 'checks' && (
           <>
             <div className="grid2">
-              <QNum label="Lowest allowed pressure" q="pressureHead" value={s.minPressure} onChange={(v) => v !== undefined && set({ minPressure: v })} />
+              <LimitField value={s.minPressure} onChange={(v) => set({ minPressure: v })} />
               <QNum label="Highest allowed pressure (blank = pipe class)" q="pressureHead" value={s.maxPressure} placeholder="pipe class" onChange={(v) => set({ maxPressure: v })} />
             </div>
-            <p className="hint">Used by Design Checks, the map colours and automatic protection sizing. Typical lowest pressure: −5 m (sub-atmospheric limit for most pipes) or 0 m where no negative pressure is accepted.</p>
+            <p className="hint">Kept in this project and used by the checks, the map colours, the automatic sizing and the report. −3 m is recommended; use 0 m where no negative pressure is accepted.</p>
           </>
         )}
         {tab === 'units' && <UnitsPane />}

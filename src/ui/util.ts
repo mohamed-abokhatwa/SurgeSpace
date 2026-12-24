@@ -5,12 +5,12 @@ export const fmt = (v: number, d = 1) => (Number.isFinite(v) ? (Math.abs(v) < 0.
 /** Pressure head colour: vapour/negative red → amber at 0 → teal → blue → violet near class. */
 /** Pressure head colour: a single-hue scale from 0 to 90 % of the pipe class (light to dark blue, the other way
  *  round on a dark background), amber from 90 % to the class, red over the class; below zero grey-blue to the
- *  usual −5 m limit, amber below it, red where the water would boil (vapour, about −9.5 m at sea level). */
+ *  lowest pressure the project allows, amber below it, red where the water would boil (vapour, about −9.5 m at sea level). */
 export const VAPOUR_P = -9.5;
-export function pressureColor(p: number, cls = 100, dark = false): string {
+export function pressureColor(p: number, cls = 100, dark = false, low = -3): string {
   if (!Number.isFinite(p)) return '#888';
   if (p <= VAPOUR_P) return dark ? '#f87171' : '#dc2626';
-  if (p < -5) return dark ? '#fbbf24' : '#f59e0b';
+  if (p < low && p < 0) return dark ? '#fbbf24' : '#f59e0b';
   if (p < 0) return dark ? '#64748b' : '#a3b1c2';
   const r = p / Math.max(cls, 1);
   if (r > 1) return dark ? '#f87171' : '#dc2626';

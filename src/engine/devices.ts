@@ -55,13 +55,19 @@ export function waterDepthOf(g: VesselGeometry, Vw: number): number {
   return (lo + hi) / 2;
 }
 
+/** Compression chamber of a dipping-tube tank: the space around the tube, from its lower end to the top of the tank. */
+export function dipChamber(g: VesselGeometry, tube: { length: number; diameter: number }): number {
+  const L = Math.min(Math.max(tube.length, 0), g.height);
+  return Math.max(g.volume - waterVolumeAt(g, g.height - L) - (Math.PI / 4) * tube.diameter ** 2 * L, 1e-6);
+}
+
 /** Air trapped above the lower end of a dipping tube when the tank fills: the space `chamber` at atmospheric pressure,
  *  compressed (slowly, isothermal) to the operating pressure. */
-export function dippingTubeGas(V: number, chamber: number, headAt: (Vg: number) => number): number {
+export function dippingTubeGas(V: number, chamber: number, headAt: (Vg: number) => number, atm = HB): number {
   let Vg = chamber * 0.2;
   for (let k = 0; k < 60; k++) {
     const p0 = headAt(Vg);
-    const next = p0 > HB ? Math.min((chamber * HB) / p0, V * 0.98) : chamber;
+    const next = p0 > atm ? Math.min((chamber * atm) / p0, V * 0.98) : chamber;
     if (Math.abs(next - Vg) < 1e-10 * V) { Vg = next; break; }
     Vg = 0.5 * (Vg + next);
   }

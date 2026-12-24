@@ -2,6 +2,8 @@
 // one-way tank, surge anticipation valve, pressure relief valve and discharge to atmosphere / rupture disk.
 import type { ReactNode } from 'react';
 import { CurveEditor } from './CurveEditor';
+import { DipTankEditor } from './DipTankEditor';
+import { deviceDefaults } from '../app/elements';
 import { airValveModel, orificeCurve, vesselGeometry, waterDepthOf } from '../engine/devices';
 import type { TransientResult } from '../engine/transient';
 import type { AirValve, AirValveType, NetNode, OpenTank, ReliefValve, SurgeAnticipationValve, SurgeVessel, VesselShape } from '../engine/types';
@@ -98,18 +100,6 @@ function VesselEditor({ n, setNode, steadyHead }: { n: NetNode; setNode: SetNode
         <Num label="Dip tube height (m)" value={v.dipTubeHeight} optional onChange={(x) => set({ dipTubeHeight: x })} />
       </div>
       <label className="row dev-check"><input type="checkbox" checked={!!v.bladder} onChange={(e) => set({ bladder: e.target.checked })} /> Bladder / diaphragm (gas never reaches the pipe)</label>
-      <label className="row dev-check"><input type="checkbox" checked={!!v.dipTube} onChange={(e) => set({ dipTube: e.target.checked ? { length: +(g.L * 0.6).toFixed(2), diameter: 0.1 } : undefined })} /> Dipping tube, open to the air (vented tank, no compressor)</label>
-      {v.dipTube && (
-        <>
-          <div className="grid2">
-            <Num label="Tube length from top (m)" value={v.dipTube.length} onChange={(x) => set({ dipTube: { ...v.dipTube!, length: Math.max(x ?? 0.1, 0.05) } })} />
-            <Num label="Tube diameter (mm)" value={v.dipTube.diameter} scale={1000} digits={0} onChange={(x) => set({ dipTube: { ...v.dipTube!, diameter: Math.max(x ?? 0.05, 0.01) } })} />
-            <Num label="Air inlet Ø (mm)" value={v.dipTube.airIn} scale={1000} digits={0} optional onChange={(x) => set({ dipTube: { ...v.dipTube!, airIn: x } })} />
-            <Num label="Air outlet Ø (mm)" value={v.dipTube.airOut} scale={1000} digits={0} optional onChange={(x) => set({ dipTube: { ...v.dipTube!, airOut: x } })} />
-          </div>
-          <p className="muted dev-note">When the water falls below the tube, air enters freely and the tank feeds the line at atmospheric pressure. When it rises again, the air above the tube end is trapped and cushions the return.</p>
-        </>
-      )}
       {steadyHead !== undefined && v.gasInput === 'precharge' && (v.prechargeHead ?? 0) >= steadyHead - bottom && <p className="dev-warn">The pre-charge is at or above the operating pressure (≈{fmt(steadyHead - bottom, 1)} m): the tank would hold no water.</p>}
       <div className="label">Connection</div>
       <div className="grid2">
@@ -267,7 +257,12 @@ export function DeviceEditors({ n, setNode, result }: { n: NetNode; setNode: Set
   return (
     <div className="devices">
       <DeviceDatalists />
-      <Section title="Air vessel" on={!!n.vessel} hint="Closed tank with an air cushion (surge vessel), with or without a bladder."
+      <Section title="Dipping-tube tank" on={!!n.vessel?.dipTube} hint="Tank open to the air through a tube that hangs in it: no compressor."
+        onAdd={() => setNode(n.id, (x) => ({ ...x, ...deviceDefaults('dipTank', x) }))}
+        onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
+        <DipTankEditor key={n.id} n={n} setNode={setNode} />
+      </Section>
+      <Section title="Air vessel" on={!!n.vessel && !n.vessel.dipTube} hint="Closed tank with an air cushion (surge vessel), with or without a bladder."
         onAdd={() => setNode(n.id, (x) => ({ ...x, vessel: { volume: 10, gasVolume: 5, n: 1.2, connDiameter: 0.3, kIn: 2.5, kOut: 0.5 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
         <VesselEditor n={n} setNode={setNode} steadyHead={H0} />

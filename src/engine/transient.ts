@@ -16,7 +16,7 @@ import { runRigid } from './rigid';
 import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve } from './hydraulics';
 import { solveSteady, type SteadyResult } from './steady';
 import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
-import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, interpTable, motorTorque, outletOpening, turbineFactors, prechargeGas, dippingTubeGas, reliefFlow, savOpening, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
+import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, interpTable, motorTorque, outletOpening, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, savOpening, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
 import { prepareNetwork } from './prepare';
 import { joinSeries, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
@@ -499,7 +499,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     }
     // dipping tube: the space above its lower end holds the trapped air; the tube and its air valve lead to the open air
     const dt2 = v.dipTube && v.dipTube.length > 0 ? v.dipTube : null;
-    const chamber = dt2 ? Vt - waterVolumeAt(geo, Math.max(geo.height - dt2.length, 0)) : 0;
+    const chamber = dt2 ? dipChamber(geo, dt2) : 0;
     if (dt2 && v.gasInput !== 'volume') Vg0 = dippingTubeGas(Vt, chamber, gasHeadAt);
     const minWater = v.dipTubeHeight && v.dipTubeHeight > 0 ? waterVolumeAt(geo, v.dipTubeHeight) : 0;
     if (Vt - Vg0 < minWater) warnings.push(`Air vessel at ${n.id}: the initial water level is below the dip tube.`);

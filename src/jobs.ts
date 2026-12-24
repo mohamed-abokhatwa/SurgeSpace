@@ -10,12 +10,14 @@ import { calibrate, type CalParam } from './app/calibrate';
 import type { Series, TagMap } from './app/scada';
 import { runScenarios, standardScenarios, type Scenario, type ScenarioResult } from './app/autopilot/scenarios';
 import { designProtection, studyBase, studyBranch, studyBranches, studyFinish, type Branch, type ProtectionOption, type Rates } from './app/autopilot/protect';
+import { sizeDipTank, type DipLimits } from './app/dipTank';
 import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePlanOptions } from './app/airValvePlan';
 
 export type JobRequest =
   | { id: number; type: 'run'; net: Network }
   | { id: number; type: 'uncertainty'; net: Network }
   | { id: number; type: 'sizeVessel'; net: Network; node: string }
+  | { id: number; type: 'sizeDip'; net: Network; node: string; limits?: DipLimits }
   | { id: number; type: 'airValves'; net: Network }
   | { id: number; type: 'avPlan'; net: Network; options?: AirValvePlanOptions; plan?: AirValvePlanItem[]; test?: boolean }
   | { id: number; type: 'eps'; net: Network }
@@ -43,6 +45,8 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'done', uncertainty: { ...u, runs: u.runs.map((r) => ({ label: r.label, maxHead: r.maxHead, minPressure: r.minPressure })) }, checks: designChecks(req.net, base, u.envelopes) });
     } else if (req.type === 'sizeVessel') {
       post({ id: req.id, type: 'done', sizing: sizeVessel(req.net, req.node, (m) => post({ id: req.id, type: 'progress', message: m })) });
+    } else if (req.type === 'sizeDip') {
+      post({ id: req.id, type: 'done', dip: sizeDipTank(req.net, req.node, req.limits, (m) => post({ id: req.id, type: 'progress', message: m })) });
     } else if (req.type === 'eps') {
       let last = -1;
       const eps = runEPS(req.net, (f) => { const p = Math.floor(f * 20); if (p !== last) { last = p; post({ id: req.id, type: 'progress', message: `Extended period… ${p * 5} %` }); } });

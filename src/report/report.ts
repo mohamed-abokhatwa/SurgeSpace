@@ -1,6 +1,7 @@
 // Detailed transient analysis report: a self-contained HTML document (tables and SVG charts, no external files)
 // that prints to A4 / PDF. Sections follow the usual surge study layout: title page, summary of findings,
 // model and method, input data, steady state, transient results, protection devices, checks, time histories.
+import { dipRows } from '../engine/dipping';
 import { pipeForces, turbineSpeeds, type Check } from '../engine/results';
 import { valveArea } from '../engine/devices';
 import type { TransientResult } from '../engine/transient';
@@ -207,10 +208,13 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   if (moving.length) devCharts.push(`<figure>${svgChart(moving.slice(0, 5).map(([id, v], k) => ({ name: `${id} area %`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7', '#dc2626'][k], x: t, y: Array.from(v.opening, (q) => q * 100) })), { xLabel: 'Time (s)', yLabel: 'Flow area (% of open)', height: 220 })}<figcaption>Valve movement</figcaption></figure>`);
 
   // ── input tables ──
-  const devRows: (string | number)[][] = [];
+  const devRows: (string | number)[][] = [], dipTables: string[] = [];
   for (const n of net.nodes) {
     const v = n.vessel;
-    if (v) devRows.push([n.id, 'Air vessel', `${f(v.volume, 2)} m³ ${v.shape ?? 'vertical'}${v.diameter ? ` Ø${f(v.diameter, 2)} m` : ''}; ${v.gasInput === 'precharge' ? `pre-charge ${f(v.prechargeHead, 1)} m${v.bladder ? ', bladder' : ''}` : `gas ${f(v.gasVolume, 2)} m³`}; n = ${v.n}; connection Ø${f(v.connDiameter * 1000, 0)} mm${v.connLength ? ` × ${f(v.connLength, 1)} m` : ''}; ${v.inlet === 'checkBypass' ? `check valve with Ø${f((v.bypassDiameter ?? 0) * 1000, 0)} mm bypass (K ${v.bypassK ?? 1})` : `K in ${v.kIn} / out ${v.kOut}`}${v.dipTubeHeight ? `; dip tube ${f(v.dipTubeHeight, 2)} m` : ''}`]);
+    if (v?.dipTube) {
+      const t = v.dipTube; devRows.push([n.id, 'Dipping-tube tank', `${f(v.volume, 2)} m³${v.diameter ? ` Ø${f(v.diameter, 2)} m` : ''}; tube Ø${f(t.diameter * 1000, 0)} mm × ${f(t.length, 2)} m; air inlet Ø${f((t.airIn ?? t.diameter) * 1000, 0)} mm, outlet Ø${f((t.airOut ?? t.airIn ?? t.diameter) * 1000, 0)} mm; n = ${v.n}; connection Ø${f(v.connDiameter * 1000, 0)} mm; K in ${v.kIn} / out ${v.kOut}`]);
+      dipTables.push(`<h4>Dipping-tube tank at ${esc(n.id)}: calculation</h4>${table(['Quantity', 'How', 'Value'], dipRows(v, n.elev, st, r.steady.heads[n.id]).map((x) => [x.what, x.how, x.value === undefined ? '–' : `${f(x.value, x.digits)} ${x.unit === 'm³' ? 'm³' : 'm'}`]))}`);
+    } else if (v) devRows.push([n.id, 'Air vessel', `${f(v.volume, 2)} m³ ${v.shape ?? 'vertical'}${v.diameter ? ` Ø${f(v.diameter, 2)} m` : ''}; ${v.gasInput === 'precharge' ? `pre-charge ${f(v.prechargeHead, 1)} m${v.bladder ? ', bladder' : ''}` : `gas ${f(v.gasVolume, 2)} m³`}; n = ${v.n}; connection Ø${f(v.connDiameter * 1000, 0)} mm${v.connLength ? ` × ${f(v.connLength, 1)} m` : ''}; ${v.inlet === 'checkBypass' ? `check valve with Ø${f((v.bypassDiameter ?? 0) * 1000, 0)} mm bypass (K ${v.bypassK ?? 1})` : `K in ${v.kIn} / out ${v.kOut}`}${v.dipTubeHeight ? `; dip tube ${f(v.dipTubeHeight, 2)} m` : ''}`]);
     const a = n.airValve;
     if (a) devRows.push([n.id, 'Air valve', `${a.type ?? 'double'}${a.treatAsJunction ? ' (treated as junction: off)' : ''}; in Ø${f(a.inDiameter * 1000, 1)} mm, out Ø${f(a.outDiameter * 1000, 1)} mm${a.smallDiameter ? `, small Ø${f(a.smallDiameter * 1000, 1)} mm` : ''}${a.switchHead ? `, switch ${a.switchHead} m` : ''}; Cd ${a.cdIn ?? 0.6}/${a.cdOut ?? 0.6}`]);
     const tk = n.tank;
@@ -348,7 +352,7 @@ ${table(['Pipe', 'From', 'To', `Length (${uL})`, `ID (${uD})`, st.friction === '
 ${table(['Node', 'Type', `Level (${uH})`, `Demand (${uQ})`, `Water level (${uH})`], net.nodes.map((n) => [n.id, n.kind === 'reservoir' ? (n.headSchedule ? 'varying-level source' : 'source') : 'junction', Hx(n.elev, 2), n.kind === 'junction' ? Qx(n.demand ?? 0, 2) : '–', n.kind === 'reservoir' ? Hx(n.head ?? n.elev, 2) : '–']))}
 ${pumpRows.length ? `<h3>3.3 Pumps</h3>${table(['Pump', 'Suction', 'Discharge', 'Head curve', 'Eff.', 'rpm', 'I (kg·m²)', 'Check valve', 'Status', 'Steady Q (L/s)'], pumpRows)}` : ''}
 ${valveRows.length ? `<h3>3.4 Valves</h3>${table(['Valve', 'From', 'To', 'D (mm)', 'K open', 'Stroke', 'Characteristic', 'Check valve', 'Control', 'Steady Q (L/s)'], valveRows)}` : ''}
-${devRows.length ? `<h3>3.5 Protection devices</h3>${table(['Where', 'Device', 'Data'], devRows)}` : ''}
+${devRows.length ? `<h3>3.5 Protection devices</h3>${table(['Where', 'Device', 'Data'], devRows)}${dipTables.join('')}` : ''}
 <p class="muted">* no class given; ${Px(DEFAULT_CLASS, 0)} ${uP} assumed for the checks. Device data below are given in SI units.</p>
 ${net.sources?.length ? `<h3>3.6 Basis of the model (sources)</h3><p class="muted">The model was built from documents. Each value with where it came from; values marked assumed are typical values to be confirmed.</p>${table(['Item', 'Value', 'Source'], net.sources.map((x) => [x.what, x.value, /^assumed/.test(x.from) ? { html: `<b>${esc(x.from)}</b>` } : x.from]))}` : ''}
 <!--/IN-->

@@ -1,3 +1,4 @@
+import { LimitField } from './LimitField';
 import { useState } from 'react';
 import type { AirValveSuggestion, VesselSizing } from '../engine/analysis';
 import { DeviceDatalists, DeviceEditors } from './DeviceEditors';
@@ -166,8 +167,8 @@ export function EventPanel({ net, setNet }: { net: Network; setNet: SetNet }) {
       <div className="label">Run</div>
       <div className="grid2">
         <label className="field"><span>Simulation length (s)</span><input type="number" value={net.settings.duration} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, duration: num(e.target.value) } }))} /></label>
-        <label className="field"><span>Minimum pressure limit (m)</span><input type="number" value={net.settings.minPressure} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: num(e.target.value) } }))} /></label>
       </div>
+      <LimitField value={net.settings.minPressure} onChange={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }))} />
     </div>
   );
 }

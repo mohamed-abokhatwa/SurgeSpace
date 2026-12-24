@@ -92,7 +92,7 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
       const bottom = v.bottomElev ?? n.elev;
       const D = v.diameter ?? Math.cbrt((4 * v.volume) / (Math.PI * 2));
       const Aw = area(D);
-      const tube = v.dipTube && v.dipTube.length > 0 ? v.dipTube : null, chamber = tube ? Math.min(tube.length * Aw, v.volume) : 0;
+      const tube = v.dipTube && v.dipTube.length > 0 ? v.dipTube : null, chamber = tube ? Math.max(Math.min(tube.length * (Aw - area(tube.diameter)), v.volume), 1e-6) : 0;
       const Vg = tube && v.gasInput !== 'volume' ? dippingTubeGas(v.volume, chamber, (g) => H0 - (bottom + (v.volume - g) / Aw) + HB) : Math.min(v.gasVolume, v.volume * 0.98);
       const zw = bottom + (v.volume - Vg) / Aw;
       const pAbs = H0 - zw + HB;

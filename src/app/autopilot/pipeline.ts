@@ -2,9 +2,12 @@
 // what blocks it, builds and verifies the model, runs every credible case, designs and compares the protection and
 // writes the report. The heavy steps (AI reading, surge runs) come in as dependencies, so the same conductor runs
 // in the app (AI provider + engine worker + question cards) and in the tests (stand-ins).
+import { dipSheet } from '../../engine/dipping';
+import { solveSteady } from '../../engine/steady';
+import { barometricHead, RECOMMENDED_MIN_PRESSURE } from '../../engine/types';
 import { buildBasis, buildFromBasis, findGaps, materialId, notSaid, planDocs, ruleEvidence, surveyLines, verifyModel, EV_TYPES, type BuildBasis, type Evidence, type EvType, type Gap, type IntakeDoc } from '../intake';
 import { finishPlanNetwork, guessPipeLayers, guessSymbol, guessUnits, networkFromItems, planToNetwork, verifyNetwork, SYMBOL_KINDS, type EndRole, type SymbolKind } from '../planNetwork';
-import { healthCheck } from '../health';
+import { healthCheck, siteLevel } from '../health';
 import type { Network } from '../../engine/types';
 import type { Scenario } from './scenarios';
 import type { ProtectionStudy, Rates } from './protect';
@@ -106,7 +109,8 @@ export function briefByRules(narrative: string): Brief {
   const pumps = /(\d+)\s*(?:duty\s*)?pumps?|(\d+)\s*مضخ/i.exec(n);
   if (pumps) add('pump', { count: Number(pumps[1] ?? pumps[2]) }, 'Duty pumps (description)');
   const kind: Brief['systemKind'] = /turbine|hydro|توربين/i.test(n) ? 'hydro' : /pump|مضخ/i.test(n) ? 'pumped' : /gravity|انحدار|بالجاذبية/i.test(n) ? 'gravity' : undefined;
-  return { language: detectLanguage(narrative), systemKind: kind, summary: narrative.slice(0, 600), operations: [], items };
+  const low = /(?:minimum|lowest|min\.?)[^.\n]{0,30}?pressure[^\d.\n−-]{0,30}([−-]?\d+(?:\.\d+)?)\s?m\b/i.exec(n) ?? /(?:أدنى|أقل)\s?ضغط[^\d\n−-]{0,20}([−-]?\d+(?:\.\d+)?)/.exec(n), lowest = low ? Number(low[1].replace('−', '-')) : NaN;
+  return { language: detectLanguage(narrative), systemKind: kind, summary: narrative.slice(0, 600), operations: [], items, ...(lowest <= 20 && lowest >= -10 ? { minPressure: lowest } : {}) };
 }
 
 /** Conflicting values of one quantity (more than 5 % apart, or different text) among the accepted evidence. */
@@ -158,7 +162,7 @@ export function triageGaps(gaps: Gap[]): { questions: Question[]; assume: Gap[] 
 const now = () => Date.now();
 
 /** Run the whole study. `onUpdate` receives every change of state (for the screen). */
-export async function runAutopilot(input: { name: string; narrative: string; docs: IntakeDoc[]; rates?: Partial<Rates> }, deps: AutopilotDeps, onUpdate: (s: AutopilotState) => void): Promise<AutopilotState> {
+export async function runAutopilot(input: { name: string; narrative: string; docs: IntakeDoc[]; rates?: Partial<Rates>; minPressure?: number }, deps: AutopilotDeps, onUpdate: (s: AutopilotState) => void): Promise<AutopilotState> {
   let S: AutopilotState = { stage: 'brief', name: input.name, narrative: input.narrative, docs: input.docs, evidence: [], gaps: [], summaries: {}, questions: [], answers: {}, assumptions: [], log: [] };
   const set = (p: Partial<AutopilotState>) => { S = { ...S, ...p }; onUpdate(S); };
   const log = (text: string, kind: LogLine['kind'] = 'do') => set({ log: [...S.log, { t: now(), stage: S.stage, text, kind }] });
@@ -277,7 +281,13 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       notes = [...r.notes, ...f.notes];
       verify = await verifyNetwork(net);
     }
-    if (brief.minPressure !== undefined) net = { ...net, settings: { ...net.settings, minPressure: brief.minPressure } };
+    // the lowest pressure allowed belongs to the project: set by the engineer, else written in the description, else recommended
+    const limit = input.minPressure ?? brief.minPressure ?? RECOMMENDED_MIN_PRESSURE; net = { ...net, settings: { ...net.settings, minPressure: limit } };
+    if (input.minPressure === undefined && brief.minPressure === undefined) S.assumptions.push({ what: 'Lowest pressure allowed', value: `${limit} m`, why: 'The recommended value; it decides the size of the protection. Change it before starting, or in Run Setup.', confidence: 'medium' });
+    else log(`Lowest pressure allowed: ${limit} m (${input.minPressure !== undefined ? 'set by you' : 'from the description'}).`, 'decide');
+    // surveyed levels are heights above the sea: the air is thinner up there, and the water boils sooner
+    const site = siteLevel(net); if (net.settings.siteElevation === undefined && site) { net = { ...net, settings: { ...net.settings, siteElevation: site } }; S.assumptions.push({ what: 'Site level', value: `${site} m above sea level`, why: `Taken from the pipe levels; it sets the atmospheric pressure (${barometricHead(site).toFixed(2)} m instead of 10.33 m).`, confidence: 'high' }); }
+    set({ assumptions: [...S.assumptions] });
     // the health check fixes what it can by itself
     for (let k = 0; k < 3; k++) {
       const errs = healthCheck(net).filter((i) => i.level === 'error');
@@ -285,6 +295,10 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       const fixable = errs.filter((i) => i.fix);
       if (!fixable.length) throw new Error(`The model has errors that need you: ${errs.map((i) => i.title).join('; ')}.`);
       for (const i of fixable) { net = i.fix!.apply(net); log(`Fixed: ${i.title} (${i.fix!.label.toLowerCase()}).`, 'decide'); }
+    }
+    if (net.proposal?.vessel.dipTube && net.pumps[0]) { // the calculation sheet of the proposed tank, against this model
+      const at = net.nodes.find((x) => x.id === net.pumps[0].to), given = Number(basis.proposed?.hgl_m), head = at ? solveSteady(net).heads.get(at.id) : undefined;
+      if (at && head !== undefined) { const s = dipSheet(net.proposal.vessel, at.elev, net.settings, head); log(`Proposed dipping-tube tank: ${s.chamber.toFixed(2)} m³ around the tube, ${s.gas0!.toFixed(3)} m³ of air at the start; that air falls to ${s.sag?.toFixed(1) ?? '—'} m just before the tube is uncovered.`, 'ok'); if (Number.isFinite(given) && Math.abs(given - head) > 3) log(`Its calculation sheet uses a hydraulic grade line of ${given} m; this model gives ${head.toFixed(1)} m, so the air volume differs from the sheet.`, 'warn'); }
     }
     set({ built: { net, notes, verify, mode, basis } });
     const bad = verify.filter((v) => !v.ok);

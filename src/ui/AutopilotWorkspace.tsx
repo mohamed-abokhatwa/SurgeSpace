@@ -1,6 +1,8 @@
 // Autopilot: the engineer drops the documents and describes the system in any language; the app reads them, asks
 // only what blocks the model, builds and verifies it, runs every credible case, designs and ranks the protection,
 // and writes the report in the language of the description. The engineer watches, answers, and judges the result.
+import { LimitField } from './LimitField';
+import { RECOMMENDED_MIN_PRESSURE } from '../engine/types';
 import { BeforeAfter, lineEnds } from './BeforeAfter';
 import { studyQuality } from '../app/autopilot/quality';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,7 +27,7 @@ const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.xlsm,.xls,.csv,.tsv,.dxf,
 const f0 = (x: number) => (Number.isFinite(x) ? Math.round(x).toLocaleString('en') : '–');
 const f1 = (x: number) => (Number.isFinite(x) ? x.toFixed(1) : '–');
 
-export interface AutopilotSetup { name: string; narrative: string; docs: IntakeDoc[]; rates: Rates }
+export interface AutopilotSetup { name: string; narrative: string; docs: IntakeDoc[]; rates: Rates; /** Lowest pressure allowed; blank: from the description, else the recommended value. */ minPressure?: number }
 
 export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, onOpen }: {
   setup: AutopilotSetup;
@@ -85,7 +87,7 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
     }
     setRunning(true);
     try {
-      await runAutopilot({ name: setup.name, narrative: setup.narrative, docs: setup.docs, rates: setup.rates }, {
+      await runAutopilot({ name: setup.name, narrative: setup.narrative, docs: setup.docs, rates: setup.rates, minPressure: setup.minPressure }, {
         ai: aiDeps,
         ask: (qs) => new Promise((res) => { setQuestions(qs); answer.current = (a) => { setQuestions(null); answer.current = null; res(a); }; }),
         ...studyDeps(setup.rates),
@@ -167,12 +169,15 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
         <p className="muted">{tr('SurgeSpace reads everything, asks only what it cannot find, builds and checks the model, runs every credible surge case, designs and ranks the protection, and writes the report in the language of your description. You watch, answer, and judge the result.')}</p>
       </div>
       <div className="ap-cols">
+        <div className="ap-left">
         <label className="ap-narr card">
           <span className="ap-lab"><b>{tr('Your description')}</b><span className="small muted">{tr('Any language')}{lang ? ` · ${lang.toUpperCase()}` : ''}</span></span>
           <textarea dir="auto" rows={11} value={setup.narrative} onChange={(e) => set({ narrative: e.target.value })}
             placeholder={tr('e.g. A 5 km DN600 ductile iron rising main from the wet well (water level 100 m) to the reservoir (150 m), two duty pumps of 250 L/s each, PN16. Power failure is the main concern; the line valve at the reservoir closes in 60 s.')} />
           <span className="small muted">{tr('Say what the documents do not: which line, which pumps run, levels, how the system is operated, and limits (minimum pressure, pipe class).')}</span>
         </label>
+  <div className="card ap-limit"><LimitField value={setup.minPressure ?? RECOMMENDED_MIN_PRESSURE} onChange={(v) => set({ minPressure: v })} /><span className="small muted">{tr('The protection is designed for this limit. A limit written in your description is used when you leave this as it is.')}</span></div>
+        </div>
         <div className="ap-files">
           <div className={`drop ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) void addFiles(e.dataTransfer.files); }} onClick={() => inp.current?.click()} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && inp.current?.click()}>
             <input ref={inp} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { if (e.target.files?.length) void addFiles(e.target.files); e.target.value = ''; }} />

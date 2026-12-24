@@ -28,6 +28,8 @@ import { MenuBar, ContextMenu, RibbonDrop, type Menu, type MenuItem } from './ui
 import { Backstage } from './ui/Backstage';
 import { resultKpis } from './app/kpis';
 import { ElIcon, Ic, type ActionIcon } from './ui/Icons';
+import type { DipLimits, DipSizing } from './app/dipTank';
+import { DipContext } from './ui/DipTankEditor';
 import { ELEMENTS, EL, deviceDefaults, nodeDevices, removeDevice, type ElementKind } from './app/elements';
 import { DEFAULTS, deleteElements, duplicateNodes, insertOnPipe, lengthsFromDrawing, reversePipe, splitPipe, addNode, type ElRef, type ElementDefaults } from './app/edit';
 import { fmtQ, setUnits, uLabel, toShow, useUnits } from './app/units';
@@ -514,6 +516,12 @@ export default function App() {
     try { const out = await call<{ sizing: VesselSizing }>({ type: 'sizeVessel', net, node }, (m) => setBusy(`Sizing air vessel · ${m}`)); setSizing(out.sizing); }
     catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
+  const doSizeDip = async (node: string, limits: DipLimits): Promise<DipSizing | null> => {
+    if (!allowed(lic.features.protectionSizing, 'Automatic sizing of dipping-tube tanks is part of SurgeSpace Pro.')) return null;
+    setBusy('Sizing the tank…');
+    try { return (await call<{ dip: DipSizing }>({ type: 'sizeDip', net: netRef.current, node, limits }, (m) => setBusy(`Sizing the tank · ${m}`))).dip; }
+    catch (e) { setToast([(e as Error).message]); return null; } finally { setBusy(null); }
+  };
   const doAir = async () => {
     if (!allowed(lic.features.protectionSizing, 'Automatic air valve sizing is part of SurgeSpace Pro.')) return;
     setBusy('Sizing air valves…');
@@ -648,7 +656,7 @@ export default function App() {
   // Autopilot: the description, documents and rates stay while the app is open
   const [autopilot, setAutopilot] = useState<AutopilotSetup | null>(null);
   const [autopilotOpen, setAutopilotOpen] = useState(false);
-  const startAutopilot = () => { if (!allowed(lic.features.protectionSizing, 'The Autopilot designs and tests the protection, which is part of SurgeSpace Pro and the 14-day evaluation.')) return; setAutopilot((s) => s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...rates } }); setAutopilotOpen(true); };
+  const startAutopilot = () => { if (!allowed(lic.features.protectionSizing, 'The Autopilot designs and tests the protection, which is part of SurgeSpace Pro and the 14-day evaluation.')) return; setToast(null); setAutopilot((s) => s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...rates } }); setAutopilotOpen(true); };
   const setAutopilotF = useCallback((f: (s: AutopilotSetup) => AutopilotSetup) => setAutopilot((s) => f(s ?? { name: 'Surge study', narrative: '', docs: [], rates: { ...DEFAULT_RATES } })), []);
   const setIntakeF = useCallback((f: (s: IntakeSession) => IntakeSession) => setIntake((s) => f(s ?? { docs: [], evidence: [], gaps: [], summaries: {}, read: {}, name: 'Model from documents' })), []);
   const [tourOn, setTourOn] = useState(false);
@@ -687,6 +695,11 @@ export default function App() {
       if (!licRef.current.features.protectionSizing) throw new Error('Automatic air vessel sizing is part of SurgeSpace Pro; the user can start a free trial. Size the vessel by trial runs instead.');
       setBusy('Sizing air vessel…');
       try { const o = await call<{ sizing: VesselSizing }>({ type: 'sizeVessel', net: netRef.current, node }, (m) => setBusy(`Sizing air vessel · ${m}`)); setSizing(o.sizing); return o.sizing; } finally { setBusy(null); }
+    },
+    sizeDipTank: async (node, limits) => {
+      if (!licRef.current.features.protectionSizing) throw new Error('Automatic sizing of dipping-tube tanks is part of SurgeSpace Pro; the user can start a free trial. Size the tank by trial runs instead.');
+      setBusy('Sizing the tank…');
+      try { return (await call<{ dip: DipSizing }>({ type: 'sizeDip', net: netRef.current, node, limits }, (m) => setBusy(`Sizing the tank · ${m}`))).dip; } finally { setBusy(null); }
     },
     suggestAirValves: async () => {
       if (!licRef.current.features.protectionSizing) throw new Error('Automatic air valve sizing is part of SurgeSpace Pro; the user can start a free trial. Place air valves at the high points by hand instead.');
@@ -842,7 +855,7 @@ export default function App() {
       'sep',
       { label: 'Network', sub: (['junction', 'reservoir', 'levelSource'] as ElementKind[]).map(toolItem) },
       { label: 'Links', sub: (['pipe', 'pump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem) },
-      { label: 'Protection devices', sub: (['airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
+      { label: 'Protection devices', sub: (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
       'sep',
       { label: 'Operations…', action: () => { setLeft('operations'); setShowLeft(true); } },
       { label: 'Cases…', action: () => { openTab('cases'); } },
@@ -914,7 +927,7 @@ export default function App() {
   const ctxItems = (): MenuItem[] => {
     if (!ctx) return [];
     const r = ctx.ref;
-    const devItems = (id: string): MenuItem[] => (['airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map((k) => {
+    const devItems = (id: string): MenuItem[] => (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map((k) => {
       const n = net.nodes.find((x) => x.id === id)!;
       const has = nodeDevices(n).includes(k);
       return { label: `${has ? 'Remove' : 'Add'} ${EL[k].name.toLowerCase()}`, checked: has, action: () => edit((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id !== id ? x : has ? removeDevice(x, k) : { ...x, ...deviceDefaults(k, x, m.pipes.find((p) => p.from === id || p.to === id)?.diameter ?? defaults.pipeDiameter) })) }), [{ type: 'node', id }], has ? 'Remove device' : 'Add device') };
@@ -954,7 +967,7 @@ export default function App() {
       return [
         { label: 'Properties', action: () => { setSelected([r]); setShowRight(true); } },
         { label: 'Split pipe here', action: () => { let id = ''; edit((n) => { const o = splitPipe(n, r.id, u, defaults); id = o.node; return o.net; }, undefined, 'Split pipe'); setTimeout(() => setSelected([{ type: 'node', id }]), 0); } },
-        { label: 'Insert here', sub: (['pump', 'turbine', 'lineValve', 'prv', 'psv', 'fcv', 'orifice', 'airVessel', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map((k) => ({ label: EL[k].name, action: () => { let rr: ElRef | null = null; edit((n) => { const o = insertOnPipe(n, r.id, k, u, defaults); rr = { type: o.type, id: o.id }; return o.net; }, undefined, 'Insert'); setTimeout(() => rr && setSelected([rr]), 0); } })) },
+        { label: 'Insert here', sub: (['pump', 'turbine', 'lineValve', 'prv', 'psv', 'fcv', 'orifice', 'airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map((k) => ({ label: EL[k].name, action: () => { let rr: ElRef | null = null; edit((n) => { const o = insertOnPipe(n, r.id, k, u, defaults); rr = { type: o.type, id: o.id }; return o.net; }, undefined, 'Insert'); setTimeout(() => rr && setSelected([rr]), 0); } })) },
         { label: p.checkValve ? 'Remove non-return valve' : 'Add non-return valve', action: () => edit((n) => ({ ...n, pipes: n.pipes.map((x) => (x.id === r.id ? { ...x, checkValve: x.checkValve ? undefined : { mode: 'ideal', kOpen: 1 } } : x)) }), [r], 'Non-return valve') },
         { label: 'Reverse direction', action: () => edit((n) => reversePipe(n, r.id), [r], 'Reverse pipe') },
         { label: 'Length from drawing', action: () => edit((n) => lengthsFromDrawing(n, [r.id]), [r], 'Length from drawing') },
@@ -999,8 +1012,8 @@ export default function App() {
             <div className="lg-keys">
               {(mode === 'max' || mode === 'pressure') && key(pressureColor(95, 100, !!dark), tr('90–100 % of class'))}
               {(mode === 'max' || mode === 'pressure') && key(pressureColor(120, 100, !!dark), tr('over class'))}
-              {(mode === 'min' || mode === 'pressure' || mode === 'steady') && key(pressureColor(-2, 100, !!dark), tr('below zero'))}
-              {(mode === 'min' || mode === 'pressure') && key(pressureColor(-7, 100, !!dark), `${tr('below')} −5 m`)}
+              {(mode === 'min' || mode === 'pressure' || mode === 'steady') && key(pressureColor(net.settings.minPressure / 2, 100, !!dark, net.settings.minPressure), tr('below zero'))}
+              {(mode === 'min' || mode === 'pressure') && key(pressureColor((net.settings.minPressure - 9.5) / 2, 100, !!dark, net.settings.minPressure), `${tr('below')} ${fmtQ(net.settings.minPressure, 'pressureHead', 0, units).replace('-', '−')}`)}
               {(mode === 'min' || mode === 'pressure') && key(pressureColor(-12, 100, !!dark), tr('vapour'))}
             </div>
           </>
@@ -1056,6 +1069,7 @@ export default function App() {
   const bodyCols = `${leftOn ? '264px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
   return (
+    <DipContext.Provider value={{ net, result: stale ? null : result, busy: !!busy, locked: !lic.features.protectionSizing, size: doSizeDip }}>
     <div className="app2">
       {home && <StartPage plan={planLabel(lic)} version={`v${__APP_VERSION__}`} showAtStart={showAtStart} setShowAtStart={setShowAtStart} autosave={lastSession}
         act={{
@@ -1127,6 +1141,7 @@ export default function App() {
           </RG>
           <RG cap="Surge protection">
             {tb('airVessel')}
+            {tb('dipTank')}
             {tb('airValve')}
             <RibbonDrop icon={<ElIcon kind="standpipe" size={20} />} label="More" on={(['standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as Tool[]).includes(tool)} items={(['standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem)} title={tr('Standpipe, feed tank, anticipator, relief valve, blow-off, burst disc')} />
           </RG>
@@ -1369,7 +1384,7 @@ export default function App() {
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={net} route={route} /></Suspense>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={net} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
-                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
@@ -1532,6 +1547,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </DipContext.Provider>
   );
 }
-

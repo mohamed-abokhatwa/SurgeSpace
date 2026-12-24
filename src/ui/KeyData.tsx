@@ -8,6 +8,7 @@ import { tr } from '../app/i18n';
 import type { Network, NetNode, Pipe } from '../engine/types';
 import { joinTank, type ElRef } from '../app/edit';
 import { ElIcon } from './Icons';
+import { LimitField } from './LimitField';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 
@@ -80,6 +81,11 @@ export function KeyData({ net, setNet, onSelect, onSection }: { net: Network; se
           <div className="kd-h"><ElIcon kind="junction" size={18} /><b>{tr('Levels and length')}</b><Dot on={!levels && !lengths} /></div>
           <p className="kd-note">{levels ? `${levels} ${tr(levels === 1 ? 'level is still assumed.' : 'levels are still assumed.')}` : tr('All levels entered.')} {lengths ? `${tr('The length')} (${fmtQ(L, 'length', 0, units)}) ${tr('is measured on your drawing.')}` : ''}</p>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}><button className="btn small" onClick={() => onSection(false)}>{tr('Open the long section')}</button><button className="btn small" onClick={() => onSection(true)}>{tr('Paste it')}</button></div>
+        </section>
+      )}
+      {net.pipes.length > 0 && (
+        <section className="kd-row">
+          <LimitField value={net.settings.minPressure} onChange={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} />
         </section>
       )}
       {left > 0 && <button className="kd-keep" onClick={() => setNet((n) => confirm(n), 'Confirm values')} title={list.slice(0, 30).map((a) => `${a.ref.id}: ${tr(a.label)}`).join('\n')}>{tr('The rest is right as it is')} ({left})</button>}

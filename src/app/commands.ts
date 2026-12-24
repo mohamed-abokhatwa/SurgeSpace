@@ -16,6 +16,7 @@ import { addCase, surgeFromTime } from './cases';
 import { runQuery } from './query';
 import { FLUIDS } from './catalogues';
 import { addLink, addPipe, deleteElements, insertOnPipe, renameElement, uniqueId, DEFAULTS, type ElRef } from './edit';
+import { sizeDipTank, type DipLimits, type DipSizing } from './dipTank';
 import { deviceDefaults, nodeDevices, removeDevice, type ElementKind } from './elements';
 import { healthCheck } from './health';
 import { applyAirValvePlan, planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePlanOptions } from './airValvePlan';
@@ -29,6 +30,7 @@ export interface CommandContext {
   run(): Promise<RunOutput>;
   getRun(): RunOutput | null;
   sizeVessel?(node: string): Promise<VesselSizing>;
+  sizeDipTank?(node: string, limits: DipLimits): Promise<DipSizing>;
   suggestAirValves?(): Promise<AirValveSuggestion[]>;
   /** Air valve plan (and its surge test) in the background. */
   planAirValves?(o: { options?: AirValvePlanOptions; test: boolean }): Promise<{ plan: AirValvePlanItem[]; test?: { before: { minPressure: number; cavity: number; slams: number }; after: { minPressure: number; cavity: number; slams: number }; antiSlam: string[] }; net?: Network }>;
@@ -63,8 +65,8 @@ const freeId = (net: Network, want: string | undefined, prefix: string) => {
   return want;
 };
 
-const DEVICE_KIND: Record<string, ElementKind> = { vessel: 'airVessel', airValve: 'airValve', standpipe: 'standpipe', feedTank: 'feedTank', anticipator: 'anticipator', relief: 'relief', blowoff: 'blowoff', burstDisc: 'burstDisc' };
-const DEVICE_FIELDSET: Record<string, string> = { vessel: 'vessel', airValve: 'airValve', standpipe: 'tank', feedTank: 'tank', anticipator: 'sav', relief: 'relief', blowoff: 'outlet', burstDisc: 'outlet' };
+const DEVICE_KIND: Record<string, ElementKind> = { vessel: 'airVessel', dippingTubeTank: 'dipTank', airValve: 'airValve', standpipe: 'standpipe', feedTank: 'feedTank', anticipator: 'anticipator', relief: 'relief', blowoff: 'blowoff', burstDisc: 'burstDisc' };
+const DEVICE_FIELDSET: Record<string, string> = { vessel: 'vessel', dippingTubeTank: 'vessel', airValve: 'airValve', standpipe: 'tank', feedTank: 'tank', anticipator: 'sav', relief: 'relief', blowoff: 'outlet', burstDisc: 'outlet' };
 const LINK_KINDS = ['pump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'];
 const OP_KINDS = ['pump_trip', 'pump_stop_ramp', 'pump_start', 'valve_close', 'valve_open', 'turbine_rejection', 'turbine_acceptance'];
 
@@ -621,6 +623,16 @@ export const COMMANDS: Command[] = [
       need(ctx.getNet(), 'node', a.node);
       const s = ctx.sizeVessel ? await ctx.sizeVessel(a.node) : sizeVessel(ctx.getNet(), a.node);
       return { ok: s.ok, message: s.message, volume_m3: s.volume, gas_volume_m3: s.gasVolume, connection_mm: r2(s.connDiameter * 1000, 0), trial_runs: s.tried.length };
+    },
+  },
+  {
+    name: 'size_dipping_tube_tank', mutates: false,
+    description: 'Find the smallest dipping-tube tank (vented, no compressor) at a junction, and the tube length that serves it best, for the operation set in the model and the lowest pressure allowed in the project. Does not change the model: apply it with add_device, device dippingTubeTank.',
+    params: obj({ node: str('Junction id (usually the pump discharge)'), max_height_m: num('Largest height the site allows'), max_diameter_m: num('Largest diameter the site allows'), tube_length_m: num('Tube length, when it is fixed') }, ['node']),
+    run: async (ctx, a) => {
+      need(ctx.getNet(), 'node', a.node);
+      const lim: DipLimits = { maxHeight: a.max_height_m, maxDiameter: a.max_diameter_m, tubeLength: a.tube_length_m }, s = ctx.sizeDipTank ? await ctx.sizeDipTank(a.node, lim) : sizeDipTank(ctx.getNet(), a.node, lim), v = s.vessel;
+      return { ok: s.ok, message: s.message, lowest_pressure_m: r2(s.min, 1), at: s.at, limit_m: s.limit, trial_runs: s.tried.length, ...(v ? { volume_m3: v.volume, tank_diameter_m: v.diameter, bottom_level_m: v.bottomElev, dip_tube_m: v.dipTube!.length, dip_tube_mm: r2(v.dipTube!.diameter * 1000, 0), connection_mm: r2(v.connDiameter * 1000, 0) } : {}) };
     },
   },
   {
