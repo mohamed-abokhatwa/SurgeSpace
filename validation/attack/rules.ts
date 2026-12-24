@@ -45,7 +45,7 @@ export function attack(seed: number, only?: string[]): { hits: Hit[]; tags: stri
   // an air valve that stands open or a one-way tank that feeds the line before anything happens: the steady state is not the one of the run
   if (net.nodes.some((q) => (q.airValve && st.heads.get(q.id)! < q.elev + 0.2) || (q.tank?.oneWay && (q.tank.initialLevel ?? q.tank.bottomElev + 0.9 * (q.tank.topElev - q.tank.bottomElev)) >= st.heads.get(q.id)! - 0.2))) return { hits, tags, own: 0, swing: 0, skipped: 'a device already at work in the steady state' };
   let base: TransientResult; try { base = run(net); } catch (e) { hit(`runs: ${(e as Error).message.slice(0, 80)}`, 1, 0); return { hits, tags, own: 0, swing: 0 }; }
-  const swing = Math.max(...Object.keys(base.nodeMax).map((k) => base.nodeMax[k] - base.nodeMin[k])), fine = run(net, base.dt / 2), wild = base.envelopes.some((e) => e.cavMax.some((v) => v > 1e-5)) || base.slams.length > 0, own = gap(base, fine, 0, wild).v;
+  const swing = Math.max(...Object.keys(base.nodeMax).map((k) => base.nodeMax[k] - base.nodeMin[k])), fine = run(net, base.dt / 2), wild = base.envelopes.some((e) => e.cavMax.some((v) => v > 1e-5) || e.hMin.some((h, i) => h - e.z[i] < -9.5)) || base.slams.length > 0, own = gap(base, fine, 0, wild).v;
   hit('numbers are finite', Object.values(base.nodeMax).every(Number.isFinite) && Object.values(base.nodeMin).every(Number.isFinite) ? 0 : 1, 0);
   // the model's own uncertainty (half the time step) sets what a harmless change of the drawing may do
   // where cavities form and collapse, or air pockets close, rounding alone moves the peak: those systems are held to a share of the swing
