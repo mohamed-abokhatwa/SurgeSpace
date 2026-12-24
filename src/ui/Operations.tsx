@@ -104,7 +104,7 @@ export function OperationsPanel({ net, setNet }: { net: Network; setNet: SetNet 
   const T = Math.max(net.settings.duration, 1);
   return (
     <div>
-      <p className="hint" style={{ marginTop: 0 }}>Add every pump and valve action of the scenario. Each element follows the first operation that lists it.</p>
+      <p className="hint" style={{ marginTop: 0 }}>Add every pump and valve action of the scenario. Several operations of the same pump or valve follow each other in time: stop, then start again.</p>
       {shown.length === 0 && <div className="empty small" style={{ padding: 16 }}>No operations: the run checks the steady state only.</div>}
       {shown.map((ev, i) => (
         <OperationCard key={i} net={net} ev={ev} index={i} onChange={(e) => write(shown.map((x, k) => (k === i ? e : x)))} onRemove={() => write(shown.filter((_, k) => k !== i))} />

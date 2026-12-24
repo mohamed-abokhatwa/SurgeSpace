@@ -365,7 +365,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'set_operations', mutates: true,
-    description: `Replace the run's operations (what happens during the surge run). Kinds: ${OP_KINDS.join(', ')}. Each element follows the first operation that lists it. Valve operations: duration_s = stroke time, final_opening 0–1, exponent 1 linear / 2 slow end, or curve [[t_s, stroke], …].`,
+    description: `Replace the run's operations (what happens during the surge run). Kinds: ${OP_KINDS.join(', ')}. Several operations of the same pump or valve follow each other in time: stop, then start again. Valve operations: duration_s = stroke time, final_opening 0–1, exponent 1 linear / 2 slow end, or curve [[t_s, stroke], …].`,
     params: obj({ operations: { type: 'array', items: obj({ kind: str('Kind', OP_KINDS), targets: { type: 'array', items: { type: 'string' } }, start_s: num('Start time, s'), duration_s: num('Ramp or stroke time, s'), final_opening: num('Final stroke 0–1'), exponent: num('Stroke law exponent'), curve: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[time s, stroke 0–1], …]' } }, ['kind', 'targets']) } }, ['operations']),
     run: async (ctx, a) => {
       const net = ctx.getNet();

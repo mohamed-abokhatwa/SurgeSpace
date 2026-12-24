@@ -117,5 +117,20 @@ export function fitter(net0: Network, scenarios: Scenario[], gov: Scenario, say:
     }
     return out;
   };
-  return { put, atPumps, spread, runs: () => runs };
+  /** Junctions of the delivery side that fall below the limit with a vessel of `V` m³ at the pumps (the suction side with its own), lowest first. */
+  const lows = (V: number): { id: string; elev: number; min: number }[] => {
+    let vs: FitVessel[] = heads.map(([, dis]) => ({ node: dis, V, side: 'delivery' as const, gas: 1 / 3 })); if (!okSide(look(vs), 'suction', vs)) vs = [...vs, ...sucks(vs)];
+    const m = scenarioNet(put(net, vs), gov), r = runSettled(m, { envelopeOnly: true }, { maxRuntimeMs: 25000, maxDuration: Math.max(300, gov.duration) }); runs++;
+    const at = new Map<string, number>(); for (const e of r.envelopes) { const p = m.pipes.find((x) => x.id === e.id); if (!p || suction.has(p.from)) continue; const n = e.s.length - 1; for (const [id, k] of [[p.from, 0], [p.to, n]] as [string, number][]) at.set(id, Math.min(at.get(id) ?? Infinity, e.hMin[k] - e.z[k])); }
+    return net.nodes.filter((n) => n.kind === 'junction' && !n.tank && (at.get(n.id) ?? Infinity) < limit).map((n) => ({ id: n.id, elev: n.elev, min: at.get(n.id)! })).sort((a, b) => a.min - b.min);
+  };
+  /** The delivery side with a vessel of `V` m³ at the pumps. */
+  const probe = (V: number): { min: number; short: number } => { let vs: FitVessel[] = heads.map(([, dis]) => ({ node: dis, V, side: 'delivery' as const, gas: 1 / 3 })); if (!okSide(look(vs), 'suction', vs)) vs = [...vs, ...sucks(vs)]; return look(vs).delivery; };
+  /** Water the one-way tanks give in the governing case, m³. */
+  const used = (vs: FitVessel[]): Map<string, number> => {
+    const m = scenarioNet(put(net, vs), gov), r = runSettled(m, { envelopeOnly: true }, { maxRuntimeMs: 45000 }), out = new Map<string, number>();
+    for (const [id, t] of Object.entries(r.tanks)) { const n = net.nodes.find((x) => x.id === id)?.tank; if (n?.oneWay) out.set(id, (Math.PI / 4) * n.diameter ** 2 * Math.max(0, (n.initialLevel ?? n.topElev) - t.minLevel)); }
+    return out;
+  };
+  return { put, atPumps, spread, lows, probe, used, runs: () => runs };
 }

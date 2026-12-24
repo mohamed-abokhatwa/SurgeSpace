@@ -360,15 +360,16 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const nodes = net.nodes;
   const nIdx = new Map(nodes.map((n, i) => [n.id, i]));
   const NN = nodes.length;
-  // every operation of the run (main event + extra events); each element follows the first one that names it
+  // every operation of the run (main event + extra events); each element follows the earliest one that names it, then the next
   // operations started by a pressure, or paused by one, keep their own clock: their start is moved in a copy
   const evs = allEvents(net).map((e) => (e.when || e.hold !== undefined ? { ...e, start: e.when ? Infinity : e.start } : e));
   const isValveEv = (e: TransientEvent) => e.kind === 'valveClose' || e.kind === 'valveOpen';
   const valveEv = new Map<string, TransientEvent>();
   const pumpEv = new Map<string, TransientEvent>();
-  for (const e of [...evs.filter((x) => !x.when), ...evs.filter((x) => x.when)]) for (const id of e.targets) {
-    if (isValveEv(e) && !valveEv.has(id)) valveEv.set(id, e);
-    if (e.kind === 'pumpTrip' && !pumpEv.has(id)) pumpEv.set(id, e);
+  const queued: { id: string; e: TransientEvent; valve: boolean }[] = []; // operations that take over from an earlier one of the same element
+  for (const e of [...evs].sort((x, y) => (x.start === y.start ? 0 : x.start - y.start))) for (const id of e.targets) {
+    const map = isValveEv(e) ? valveEv : e.kind === 'pumpTrip' ? pumpEv : null; if (!map) continue;
+    const have = map.get(id); if (!have) map.set(id, e); else if (!e.when && e.start > have.start) queued.push({ id, e, valve: isValveEv(e) });
   }
   const curveOf = (e: TransientEvent) => (isValveEv(e) && e.curve && e.curve.length >= 2 ? [...e.curve].sort((a, b) => a[0] - b[0]).map(([tc, sc]) => [tc * (opt.strokeFactor ?? 1), sc] as [number, number]) : null);
   const evCurves = new Map(evs.map((e) => [e, curveOf(e)]));
@@ -595,7 +596,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const pumpGroups = new Map<string, number[]>();
   net.pumps.forEach((p, k) => {
     const trip = pumpEv.has(p.id);
-    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, trip]);
+    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
     pumpGroups.set(key, [...(pumpGroups.get(key) ?? []), k]);
     if (trip && !p.on) warnings.push(`Pump ${p.id} is set to trip but is not running.`);
   });
@@ -728,14 +729,20 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const tookOver = new Map<string, number>(); // stroke at which a pressure-started operation found the valve
   const acted: NonNullable<TransientResult['acted']> = [], sources = allEvents(net);
   const guided = evs.map((e, k) => ({ e, src: sources[k], node: e.when ? nIdx.get(e.when.node) ?? -1 : -1, paused: false, said: false })).filter((x) => x.e.when || x.e.hold !== undefined);
+  /** An operation takes over an element from the one before it. */
+  const takeOver = (id: string, e: TransientEvent) => {
+    if (isValveEv(e)) { const el = elements.find((q) => q.kind === 'valve' && net.valves[q.idx].id === id) as Extract<Element, { kind: 'valve' }> | undefined; if (el) tookOver.set(id, strokeOf(net.valves[el.idx], el.open)); valveEv.set(id, e); return; }
+    pumpEv.set(id, e); const el = elements.find((q) => q.kind === 'pump' && q.ids.includes(id)) as Extract<Element, { kind: 'pump' }> | undefined; if (el && e.pumpMode === 'start' && !el.motor) { el.tripped = false; el.on = false; }
+  };
   const guide = (t: number) => {
+    for (let k = queued.length - 1; k >= 0; k--) if (t > queued[k].e.start) { const [q] = queued.splice(k, 1); takeOver(q.id, q.e); }
     for (const x of guided) {
       const { e, src } = x, w = e.when;
       if (w && e.start === Infinity && t >= src.start && x.node >= 0) {
         const p = Hprev[x.node] - nodes[x.node].elev;
         if ((w.above !== undefined && p >= w.above) || (w.below !== undefined && p <= w.below)) {
           e.start = t - dt + (w.delay ?? 0); acted.push({ kind: 'started', targets: e.targets, time: e.start, node: w.node, pressure: p });
-          for (const id of e.targets) { if (isValveEv(e)) { const el = elements.find((q) => q.kind === 'valve' && net.valves[q.idx].id === id) as Extract<Element, { kind: 'valve' }> | undefined; if (el) tookOver.set(id, strokeOf(net.valves[el.idx], el.open)); valveEv.set(id, e); } else if (e.kind === 'pumpTrip') pumpEv.set(id, e); }
+          for (const id of e.targets) takeOver(id, e);
         }
       }
       if (e.hold !== undefined && t > e.start) {
@@ -1392,7 +1399,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   for (let step = 1; step <= steps; step++) {
     const t = step * dt;
     tNow = t;
-    if (guided.length) guide(t);
+    if (guided.length || queued.length) guide(t);
     for (const a of airv) if (a?.gate) a.isOpen = a.gate(); // decided once a step: solving and book-keeping must agree
     if (air90 < 0 && t >= 0.9 * endT) air90 = airv.reduce((sum, a) => sum + (a ? a.V : 0), 0);
     // events

@@ -8,7 +8,7 @@ export const cvValveId = (pipeId: string) => `${pipeId}-CV`;
 
 export function prepareNetwork(net: Network): Network {
   const cvPipes = net.pipes.filter((p) => p.checkValve && !p.closed);
-  const starting = allEvents(net).filter((e) => e.kind === 'pumpTrip' && e.pumpMode === 'start').flatMap((e) => e.targets);
+  const pumpOps = allEvents(net).filter((e) => e.kind === 'pumpTrip'), starting = pumpOps.filter((e) => e.pumpMode === 'start').flatMap((e) => e.targets.filter((id) => !pumpOps.some((o) => o !== e && o.targets.includes(id) && (o.pumpMode ?? 'trip') !== 'start' && !o.when && o.start < e.start))); // not those that stop first and start again
   if (!cvPipes.length && !starting.some((id) => net.pumps.find((p) => p.id === id)?.on)) return net;
   const nodes = net.nodes.slice();
   const valves = net.valves.slice();

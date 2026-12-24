@@ -39,6 +39,8 @@ export interface ProtectionOption {
   reserve?: number;
 }
 export interface ProtectionStudy {
+  /** Operations over the pipe class that no protection changes: they need an operating rule. */
+  operate?: { name: string; maxP: number; at: string; ratio: number; rule: 'valve' | 'start' }[];
   base: ScenarioResult[];
   /** What the designs were made for. */
   aim?: Aim;
@@ -62,6 +64,7 @@ const round = (x: number, k = 1) => Math.round(x / k) * k;
 function avCost(r: Rates, it: { inDiameter: number; type?: string }) {
   return (r.airValveFixed + r.airValvePerMm * it.inDiameter * 1000) * (it.type === 'threeStage' ? r.antiSlamFactor : 1);
 }
+const feedCost = (r: Rates, V: number) => r.feedTankFixed + r.feedTankPerM3 * V ** 0.8;
 const dipCost = (r: Rates, V: number) => r.dipTankFixed + r.dipTankPerM3 * V ** 0.8;
 const vesselCost = (r: Rates, V: number) => r.vesselFixed + r.vesselPerM3 * V ** 0.8;
 
@@ -86,12 +89,12 @@ const governing = (all: Scenario[], base: ScenarioResult[], scenarios = flagGove
 
 /** Run every case on a protected model, with the option's own operations where it changes them. */
 function evaluate(net: Network, scenarios: Scenario[], events: Record<string, TransientEvent[]> | undefined, keep: string, aim: Aim) {
-  const m = { ...net, settings: { ...net.settings, minPressure: aim.limit } }, results = runScenarios(m, withEvents(scenarios, events), undefined, keep), holds = results.every((r) => r.pass), pass = holds && lowest(results) >= aim.target;
+  const m = { ...net, settings: { ...net.settings, minPressure: aim.limit } }, results = runScenarios(m, withEvents(scenarios, events), undefined, keep), mine = results.filter((r) => !aim.skip?.has(r.id)), holds = mine.every((r) => r.pass), pass = holds && lowest(mine) >= aim.target;
   return { results, pass, short: holds && !pass ? true : undefined, margin: margin(m, results) };
 }
 
 /** What a design is made for: the limit of the project and, above it, the margin chosen by the engineer. */
-export interface Aim { limit: number; target: number; /** The margin asked for is more than the line itself has before the event: held to this point. */ capped?: { at: string; p: number } }
+export interface Aim { limit: number; target: number; /** The margin asked for is more than the line itself has before the event: held to this point. */ capped?: { at: string; p: number }; /** Cases that no protection changes: they need an operating rule (operatingCases). */ skip?: Set<string> }
 const lowest = (rs: ScenarioResult[]) => Math.min(...rs.map((r) => r.minP));
 export function aimOf(net: Network): Aim {
   const limit = net.settings.minPressure, m = Math.max(0, net.settings.pressureMargin ?? 0); if (!m) return { limit, target: limit };
@@ -100,9 +103,14 @@ export function aimOf(net: Network): Aim {
 }
 /** The model the sizing works on: the margin counts as part of the limit there. */
 const aimed = (n: Network, aim: Aim): Network => ({ ...n, settings: { ...n.settings, minPressure: aim.target } });
+/** Valve operations and pump starts whose pressure goes over the class without any low pressure: tanks and air valves at the
+ *  pumps do not change them. A slower stroke, a pilot or an operating rule does. */
+function operatingCases(scenarios: Scenario[], base: ScenarioResult[], aim: Aim): Set<string> {
+  return new Set(base.filter((r) => { const s = scenarios.find((x) => x.id === r.id); return !r.pass && r.maxRatio > 1 && r.minP >= aim.target && r.cavity <= 1e-4 && !!s && s.events.length > 0 && s.events.every((e) => e.kind === 'valveClose' || e.kind === 'valveOpen' || (e.kind === 'pumpTrip' && e.pumpMode === 'start')); }).map((r) => r.id));
+}
 const enough = (base: ScenarioResult[], aim: Aim) => base.every((r) => r.pass) && lowest(base) >= aim.target;
 
-export type Branch = 'dipTube' | 'proposed' | 'fewValves' | 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'slower';
+export type Branch = 'dipTube' | 'proposed' | 'fewValves' | 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'vesselFeed' | 'slower';
 export interface StudyOptions { rates?: Partial<Rates>; onProgress?: (msg: string) => void; onOption?: (o: ProtectionOption) => void }
 
 /** Design and compare the protection. `scenarios` come from standardScenarios(net). The parts can also run side by
@@ -138,9 +146,21 @@ export function studyBranches(net: Network, scenarios: Scenario[], base: Scenari
   // a line that empties by gravity would draw on a closed vessel for ever: only a tank that lets air in ends well there
   const drains = drainsAfterStop(net).length > 0;
   return [
-    ...(low && pumped && net.proposal ? ['proposed' as const] : []), ...(low && pumped ? ['dipTube' as const] : []), ...(low && pumped && !drains ? ['vessel' as const] : []), ...(low ? ['fewValves' as const, 'airValves' as const] : []), ...(low && pumped ? ['inertia' as const] : []), ...(low && pumped && !network ? ['feedTank' as const] : []),
+    ...(low && pumped && net.proposal ? ['proposed' as const] : []), ...(low && pumped ? ['dipTube' as const] : []), ...(low && pumped && !drains ? ['vessel' as const] : []), ...(low ? ['fewValves' as const, 'airValves' as const] : []), ...(low && pumped ? ['inertia' as const] : []), ...(low && pumped && (!network || isLine(net)) ? ['feedTank' as const] : []), ...(low && pumped && !drains && isLine(net) && net.pipes.reduce((q, p) => q + p.length, 0) > 5000 ? ['vesselFeed' as const] : []),
     ...(scenarios.some((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen')) ? ['slower' as const] : []),
   ];
+}
+
+/** One main from the pumps to its end, whatever number of pieces it is drawn in: no loop, and no side branch longer than 1 % of it. */
+export function isLine(net: Network): boolean {
+  if (net.pipes.length - net.nodes.length + 1 > 0) return false;
+  const at = new Map<string, Network['pipes']>(), all = net.pipes.reduce((q, p) => q + p.length, 0); for (const p of net.pipes) for (const n of [p.from, p.to]) at.set(n, [...(at.get(n) ?? []), p]);
+  for (const [n, ps] of at) {
+    if (ps.length < 3) continue;
+    const arms = ps.map((p0) => { const seen = new Set([n]), q = [p0.from === n ? p0.to : p0.from]; let L = p0.length; while (q.length) { const x = q.pop()!; if (seen.has(x)) continue; seen.add(x); for (const p of at.get(x) ?? []) { const o = p.from === x ? p.to : p.from; if (!seen.has(o)) { L += p.length; q.push(o); } } } return L; }).sort((a, b) => b - a);
+    if (arms[2] > 0.01 * all) return false;
+  }
+  return true;
 }
 
 const flywheels = (net0: Network, m: Network, ids: Set<string>, f: number, rates: Rates) => ({
@@ -206,19 +226,19 @@ export function motorInertia(kW: number, rpm: number): number {
 
 /** One kind of protection: every design of that kind, each tested against every case. */
 export function studyBranch(net0: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
-  const aim = aimOf(net0), net = aimed(screen(net0), aim);
+  const aim = aimOf(net0), net = aimed(screen(net0), aim); aim.skip = operatingCases(scenarios, base, aim); const all = scenarios; scenarios = scenarios.filter((s) => !aim.skip!.has(s.id)); // sized without the cases it cannot change, judged with all
   const rates = { ...DEFAULT_RATES, ...o.rates };
   const say = (m: string) => o.onProgress?.(m);
   const options: ProtectionOption[] = [];
   const own = (m: Network): Network => ({ ...m, settings: net0.settings });
   const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>, done?: ReturnType<typeof evaluate>) => {
     if (!done) say(`Testing "${name}" against every case…`);
-    const ev = done ?? evaluate(pnet, scenarios, events, gov.id, aim);
+    const ev = done && !aim.skip!.size ? done : evaluate(pnet, all, events, gov.id, aim);
     const opt = { id, name, description, net: own(pnet), events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     options.push(opt); o.onOption?.(opt);
     say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
-  const gov = governing(scenarios, base);
+  const gov = governing(all, base);
   const govNet = scenarioNet(net, gov);
   const stations = pumpStations(net).filter((s) => s.running.length);
   const isNetwork = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
@@ -378,13 +398,42 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
         const pnet: Network = { ...net, nodes: net.nodes.map((n) => (n.id === node.id ? { ...n, ...deviceDefaults('feedTank', n, p.diameter) } : n)) };
         const t = pnet.nodes.find((n) => n.id === node.id)!.tank!;
         const V = (Math.PI / 4) * t.diameter! ** 2 * (t.topElev - t.bottomElev);
-        push('feedTank', `Feed tank at ${node.id}`, 'A one-way tank at the high point lets water into the main when the pressure drops, so no vapour forms there.', pnet, [{ what: `Feed tank at ${node.id}`, qty: `${+V.toFixed(0)} m³`, cost: rates.feedTankFixed + rates.feedTankPerM3 * V }]);
+        push('feedTank', `Feed tank at ${node.id}`, 'A one-way tank at the high point lets water into the main when the pressure drops, so no vapour forms there.', pnet, [{ what: `Feed tank at ${node.id}`, qty: `${+V.toFixed(0)} m³`, cost: feedCost(rates, V) }]);
       }
     }
   }
 
+  // 4b · a long main over hills: a vessel at the pumps, and one-way tanks on the high points it cannot hold in time
+  if (branch === 'vesselFeed' && stations.length) {
+    const size = new Map<string, number>(); for (const p of net.pipes) for (const n of [p.from, p.to]) size.set(n, Math.max(size.get(n) ?? 0, p.diameter));
+    const steady = solveSteady(govNet), withTanks = (ts: { id: string; D: number }[]): Network => ({ ...net, nodes: net.nodes.map((n) => { const t = ts.find((x) => x.id === n.id); if (!t) return n; const c = Math.max(0.1, Math.round((size.get(n.id) ?? 0.3) * 0.6 * 20) / 20); return { ...n, airValve: undefined, tank: { diameter: t.D, bottomElev: n.elev + 1, topElev: n.elev + 6.3, connDiameter: c, kIn: 2, kOut: 2, oneWay: true, initialLevel: n.elev + 6 } }; }) });
+    const tanks: { id: string; D: number }[] = [], at = new Map(net.nodes.map((n) => [n.id, n])), gap = (a: string, b: string) => Math.hypot(at.get(a)!.x - at.get(b)!.x, at.get(a)!.y - at.get(b)!.y), ends = net.nodes.filter((n) => n.kind === 'reservoir').map((n) => n.id), span = Math.max(...ends.flatMap((a) => ends.map((b) => gap(a, b))), 1);
+    say('Looking for high points that a vessel at the pumps cannot hold, for one-way tanks there…');
+    let V = 100, now = Infinity;
+    for (let k = 0; k < 4; k++) {
+      const f = fitter(withTanks(tanks), scenarios, gov, say); let look = f.lows(V);
+      if (!look.length && !tanks.length) { V = 40; look = f.lows(V); }
+      if (!look.length) break; if (now === Infinity) now = f.probe(V).short;
+      // high points among what falls too low, apart from each other and from the ends; the line must stand above the tank in service, or it would run empty
+      const high: typeof look = []; for (const x of [...look].sort((a, b) => b.elev - a.elev || a.min - b.min)) if (high.length < 4 && ends.every((e) => gap(e, x.id) > 0.03 * span) && high.every((h) => gap(h.id, x.id) > 0.05 * span) && tanks.every((t) => gap(t.id, x.id) > 0.03 * span) && (steady.heads.get(x.id) ?? 0) > x.elev + 6.5) high.push(x);
+      const tests = high.map((x) => { const D = Math.max(3, Math.round((size.get(x.id) ?? 0.5) * 7)), r = fitter(withTanks([...tanks, { id: x.id, D }]), scenarios, gov, () => {}).probe(V); say(`One-way tank at ${x.id} (${x.elev.toFixed(1)} m) with a vessel of ${V} m³ at the pumps: lowest pressure ${r.min.toFixed(1)} m.`); return { x, D, r }; }).sort((a, b) => a.r.short - b.r.short || b.r.min - a.r.min);
+      if (!tests.length || tests[0].r.short > 0.9 * now) break;
+      now = tests[0].r.short; tanks.push({ id: tests[0].x.id, D: tests[0].D });
+      if (now <= 0) break;
+    }
+    if (tanks.length) {
+      const f = fitter(withTanks(tanks), scenarios, gov, say), vs = f.atPumps();
+      if (vs) {
+        // the tanks as large as they are used, and a quarter more
+        const used = f.used(vs), sized = tanks.map((t) => { const V = Math.max(10, (used.get(t.id) ?? 0) * 1.25); return { id: t.id, D: Math.max(1.5, Math.round(Math.sqrt((4 * V) / (Math.PI * 5)) * 2) / 2) }; });
+        const pnet = f.put(withTanks(sized), vs), items = [...fitItems(vs), ...sized.map((t) => { const V = (Math.PI / 4) * t.D ** 2 * 5; return { what: `One-way tank at ${t.id}`, qty: `${V.toFixed(0)} m³ (Ø${t.D} × 5 m)`, cost: feedCost(rates, V) }; })];
+        push('vesselFeed', `Air vessel and ${sized.length === 1 ? 'a one-way tank' : `${sized.length} one-way tanks`}`, `The vessel feeds the main while the pumps stop; ${sized.length === 1 ? 'a one-way tank' : 'one-way tanks'} at ${sized.map((t) => t.id).join(', ')} let water in where the main passes high ground, too far away for the vessel. Fill each tank from the main through a small line with a float valve, and keep an air release valve at the point.`, pnet, items);
+      } else say('Even with one-way tanks no vessel at the pumps is enough.');
+    } else say('No high point needs a one-way tank.');
+  }
+
   // 5 · slower closures where a valve or turbine gate case fails
-  const closeFails = branch !== 'slower' ? [] : scenarios.filter((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen'));
+  const closeFails = branch !== 'slower' ? [] : all.filter((s, i) => !base[i].pass && s.events.some((e) => e.kind === 'valveClose' || e.kind === 'valveOpen'));
   if (closeFails.length) {
     const events: Record<string, TransientEvent[]> = {};
     const items: CostItem[] = [];
@@ -422,7 +471,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     return { base, aim, options: [none], best: none, log };
   }
   const gov = governing(scenarios, base);
-  const highFails = base.some((r) => r.maxRatio > 1);
+  const highFails = base.some((r) => r.maxRatio > 1 && !operatingCases(scenarios, base, aim).has(r.id));
   const stations = pumpStations(net).filter((s) => s.running.length);
   const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>) => {
     say(`Testing "${name}" against every case…`);
@@ -431,6 +480,22 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     options.push(opt); o.onOption?.(opt);
     say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
+
+  // operations that go over the pipe class whatever the protection: no option is blamed for them; a slower stroke that does
+  // solve one is added to the other options
+  const over = operatingCases(scenarios, base, aim), stuck = new Set([...over].filter((id) => options.every((x) => !x.results.find((r) => r.id === id)?.pass)));
+  aim.skip = stuck; const judge = (x: ProtectionOption) => { const mine = x.results.filter((r) => !stuck.has(r.id)), holds = mine.every((r) => r.pass); x.pass = holds && lowest(mine) >= aim.target; x.short = holds && !x.pass ? true : undefined; };
+  options.forEach(judge);
+  const slow = options.find((x) => x.id === 'slower' && x.events);
+  if (slow) for (const x of options) {
+    if (x === slow || x.pass || x.events) continue; const left = x.results.filter((r) => !r.pass && !stuck.has(r.id)), fixed = left.filter((r) => over.has(r.id) && slow.results.find((q) => q.id === r.id)?.pass);
+    if (!fixed.length || fixed.length < left.length) continue;
+    const cases = scenarios.filter((q) => fixed.some((r) => r.id === q.id)), ev = Object.fromEntries(cases.map((q) => [q.id, slow.events![q.id]])), rs = runScenarios({ ...screen(x.net), settings: { ...screen(x.net).settings, minPressure: aim.limit } }, withEvents(cases, ev), undefined, gov.id);
+    if (!rs.every((r) => r.pass)) continue;
+    x.results = x.results.map((r) => rs.find((q) => q.id === r.id) ?? r); x.events = ev; x.items = [...x.items, ...slow.items]; x.cost += slow.cost; x.name += ' and slower valve closure'; judge(x);
+  }
+  const operate = [...stuck].map((id) => { const b = base.find((r) => r.id === id)!, s = scenarios.find((q) => q.id === id)!; return { name: b.name, maxP: b.maxP, at: b.maxAt, ratio: b.maxRatio, rule: s.events.some((e) => e.kind === 'pumpTrip') ? ('start' as const) : ('valve' as const) }; });
+  for (const q of operate) say(`"${q.name}" reaches ${q.maxP.toFixed(0)} m (${Math.round(q.ratio * 100)} % of class) with or without protection: ${q.rule === 'valve' ? 'stop the pumps before the valve shuts, or fit a pilot that pauses it' : 'do not run this pump beside the others, or check the pipe class'}.`);
 
   // 5b · nothing passes on its own: the best vessel option with flywheels (the vessel protects the main, the extra
   // inertia the parts it cannot reach, such as the suction side)
@@ -462,9 +527,9 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
       });
       return { m: { ...m, pipes }, items };
     };
-    const lowBest = options.filter((x) => x.results.every((r) => r.minP >= net.settings.minPressure && r.cavity <= 1e-4)).sort((a, b) => a.cost - b.cost)[0];
+    const lowBest = options.filter((x) => x.results.every((r) => stuck.has(r.id) || (r.minP >= net.settings.minPressure && r.cavity <= 1e-4))).sort((a, b) => a.cost - b.cost)[0];
     const from = lowBest ?? null;
-    const u = upgrade(from?.net ?? net, from?.results ?? base);
+    const u = upgrade(from?.net ?? net, (from?.results ?? base).filter((r) => !stuck.has(r.id)));
     if (u.items.length) push(from ? `${from.id}+class` : 'class', from ? `${from.name} and stronger pipe` : 'Stronger pipe (higher class)', 'Pipes whose highest pressure exceeds their class move to the next standard class (with 10 % margin).', u.m, [...(from?.items ?? []), ...u.items], from?.events);
   }
 
@@ -554,7 +619,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${robustness.minPressure.toFixed(1)} m and the highest ${Math.round(robustness.maxRatio * 100)} % of class: allow a margin.`);
     if (accuracy) say(`Half the time step changes the lowest pressure by ${(accuracy as { lowest: number }).lowest.toFixed(1)} m and the highest by ${(accuracy as { highest: number }).highest.toFixed(1)} m.`);
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
-  return { base, aim: missed ? aimOf(net0) : aim, options: ranked, best, robustness, accuracy, log };
+  return { base, ...(operate.length ? { operate } : {}), aim: { ...(missed ? aimOf(net0) : aim), skip: undefined }, options: ranked, best, robustness, accuracy, log };
 }
 
 /** The recommended design set up for its governing case (with the option's own operation, e.g. a slower closure),

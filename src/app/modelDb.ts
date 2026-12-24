@@ -141,9 +141,14 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       if (!(J > 0)) notes.push(`Pump ${lid} has no inertia in the file: 1 kg·m² was put in. Enter the value of pump and motor.`);
       const speeds = pumpRule.get(N(h?.Hammer_OperatingRule)), kindP = N(h?.HammerPumpType);
       if (kindP >= 3 && speeds && speeds.length > 1) { // a speed law: a start or a controlled stop
-        const k = Math.max(0, speeds.findIndex((q, i) => i > 0 && Math.abs(q[1] - speeds[0][1]) > 1e-6) - 1), last = speeds[speeds.length - 1], end = speeds.find((q) => q[1] === last[1])!;
-        if (Math.abs(last[1] - speeds[0][1]) > 0.5) speedEvents.push({ kind: 'pumpTrip', pumpMode: last[1] > speeds[0][1] ? 'start' : 'ramp', targets: [lid], start: Math.max(0.5, r(speeds[k][0], 3)), duration: r(end[0] - speeds[k][0], 3) });
-        if (last[1] > speeds[0][1]) pumps[pumps.length - 1].on = false;
+        // every rise is a start, every fall a stop; the flat parts between them are waiting time
+        let k = 0, first = true;
+        while (k < speeds.length - 1) {
+          const up = Math.sign(speeds[k + 1][1] - speeds[k][1]); if (!up) { k++; continue; }
+          let j = k + 1; while (j < speeds.length - 1 && Math.sign(speeds[j + 1][1] - speeds[j][1]) === up) j++;
+          if (Math.abs(speeds[j][1] - speeds[k][1]) > 0.5) { speedEvents.push({ kind: 'pumpTrip', pumpMode: up > 0 ? 'start' : 'ramp', targets: [lid], start: Math.max(0.5, r(speeds[k][0], 3)), duration: r(speeds[j][0] - speeds[k][0], 3) }); if (first && up > 0) pumps[pumps.length - 1].on = false; first = false; }
+          k = j;
+        }
       } else if (h && kindP === 0) trips.push({ id: lid, at: N(h.ShutDownType_TimeDelayUntilShutdown) });
       continue;
     }
