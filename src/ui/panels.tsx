@@ -4,7 +4,7 @@ import type { AirValveSuggestion, VesselSizing } from '../engine/analysis';
 import { DeviceDatalists, DeviceEditors } from './DeviceEditors';
 import { CheckValveEditor, PairsField, ValveLinkEditor } from './ValveEditors';
 import type { AirValveType } from '../engine/types';
-import { estimateInertia, pumpRatedQ } from '../engine/hydraulics';
+import { dutyIndex, estimateInertia, pumpRatedQ } from '../engine/hydraulics';
 import type { TransientResult } from '../engine/transient';
 import type { EventKind, Network, NetNode, Pipe, Pump, Valve } from '../engine/types';
 import { Grid, num, type Col } from './Grid';
@@ -33,15 +33,17 @@ const pipeCols: Col<Pipe>[] = [
   { key: 'pressureClass', label: 'Class (m)', get: (r) => r.pressureClass ?? '', set: (r, v) => ({ ...r, pressureClass: num(v) || undefined }), type: 'num' },
   { key: 'cv', label: 'Check valve', get: (r) => !!r.checkValve, set: (r, v) => ({ ...r, checkValve: v === '1' ? r.checkValve ?? { mode: 'ideal', kOpen: 1 } : undefined }), type: 'bool' },
 ];
+/** One number of one curve point changed; a short curve is filled up to three points. */
+const at = (r: Pump, i: number, k: 0 | 1, v: number): Pump => { const c = [r.curve[0] ?? [0, 40], r.curve[1] ?? [0.1, 30], r.curve[2] ?? [0.15, 20], ...r.curve.slice(3)] as [number, number][]; return { ...r, curve: c.map((q, j) => (j === i ? (k ? [q[0], v] : [v, q[1]]) : q)) as [number, number][] }; };
 const pumpCols: Col<Pump>[] = [
   { key: 'id', label: 'ID', get: (r) => r.id, set: (r, v) => ({ ...r, id: v }) },
   { key: 'from', label: 'Suction', get: (r) => r.from, set: (r, v) => ({ ...r, from: v }) },
   { key: 'to', label: 'Discharge', get: (r) => r.to, set: (r, v) => ({ ...r, to: v }) },
-  { key: 'h0', label: 'Shut-off H (m)', get: (r) => r.curve[0]?.[1], set: (r, v) => ({ ...r, curve: [[0, num(v)], r.curve[1] ?? [0.1, 30], r.curve[2] ?? [0.15, 20]] }), type: 'num' },
-  { key: 'qr', label: 'Rated Q (L/s)', get: (r) => +((r.curve[1]?.[0] ?? 0) * 1000).toFixed(2), set: (r, v) => ({ ...r, curve: [r.curve[0], [num(v) / 1000, r.curve[1]?.[1] ?? 30], r.curve[2]] }), type: 'num' },
-  { key: 'hr', label: 'Rated H (m)', get: (r) => r.curve[1]?.[1], set: (r, v) => ({ ...r, curve: [r.curve[0], [r.curve[1]?.[0] ?? 0.1, num(v)], r.curve[2]] }), type: 'num' },
-  { key: 'qm', label: 'Max Q (L/s)', get: (r) => +((r.curve[2]?.[0] ?? 0) * 1000).toFixed(2), set: (r, v) => ({ ...r, curve: [r.curve[0], r.curve[1], [num(v) / 1000, r.curve[2]?.[1] ?? 20]] }), type: 'num' },
-  { key: 'hm', label: 'H at max Q', get: (r) => r.curve[2]?.[1], set: (r, v) => ({ ...r, curve: [r.curve[0], r.curve[1], [r.curve[2]?.[0] ?? 0.15, num(v)]] }), type: 'num' },
+  { key: 'h0', label: 'Shut-off H (m)', get: (r) => r.curve[0]?.[1], set: (r, v) => at(r, 0, 1, num(v)), type: 'num' },
+  { key: 'qr', label: 'Rated Q (L/s)', get: (r) => +((r.curve[dutyIndex(r)]?.[0] ?? 0) * 1000).toFixed(2), set: (r, v) => at(r, dutyIndex(r), 0, num(v) / 1000), type: 'num' },
+  { key: 'hr', label: 'Rated H (m)', get: (r) => r.curve[dutyIndex(r)]?.[1], set: (r, v) => at(r, dutyIndex(r), 1, num(v)), type: 'num' },
+  { key: 'qm', label: 'Max Q (L/s)', get: (r) => +((r.curve[Math.max(2, r.curve.length - 1)]?.[0] ?? 0) * 1000).toFixed(2), set: (r, v) => at(r, Math.max(2, r.curve.length - 1), 0, num(v) / 1000), type: 'num' },
+  { key: 'hm', label: 'H at max Q', get: (r) => r.curve[Math.max(2, r.curve.length - 1)]?.[1], set: (r, v) => at(r, Math.max(2, r.curve.length - 1), 1, num(v)), type: 'num' },
   { key: 'eff', label: 'Eff. (%)', get: (r) => Math.round(r.efficiency * 100), set: (r, v) => ({ ...r, efficiency: num(v) / 100 }), type: 'num' },
   { key: 'speed', label: 'rpm', get: (r) => r.speed, set: (r, v) => ({ ...r, speed: num(v) }), type: 'num' },
   { key: 'inertia', label: 'I (kg·m²)', get: (r) => r.inertia, set: (r, v) => ({ ...r, inertia: num(v) }), type: 'num' },
@@ -348,7 +350,7 @@ export function Inspector({ net, setNet, sel, result, onClose }: { net: Network;
     const p = net.pumps.find((x) => x.id === sel.id);
     if (!p) return null;
     const qr = pumpRatedQ(p);
-    const hr = p.curve[Math.min(1, p.curve.length - 1)][1];
+    const hr = p.curve[dutyIndex(p)][1];
     const est = estimateInertia((998.2 * 9.80665 * qr * hr) / p.efficiency / 1000, p.speed);
     const parallel = net.pumps.filter((x) => x.from === p.from && x.to === p.to).length;
     return (

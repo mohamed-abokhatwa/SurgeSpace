@@ -21,7 +21,8 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
   const warnings: string[] = ['Rigid-column engine: water columns are incompressible; pressure waves (and the water hammer they cause) are not modelled.'];
   const nodes = net.nodes;
   const nIdx = new Map(nodes.map((n, i) => [n.id, i]));
-  const evs = allEvents(net);
+  const evs = allEvents(net).filter((e) => !e.when);
+  if (evs.length < allEvents(net).length || evs.some((e) => e.hold !== undefined)) warnings.push('Operations started or paused by a pressure need the wave engine; they are left out here.');
   const valveEv = new Map<string, TransientEvent>(), pumpEv = new Map<string, TransientEvent>();
   for (const e of evs) for (const id of e.targets) {
     if ((e.kind === 'valveClose' || e.kind === 'valveOpen') && !valveEv.has(id)) valveEv.set(id, e);

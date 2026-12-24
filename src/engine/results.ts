@@ -92,6 +92,7 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   );
   if (cav.sig)
     out.push({ level: 'fail', title: 'Column separation (vapour cavity)', detail: `Largest cavity ${cav.v >= 1e-3 ? `${(cav.v * 1000).toFixed(0)} L` : `${(cav.v * 1e6).toFixed(1)} mL`} in ${cav.pipe} at ${fmt(cav.s)} m. The collapse can cause pressure peaks above the normal surge; their height depends on the grid, the friction model and the free gas assumed, so run Uncertainty for the range (it re-runs at half the time step, with quasi-steady friction and with less free gas).`, where: { pipe: cav.pipe, s: cav.s } });
+  for (const a of r.acted ?? []) out.push({ level: 'info', title: a.kind === 'paused' ? `Valve ${a.targets.join(', ')} paused by its pilot` : `${a.targets.join(', ')}: operation started by the pressure`, detail: a.kind === 'paused' ? `${fmt((1 - (a.stroke ?? 0)) * 100)} % shut after ${fmt(a.time)} s, when the pressure at ${a.node} reached ${fmt(a.pressure)} m.` : `At ${fmt(a.time)} s, when the pressure at ${a.node} was ${fmt(a.pressure)} m.`, where: { node: a.node } });
   out.push(...runChecks(net, r, worstMin.p));
   // a steady state that cannot exist: the water column would be below full vacuum before anything happens
   let dry = { p: Infinity, pipe: '', s: 0 };

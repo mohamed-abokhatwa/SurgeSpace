@@ -188,9 +188,9 @@ else {
   mk('BaseIdahoNode_Physical_Data', [...Array.from({ length: N }, (_, i) => ({ DomainElementID: 10 + i, ...D, Physical_NodeElevation: (i === 0 ? 20 : i === 1 ? 15 : 15 + i * 0.05) / ft })), { DomainElementID: 10, AlternativeID: 6, Physical_NodeElevation: 22 / ft }]);
   mk('BaseIdahoNode_HmiDataSetGeometry_Data', Array.from({ length: N }, (_, i) => ({ DomainElementID: 10 + i, ...D, HMIGeometry: point(i * 10, 5) })));
   mk('BaseLink_HMIDataSetTopology_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, HMITopologyStartNodeID: 10 + i, HMITopologyStopNodeID: 11 + i })));
-  mk('BaseDirectedNode_HMIDataSetTopology_Data', [{ DomainElementID: 11, ...D, HMITopologyDownstreamLinkID: 1001 }]);
+  mk('BaseDirectedNode_HMIDataSetTopology_Data', [{ DomainElementID: 11, ...D, HMITopologyDownstreamLinkID: 1001 }, { DomainElementID: 300, ...D, HMITopologyDownstreamLinkID: 1290 }]);
   mk('BaseLink_Physical_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Physical_IsUserDefinedLength: 1, Physical_UserDefinedLength: 10 / ft })));
-  mk('IdahoPipe_Physical_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Physical_PipeMaterial: 'Ductile Iron', Physical_PipeDiameter: 0.2 / ft, Physical_HazenWilliamsC: 140, Physical_CompositeMinorLoss: 0 })));
+  mk('IdahoPipe_Physical_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Physical_PipeMaterial: 'Ductile Iron', Physical_PipeDiameter: 0.2 / ft, Physical_HazenWilliamsC: 140, Physical_DarcyWeisbachE: 0.00015 / ft, Physical_CompositeMinorLoss: 0 })));
   mk('IdahoPipe_Hammer_Data', Array.from({ length: N - 1 }, (_, i) => ({ DomainElementID: 1000 + i, ...D, Hammer_WaveSpeed: 1222 / ft })));
   mk('AirValve_Hammer_Data', [{ DomainElementID: 50, ...D, Hammer_AirInflowOrificeDiameter: 0.05 / ft, Hammer_AirOutflowOrificeDiameter: 0.05 / ft, AirValveType: 1 }]);
   mk('StandardPump_Physical_Data', [{ DomainElementID: 11, ...D, Physical_PumpDefinitionID: 900 }]); mk('BasePump_Hammer_Data', [{ DomainElementID: 11, ...D, HammerPumpType: 0, ShutDownType_TimeDelayUntilShutdown: 5 }]);
@@ -200,6 +200,12 @@ else {
   mk('IdahoPattern_PatternCurve', [[950, 3600, 0], [950, 7200, 1], [951, 3600, 1], [951, 7200, 0]].map(([k, t0, m], i) => ({ ItemID: i, SupportElementID: k, PatternCurve_TimeFromStart: t0, PatternCurve_Multiplier: m })));
   mk('IdahoDemandNode_Demand_DemandCollection', [[60, 950], [61, 951]].map(([id, k], i) => ({ ItemID: i, DomainElementID: id, ...D, DemandCollection_BaseFlow: 0.01 / ft ** 3, DemandCollection_DemandPattern: k })));
   mk('HammerNumericalEngine', [{ CalculationOptionsID: 1, TransientFrictionMethod: 0 }]);
+  // Darcy–Weisbach in the calculation options; a throttled valve with the maker's characteristic and a closing law
+  mk('EpaNetEngine', [{ CalculationOptionsID: 1, FrictionMethod: 0 }]); mk('HMIScenarioCalculationOptions', [{ ScenarioID: 1, CalculationOptionsID: 1 }]);
+  mk('TCV', [{ DomainElementID: 300 }]); mk('BaseValve_Physical_Data', [{ DomainElementID: 300, ...D, Physical_ValveDiameter: 0.2 / ft, Physical_CompositeMinorLoss: 10 }]);
+  mk('TCV_Physical_Data', [{ DomainElementID: 300, ...D, Physical_DischargeCoefficientFullyOpen: 1.2, Physical_ValveCharacteristics: 960, ValveType: 5 }]); mk('TCV_InitialSettings_Data', [{ DomainElementID: 300, ...D, InitialSettings_TCVDischargeCoefficient: 0.6, TCVCoefficientType: 2 }]);
+  mk('TCV_Hammer_Data', [{ DomainElementID: 300, ...D, Hammer_OperatingRule: 961 }]); mk('ValveCharacteristics_ValveCharacteristicCurve', [[100, 0], [60, 50], [0, 100]].map(([c, a], i) => ({ ItemID: i, SupportElementID: 960, ValveCharacteristicCurve_RelativeClosure: c, ValveCharacteristicCurve_RelativeArea: a })));
+  mk('IdahoPattern_TransientValveCurve', [[5, 0.6], [65, 1]].map(([t0, c], i) => ({ ItemID: i, SupportElementID: 961, TransientValveCurve_TimeFromStart: t0, TransientValveCurve_RelativeClosure: c })));
   db.close();
   const bytes = new Uint8Array(readFileSync(file)), last = importModelDb(bytes, 'm'), { network: n, notes } = importModelDb(bytes, 'm', { scenario: 1 }); rmSync(dir, { recursive: true });
   const sump = (x: typeof n) => x.nodes.find((q) => q.id === 'R-1')!.head!;
@@ -207,8 +213,11 @@ else {
   const later = importModelDb(bytes, 'm', { scenario: 1, time: 3600 }), open = (x: typeof n) => x.nodes.filter((q) => q.demand).map((q) => q.id).join();
   t('demands follow their time patterns: one block open at a time, never all of them', open(n) === 'J-50' && open(later.network) === 'J-51' && last.moments.length === 2 && near(last.moments[0].flow, 0.01, 1e-6), { a: open(n), b: open(later.network), m: last.moments });
   t('the friction method of the file is kept', n.settings.unsteadyFriction === false && notes.some((x) => /steady friction/.test(x)));
+  const tv = n.valves[0], A2 = ((Math.PI / 4) * 0.2 ** 2) ** 2, cd = (1.2 * ft ** 3) / Math.sqrt(ft);
+  t('the roughness follows the friction method of the scenario', n.settings.friction === 'DW' && near(n.pipes[3].roughness, 0.15, 1e-4), n.pipes[3].roughness);
+  t('a valve keeps its characteristic, its loss when open, the position it starts from and its closing law', tv?.law === 'curve' && near(tv.opening, 0.4, 1e-3) && near(tv.k0, (2 * 9.80665 * A2) / cd ** 2, 0.01) && [n.event, ...(n.extraEvents ?? [])].some((e) => e.kind === 'valveClose' && e.targets[0] === tv.id && e.start === 5 && near(e.curve![0][1], 0.4, 1e-9) && e.curve![1][1] === 0), tv);
   const pu = n.pumps[0], Q = solveSteady(n).flows.get(pu.id)!;
-  t('a model database is opened directly: long rows, many pages, feet turned into metres', n.pipes.length === N - 1 && n.nodes.length === N + 1 && near(n.pipes[7].length, 10, 1e-3) && near(n.pipes[7].wavespeed, 1222, 0.1) && near(n.nodes.find((x) => x.id === 'J-7')!.x, 70, 0.02), notes[0]);
+  t('a model database is opened directly: long rows, many pages, feet turned into metres', n.pipes.length === N - 1 && n.nodes.length === N + 2 && near(n.pipes[7].length, 10, 1e-3) && near(n.pipes[7].wavespeed, 1222, 0.1) && near(n.nodes.find((x) => x.id === 'J-7')!.x, 70, 0.02), notes[0]);
   t('the pump keeps its curve, inertia and stop; the free outfall is filled from above', near(pu.inertia, 2, 1e-3) && near(pu.curve[1][0], 0.03, 1e-6) && n.event.kind === 'pumpTrip' && n.nodes.find((x) => x.id === 'Tank')?.topInlet !== undefined && Q > 0.02 && n.nodes.find((x) => x.airValve)?.airValve?.inDiameter === 0.05, `${(Q * 1000).toFixed(1)} L/s`);
 }
 

@@ -88,6 +88,8 @@ export interface TransientResult {
   inlets?: Record<string, { maxAir: number }>;
   slams: { kind: 'checkValve' | 'airValve'; id: string; node: string; t: number; velocity: number; joukowsky: number; rise: number; peak: number; peakPressure: number }[];
   steady: { heads: Record<string, number>; flows: Record<string, number> };
+  /** What pressures made happen during the run: operations started by one, closures paused by one (stroke 1 = open). */
+  acted?: { kind: 'started' | 'paused'; targets: string[]; time: number; node: string; pressure: number; stroke?: number }[];
   warnings: string[];
   runtimeMs: number;
   /** Whether the run was long enough: when the highest or lowest pressure (anywhere) last grew by a meaningful step,
@@ -359,11 +361,12 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const nIdx = new Map(nodes.map((n, i) => [n.id, i]));
   const NN = nodes.length;
   // every operation of the run (main event + extra events); each element follows the first one that names it
-  const evs = allEvents(net);
+  // operations started by a pressure, or paused by one, keep their own clock: their start is moved in a copy
+  const evs = allEvents(net).map((e) => (e.when || e.hold !== undefined ? { ...e, start: e.when ? Infinity : e.start } : e));
   const isValveEv = (e: TransientEvent) => e.kind === 'valveClose' || e.kind === 'valveOpen';
   const valveEv = new Map<string, TransientEvent>();
   const pumpEv = new Map<string, TransientEvent>();
-  for (const e of evs) for (const id of e.targets) {
+  for (const e of [...evs.filter((x) => !x.when), ...evs.filter((x) => x.when)]) for (const id of e.targets) {
     if (isValveEv(e) && !valveEv.has(id)) valveEv.set(id, e);
     if (e.kind === 'pumpTrip' && !pumpEv.has(id)) pumpEv.set(id, e);
   }
@@ -469,6 +472,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const tab: [number, number][] = [[0, n.topInlet], ...pts, [p.length, other.elev]];
     return { V: 0, maxAir: 0, A: area(p.diameter), at: (d: number) => Math.min(n.topInlet!, interpTable(tab, Math.min(d, p.length))) };
   });
+  // water surfaces that move with the flow (standpipes, small tanks)
+  const levels = nodes.map((n, i) => (n.kind === 'reservoir' && n.surface && n.surface.diameter > 0 && !tops[i] && !resSched[i] ? { h: resH0[i], A: area(n.surface.diameter), lo: Math.min(n.surface.bottom, resH0[i]), hi: Math.max(n.surface.top, resH0[i]) } : null));
   const demK = new Float64Array(NN); // orifice coefficient (pressure-dependent) or constant demand
   const demConst = new Float64Array(NN);
   // emitters (leakage, sprinklers): Q = C·p^γ at every step
@@ -720,11 +725,32 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (valveArea(v, m) < a) lo = m; else hi = m; }
     return (lo + hi) / 2;
   };
+  const tookOver = new Map<string, number>(); // stroke at which a pressure-started operation found the valve
+  const acted: NonNullable<TransientResult['acted']> = [], sources = allEvents(net);
+  const guided = evs.map((e, k) => ({ e, src: sources[k], node: e.when ? nIdx.get(e.when.node) ?? -1 : -1, paused: false, said: false })).filter((x) => x.e.when || x.e.hold !== undefined);
+  const guide = (t: number) => {
+    for (const x of guided) {
+      const { e, src } = x, w = e.when;
+      if (w && e.start === Infinity && t >= src.start && x.node >= 0) {
+        const p = Hprev[x.node] - nodes[x.node].elev;
+        if ((w.above !== undefined && p >= w.above) || (w.below !== undefined && p <= w.below)) {
+          e.start = t - dt + (w.delay ?? 0); acted.push({ kind: 'started', targets: e.targets, time: e.start, node: w.node, pressure: p });
+          for (const id of e.targets) { if (isValveEv(e)) { const el = elements.find((q) => q.kind === 'valve' && net.valves[q.idx].id === id) as Extract<Element, { kind: 'valve' }> | undefined; if (el) tookOver.set(id, strokeOf(net.valves[el.idx], el.open)); valveEv.set(id, e); } else if (e.kind === 'pumpTrip') pumpEv.set(id, e); }
+        }
+      }
+      if (e.hold !== undefined && t > e.start) {
+        const el = elements.find((q) => q.kind === 'valve' && valveEv.get(net.valves[q.idx].id) === e) as Extract<Element, { kind: 'valve' }> | undefined; if (!el) continue;
+        const v = net.valves[el.idx], i = nIdx.get(v.from)!, j = nIdx.get(v.to)!, up = Hprev[i] >= Hprev[j] ? i : j, p = Hprev[up] - nodes[up].elev, stroke = strokeOf(v, el.open);
+        x.paused = p >= e.hold && stroke > 1e-6;
+        if (x.paused) { e.start += dt; if (!x.said) { x.said = true; acted.push({ kind: 'paused', targets: [v.id], time: t, node: nodes[up].id, pressure: p, stroke }); } }
+      }
+    }
+  };
   const valveOpening = (e: Extract<Element, { kind: 'valve' }>, t: number) => {
     const v = net.valves[e.idx];
     const ev = valveEv.get(v.id);
     if (!ev || t <= ev.start) return e.base;
-    const s0 = v.control ? strokeOf(v, e.base) : v.opening;
+    const s0 = tookOver.get(v.id) ?? (v.control ? strokeOf(v, e.base) : v.opening);
     const evCurve = evCurves.get(ev);
     const stroke = strokeOfEv(ev);
     if (evCurve) return valveArea(v, t - ev.start < evCurve[0][0] ? s0 : interpTable(evCurve, t - ev.start));
@@ -1332,6 +1358,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   let huBuf = new Float64Array(16);
   const elIn = new Float64Array(NN); // net flow into each node from pumps, valves and rigid pipes
   // water balance: held in the pipes (elastic storage: dt/B per reach and metre of head), less every gas pocket
+  const rise = (i: number, q: number) => { const l = levels[i]; if (l) l.h = Math.max(l.lo, Math.min(l.hi, l.h + (q * dt) / l.A)); };
   const elastic = () => pipes.reduce((s, p) => { let h = -(p.H[0] + p.H[p.N]) / 2; for (let i = 0; i <= p.N; i++) h += p.H[i]; return s + (h * dt) / p.B; }, 0) + softS.reduce((s, S, i) => s + (isRes[i] ? 0 : S * Hprev[i]), 0);
   const pockets = () => pipes.reduce((s, p) => { let v = 0; for (let i = 1; i < p.N; i++) v += p.V[i]; return s + v; }, 0) + nodeV.reduce((s, v, i) => s + (airv[i] || isRes[i] ? 0 : v), 0) + airv.reduce((s, a) => s + (a ? a.V : 0), 0) + vessels.reduce((s, v) => s + (v ? v.Vg : 0), 0);
   const held0 = elastic() - pockets();
@@ -1347,9 +1374,9 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const gMax = nodes.map((_, i) => Hprev[i]), gMin = nodes.map((_, i) => Hprev[i]);
     const speeds = () => elements.map((e) => (e.kind === 'pump' ? e.alpha : e.kind === 'valve' ? (govern.get(e.idx)?.w ?? 0) / (govern.get(e.idx)?.w0 || 1) + (turbs.get(e.idx)?.w ?? 0) / (turbs.get(e.idx)?.w0 || 1) : 0));
     let was = speeds();
-    const evEnd = (e: TransientEvent) => e.start + (e.kind === 'pumpTrip' && (e.pumpMode ?? 'trip') === 'trip' ? 0 : isValveEv(e) ? Math.max(strokeOfEv(e), ...(evCurves.get(e) ?? []).map((c) => c[0])) : (e.duration ?? 0) * (opt.strokeFactor ?? 1));
+    const evEnd = (e: TransientEvent): number => (e.start === Infinity || guided.some((x) => x.e === e && x.paused) ? 0 : e.start) + (e.kind === 'pumpTrip' && (e.pumpMode ?? 'trip') === 'trip' ? 0 : isValveEv(e) ? Math.max(strokeOfEv(e), ...(evCurves.get(e) ?? []).map((c) => c[0])) : (e.duration ?? 0) * (opt.strokeFactor ?? 1));
     watch = new SettleWatch({
-      opsEnd: Math.max(0, ...evs.filter((e) => e.kind !== 'none').map(evEnd)), travel: systemTravel(net, waveF), minPressure: st.minPressure, drains: drainsAfterStop(net).length > 0, min: until.min, max: until.max, ms: until.ms,
+      get opsEnd() { return Math.max(0, ...evs.filter((e) => e.kind !== 'none').map(evEnd)); }, travel: systemTravel(net, waveF), minPressure: st.minPressure, drains: drainsAfterStop(net).length > 0, min: until.min, max: until.max, ms: until.ms,
       spinning: () => { const s = speeds(), moved = s.some((x, k) => Math.abs(x - was[k]) > 0.02); was = s; return moved; },
       pipes: pipes.map((p) => ({ get H() { return p.H; }, hMax: p.env.hMax as Float64Array, hMin: p.env.hMin as Float64Array, z: p.z, cls: net.pipes.find((q) => q.id === p.env.id)?.pressureClass ?? 100 })),
       stores,
@@ -1365,6 +1392,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   for (let step = 1; step <= steps; step++) {
     const t = step * dt;
     tNow = t;
+    if (guided.length) guide(t);
     for (const a of airv) if (a?.gate) a.isOpen = a.gate(); // decided once a step: solving and book-keeping must agree
     if (air90 < 0 && t >= 0.9 * endT) air90 = airv.reduce((sum, a) => sum + (a ? a.V : 0), 0);
     // events
@@ -1511,7 +1539,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     for (let i = 0; i < NN; i++) if (softS[i] > 0) { Sb[i] += softS[i] / dt; Sc[i] += (softS[i] / dt) * Hprev[i]; }
     // node heads
     for (let i = 0; i < NN; i++) {
-      if (isRes[i]) Hn[i] = resSched[i] ? resH0[i] + schedHead(resSched[i]!, t) : tops[i]?.at ? tops[i]!.at!(tops[i]!.V / tops[i]!.A) : Hprev[i];
+      if (isRes[i]) Hn[i] = resSched[i] ? resH0[i] + schedHead(resSched[i]!, t) : tops[i]?.at ? tops[i]!.at!(tops[i]!.V / tops[i]!.A) : levels[i] ? levels[i]!.h : Hprev[i];
     }
     clusters.forEach((c) => solveCluster(c));
     for (let i = 0; i < NN; i++) {
@@ -1705,7 +1733,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       if (q !== 0) left += q * dt;
       q = 0;
     }
-    elements.forEach((e) => { if (isRes[e.i]) entered += e.Q * dt; if (isRes[e.j]) entered -= e.Q * dt; });
+    elements.forEach((e) => { if (isRes[e.i]) { entered += e.Q * dt; rise(e.i, -e.Q); } if (isRes[e.j]) { entered -= e.Q * dt; rise(e.j, e.Q); } });
     // pipe end points and swap
     for (const p of pipes) {
       const { N, B } = p;
@@ -1715,8 +1743,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       const Hf = Hn[p.from];
       p.Hn[0] = Hf;
       p.Qun[0] = p.Qdn[0] = (Hf - p.CM) / B;
-      if (isRes[p.to]) { const q = p.Qun[N]; entered -= q * dt; const tp = tops[p.to]; if (tp) { tp.V = Math.max(0, tp.V - q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
-      if (isRes[p.from]) { const q = p.Qun[0]; entered += q * dt; const tp = tops[p.from]; if (tp) { tp.V = Math.max(0, tp.V + q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
+      if (isRes[p.to]) { const q = p.Qun[N]; entered -= q * dt; rise(p.to, q); const tp = tops[p.to]; if (tp) { tp.V = Math.max(0, tp.V - q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
+      if (isRes[p.from]) { const q = p.Qun[0]; entered += q * dt; rise(p.from, -q); const tp = tops[p.from]; if (tp) { tp.V = Math.max(0, tp.V + q * dt); if (tp.V > tp.maxAir) tp.maxAir = tp.V; } }
       for (let i = 0; i <= N; i++) p.Qm1[i] = 0.5 * (p.Qu[i] + p.Qd[i]);
       [p.H, p.Hn] = [p.Hn, p.H];
       [p.Qu, p.Qun] = [p.Qun, p.Qu];
@@ -1840,7 +1868,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     valves: valveOut,
     checkValves: cvOut,
     outlets: outletOut,
-    slams,
+    slams, ...(acted.length ? { acted } : {}),
     steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries(steady.flows) },
     warnings,
     runtimeMs: performance.now() - t0,

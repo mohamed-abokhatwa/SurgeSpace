@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { TransientResult } from '../engine/transient';
 import { area, type Network, type NetNode, type Pipe, type Pump, type Valve } from '../engine/types';
-import { estimateInertia, pumpRatedQ } from '../engine/hydraulics';
+import { dutyIndex, estimateInertia, pumpRatedQ } from '../engine/hydraulics';
 import { DEFAULT_MOTOR_CURVE } from '../engine/devices';
 import { turbineK, turbineSpeeds } from '../engine/results';
 import { DeviceEditors, DeviceDatalists } from './DeviceEditors';
@@ -368,7 +368,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
   const units = useUnits();
   const set = (q: Partial<Pump>) => setNet((n) => ({ ...n, pumps: n.pumps.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }));
   const qr = pumpRatedQ(p);
-  const hr = p.curve[Math.min(1, p.curve.length - 1)]?.[1] ?? 0;
+  const hr = p.curve[dutyIndex(p)]?.[1] ?? 0;
   const est = estimateInertia((998.2 * 9.80665 * qr * hr) / p.efficiency / 1000, p.speed);
   const parallel = net.pumps.filter((x) => x.from === p.from && x.to === p.to).length;
   const fQ = unitOf('flow', units), fH = unitOf('head', units);

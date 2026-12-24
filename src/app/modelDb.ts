@@ -3,8 +3,9 @@
 import { PIPE_MATERIALS, typicalWall } from './catalogues';
 import { dutyCurve } from './guess';
 import { solveSteady } from '../engine/steady';
+import { valveArea } from '../engine/devices';
 import { SqliteFile, type Row } from './sqliteRead';
-import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type Valve } from '../engine/types';
+import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type TransientEvent, type Valve } from '../engine/types';
 
 const FT = 0.3048, CFS = FT ** 3, PSI = 0.70307, LBFT2 = 0.0421401;
 const N = (x: unknown) => (typeof x === 'number' ? x : Number(x ?? 0) || 0);
@@ -29,7 +30,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   const label = new Map<number, string>(), gone = new Set<number>(), used = new Map<string, number>();
   for (const e of db.rows('HMIModelingElement')) { label.set(N(e.ElementID), String(e.Label ?? '').trim()); if (e.IsDeleted) gone.add(N(e.ElementID)); }
   const scenarios = scen.map((s): DbScenario => ({ id: N(s.ScenarioID), label: label.get(N(s.ScenarioID)) || `Scenario ${N(s.ScenarioID)}` }));
-  if (scen.length > 1) notes.push(`The file holds ${scen.length} scenarios (${scenarios.map((s) => s.label).join(', ')}); "${scenarios.find((s) => s.id === N(s0.ScenarioID))!.label}" was taken.`);
+  if (scen.length > 1) notes.push(`The file holds ${scen.length} scenarios${scen.length <= 6 ? ` (${scenarios.map((s) => s.label).join(', ')})` : ''}; "${scenarios.find((s) => s.id === N(s0.ScenarioID))!.label}" was taken.`);
   const uid = (want: string) => { const k = used.get(want) ?? 0; used.set(want, k + 1); return k ? `${want} (${k + 1})` : want; };
   const active = new Map<number, boolean>();
   for (const t of ['BaseIdahoNode', 'BaseLink', 'BaseDirectedNode']) for (const [id, x] of table(`${t}_HMIActiveTopology_Data`)) active.set(id, !!x.HMIActiveTopologyIsActive);
@@ -76,6 +77,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     else if (kind === 'IdahoTank') {
       const p = T.IdahoTank_Physical_Data.get(id), c = T.ConventionalTank_Physical_Data.get(id), i = T.ConventionalTank_InitialSettings_Data.get(id), base = c ? r(N(c.Physical_TankBaseElevation) * FT) : z;
       n.kind = 'reservoir'; n.elev = base; n.head = i ? r(N(i.InitialSettings_TankInitialElevation) * FT) : base; if (n.head < base) n.head = r(base + N(i?.InitialSettings_TankInitialLevel) * FT);
+      const dT = N(c?.CircularTankSectionType_TankDiameter) * FT, hi = N(c?.Physical_TankMaximumElevation) * FT, lo = Math.max(base, N(c?.Physical_TankMinimumElevation) * FT); if (dT > 0 && hi > lo) n.surface = { diameter: r(dT), bottom: r(lo), top: r(Math.max(hi, n.head!)) };
       if (p?.Physical_TankFillsFromTop) n.topInlet = r(N(p.Physical_InletInvertLevel) * FT);
     } else if (kind === 'AirValve') {
       const a = T.AirValve_Hammer_Data.get(id); if (!a) continue; airs++;
@@ -102,18 +104,25 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   }
 
   // ── pipes ──
+  // the friction method belongs to the calculation options of the scenario: 0 Darcy–Weisbach, 1 Hazen–Williams, 2 Manning
+  const opts = new Set(db.has('HMIScenarioCalculationOptions') ? db.rows('HMIScenarioCalculationOptions').filter((x) => s0 && N(x.ScenarioID) === N(s0.ScenarioID)).map((x) => N(x.CalculationOptionsID)) : []);
+  const calc = db.has('EpaNetEngine') ? db.rows('EpaNetEngine') : [], method = (calc.find((x) => opts.has(N(x.CalculationOptionsID))) ?? calc[0])?.FrictionMethod, dw = method !== undefined && method !== null && N(method) === 0;
   const end = (node: number, pipe: number) => { const s = split.get(node); return s ? (s.down === pipe ? s.d : s.s) : idOf.get(node)!; };
   const DI = PIPE_MATERIALS.find((m) => /ductile/i.test(m.name)); let noWave = 0;
   for (const p of topo) {
     const f = T.IdahoPipe_Physical_Data.get(p.id)!, w = N(T.IdahoPipe_Hammer_Data.get(p.id)?.Hammer_WaveSpeed) * FT, l = T.BaseLink_Physical_Data.get(p.id), g = N(T.BaseLink_HmiDataSetGeometry_Data.get(p.id)?.HMIGeometryScaledLength) * FT;
     const L = l?.Physical_IsUserDefinedLength ? N(l.Physical_UserDefinedLength) * FT : g || N(l?.Physical_UserDefinedLength) * FT, D = N(f.Physical_PipeDiameter) * FT; if (!(w > 0)) noWave++;
     const material = f.Physical_PipeMaterial ? String(f.Physical_PipeMaterial) : undefined, K = N(f.Physical_CompositeMinorLoss);
-    pipes.push({ id: uid(label.get(p.id) || `P${p.id}`), from: end(p.a, p.id), to: end(p.b, p.id), length: r(Math.max(L, 0.1), 3), diameter: r(D), roughness: r(N(f.Physical_HazenWilliamsC) || 130, 1), wavespeed: r(w > 0 ? w : 1000, 1), pressureClass: 160, ...(material ? { material } : {}), ...(DI && /ductile/i.test(material ?? '') ? { wall: r(typicalWall(DI, D) * 1000, 1) } : {}), ...(K ? { minorLoss: r(K, 3) } : {}), ...(N(T.IdahoPipe_InitialSettings_Data.get(p.id)?.PipeStatus) === 1 ? { closed: true } : {}), ...(f.Physical_HasCheckValve ? { checkValve: { mode: 'ideal' } } : {}) });
+    pipes.push({ id: uid(label.get(p.id) || `P${p.id}`), from: end(p.a, p.id), to: end(p.b, p.id), length: r(Math.max(L, 0.1), 3), diameter: r(D), roughness: dw ? r(N(f.Physical_DarcyWeisbachE) * FT * 1000, 4) || 0.035 : r(N(f.Physical_HazenWilliamsC) || 130, 1), wavespeed: r(w > 0 ? w : 1000, 1), pressureClass: 160, ...(material ? { material } : {}), ...(DI && /ductile/i.test(material ?? '') ? { wall: r(typicalWall(DI, D) * 1000, 1) } : {}), ...(K ? { minorLoss: r(K, 3) } : {}), ...(N(T.IdahoPipe_InitialSettings_Data.get(p.id)?.PipeStatus) === 1 ? { closed: true } : {}), ...(f.Physical_HasCheckValve ? { checkValve: { mode: 'ideal' } } : {}) });
   }
 
   // ── pumps and valves ──
-  const defs = new Map(db.rows('IdahoPumpDefinition').map((d) => [N(d.SupportElementID), d])), pts = list('IdahoPumpDefinition_PumpCurve'), bep = new Map(db.rows('IdahoPumpDefinition_PumpEfficiencyType_BestEfficiencyPointType').map((d) => [N(d.SupportElementID), N(d.BestEfficiencyPointType_BEPEfficiency)]));
-  const trips: { id: string; at: number }[] = [], strokes: { id: string; rule: [number, number][] }[] = [];
+  const defs = new Map(db.rows('IdahoPumpDefinition').map((d) => [N(d.SupportElementID), d])), pts = list('IdahoPumpDefinition_PumpCurve'), effs = list('IdahoPumpDefinition_DischargeEfficiencyCurve'), bep = new Map(db.rows('IdahoPumpDefinition_PumpEfficiencyType_BestEfficiencyPointType').map((d) => [N(d.SupportElementID), N(d.BestEfficiencyPointType_BEPEfficiency)]));
+  let shaped = 0, throttled = 0; const trips: { id: string; at: number }[] = [], strokes: { id: string; rule: [number, number][] }[] = [];
+  const speedEvents: TransientEvent[] = [], pumpRule = new Map([...list('IdahoPattern_TransientPumpCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [N(x.TransientPumpCurve_TimeFromStart), N(x.TransientPumpCurve_RelativeSpeedMultiplier)]).sort((p, q) => p[0] - q[0])]));
+  for (const x of db.has('IdahoPattern') ? db.rows('IdahoPattern') : []) { const q = pumpRule.get(N(x.SupportElementID)); if (q && q[0][0] > 0 && Math.abs(N(x.IdahoPattern_PatternStartingMultiplier) - q[0][1]) > 1e-6) q.unshift([0, N(x.IdahoPattern_PatternStartingMultiplier)]); } // the value it starts from
+  // closing characteristics of the makers: relative closure and relative free area, both in per cent
+  const shapes = new Map([...list('ValveCharacteristics_ValveCharacteristicCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [r(1 - N(x.ValveCharacteristicCurve_RelativeClosure) / 100, 5), r(N(x.ValveCharacteristicCurve_RelativeArea) / 100, 5)]).sort((p, q) => p[0] - q[0])]));
   const closing = new Map([...list('IdahoPattern_TransientValveCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [N(x.TransientValveCurve_TimeFromStart), N(x.TransientValveCurve_RelativeClosure)]).sort((p, q) => p[0] - q[0])]));
   for (const [id, s] of split) {
     const kind = kinds.get(id)!, lid = uid(label.get(id) || `V${id}`);
@@ -123,19 +132,34 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       const qd = N(d?.DesignDischarge) * CFS, hd = N(d?.DesignHead) * FT;
       if (curve.length < 3 && qd > 0 && hd > 0) curve = N(d?.ShutoffHead) > 0 && N(d?.MaxOperatingDischarge) > 0 ? [[0, r(N(d!.ShutoffHead) * FT, 3)], [r(qd, 6), r(hd, 3)], [r(N(d!.MaxOperatingDischarge) * CFS, 6), r(N(d!.MaxOperatingHead) * FT, 3)]] : dutyCurve(qd, hd);
       if (curve.length < 3) { curve = dutyCurve(0.05, 50); notes.push(`Pump ${lid} has no head curve that can be read: 50 L/s at 50 m was put in. Enter its curve.`); }
-      if (curve.length > 3) curve = [curve[0], curve[Math.min(curve.length - 2, Math.max(1, curve.length >> 1))], curve[curve.length - 1]];
+      const seen = new Set<number>(); curve = curve.filter(([q]) => !seen.has(q) && !!seen.add(q));
+      // the efficiency: a table of points, or the best point
+      const eta = (effs.get(did) ?? []).map((x): [number, number] => [N(x.DischargeEfficiencyCurve_Discharge) * CFS, N(x.DischargeEfficiencyCurve_Efficiency)]).sort((p, q) => q[1] - p[1])[0], best = eta && eta[1] > 20 ? eta[1] : bep.get(did) ?? 0, known = best > 20 && best < 99;
+      if (!known) notes.push(`Pump ${lid} has no efficiency in the file: 75 % was put in. It sets how fast the pump runs down.`);
       const J = N(d?.IdahoPumpDefinition_PumpAndMotorInertia) * LBFT2;
-      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: (bep.get(did) || 75) / 100, speed: N(d?.IdahoPumpDefinition_FullSpeed) || 1480, inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
+      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: r((known ? best : 75) / 100, 4), ...(eta && known && eta[0] > 0 && curve.length > 3 ? { bepFlow: r(eta[0], 6) } : {}), speed: N(d?.IdahoPumpDefinition_FullSpeed) || 1480, inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
       if (!(J > 0)) notes.push(`Pump ${lid} has no inertia in the file: 1 kg·m² was put in. Enter the value of pump and motor.`);
-      if (h && N(h.HammerPumpType) === 0) trips.push({ id: lid, at: N(h.ShutDownType_TimeDelayUntilShutdown) });
+      const speeds = pumpRule.get(N(h?.Hammer_OperatingRule)), kindP = N(h?.HammerPumpType);
+      if (kindP >= 3 && speeds && speeds.length > 1) { // a speed law: a start or a controlled stop
+        const k = Math.max(0, speeds.findIndex((q, i) => i > 0 && Math.abs(q[1] - speeds[0][1]) > 1e-6) - 1), last = speeds[speeds.length - 1], end = speeds.find((q) => q[1] === last[1])!;
+        if (Math.abs(last[1] - speeds[0][1]) > 0.5) speedEvents.push({ kind: 'pumpTrip', pumpMode: last[1] > speeds[0][1] ? 'start' : 'ramp', targets: [lid], start: Math.max(0.5, r(speeds[k][0], 3)), duration: r(end[0] - speeds[k][0], 3) });
+        if (last[1] > speeds[0][1]) pumps[pumps.length - 1].on = false;
+      } else if (h && kindP === 0) trips.push({ id: lid, at: N(h.ShutDownType_TimeDelayUntilShutdown) });
       continue;
     }
     const z = elev.get(id) ?? 0, D = N(T.BaseValve_Physical_Data.get(id)?.Physical_ValveDiameter) * FT || pipes.find((p) => p.from === s.d || p.to === s.d)?.diameter || 0.2, K = Math.max(N(T.BaseValve_Physical_Data.get(id)?.Physical_CompositeMinorLoss), 0.2);
     const v: Valve = { id: lid, from: s.s, to: s.d, diameter: r(D), k0: r(K, 3), opening: 1 };
     const tcv = T.TCV_Hammer_Data.get(id), kv = N(T.TCV_InitialSettings_Data.get(id)?.InitialSettings_HeadlossCoefficient);
     if (kind === 'TCV') {
-      const law = (['butterfly', 'needle', 'gate', 'globe', 'ball'] as const)[N(T.TCV_Physical_Data.get(id)?.ValveType)]; if (law) v.law = law; if (kv > 0) v.k0 = r(kv, 3);
-      const rule = closing.get(N(tcv?.Hammer_OperatingRule)); if (rule && rule.length > 1 && Math.max(...rule.map((q) => q[1])) - Math.min(...rule.map((q) => q[1])) > 0.01) strokes.push({ id: lid, rule });
+      const law = (['butterfly', 'needle', 'gate', 'globe', 'ball'] as const)[N(T.TCV_Physical_Data.get(id)?.ValveType)]; if (law) v.law = law;
+      const shape = shapes.get(N(T.TCV_Physical_Data.get(id)?.Physical_ValveCharacteristics)); if (!law && shape && shape.length > 1) { v.law = 'curve'; v.lawCurve = shape; shaped++; }
+      // the setting as a loss coefficient, or as a discharge coefficient Q = Cd·√ΔH (ft³/s, ft) against the one of the open valve
+      const set = T.TCV_InitialSettings_Data.get(id), open = N(T.TCV_Physical_Data.get(id)?.Physical_DischargeCoefficientFullyOpen), now = N(set?.InitialSettings_TCVDischargeCoefficient), aFt = (Math.PI / 4) * (D / FT) ** 2;
+      if (N(set?.TCVCoefficientType) === 2 && (open > 0 || now > 0) && (N(T.BaseValve_InitialSettings_Data.get(id)?.ValveSetting) !== 1 || closing.has(N(tcv?.Hammer_OperatingRule)))) { // an inactive valve has only its open loss
+        const full = Math.max(open, now); v.k0 = r((2 * 32.174 * aFt ** 2) / full ** 2, 4);
+        if (now > 0 && now < 0.999 * full) { let lo = 0, hi = 1; for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2; if (valveArea(v, m) < now / full) lo = m; else hi = m; } v.opening = r((lo + hi) / 2, 5); throttled++; }
+      } else if (kv > 0) v.k0 = r(kv, 3);
+      const rule = closing.get(N(tcv?.Hammer_OperatingRule)); if (rule && rule.length > 1 && Math.max(...rule.map((q) => q[1])) - Math.min(...rule.map((q) => q[1])) > 0.01) { strokes.push({ id: lid, rule }); if (rule[0][1] > 0.999) v.opening = 0; }
     }
     if (kind === 'CheckValve') { v.check = true; v.k0 = 0.05; }
     else if (kind === 'PRV' || kind === 'PSV') { const p = N(T.PressureValve_InitialSettings_PressureValveSetting_ValvePressureType.get(id)?.ValvePressureType_ValvePressureSetting) * PSI, g = N(T.PressureValve_InitialSettings_PressureValveSetting_ValveHGLType.get(id)?.ValveHGLType_ValveHGLSetting) * FT; v.control = { type: kind, set: r(p || g - z, 2) } as ControlValve; }
@@ -145,10 +169,11 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     if (N(T.BaseValve_InitialSettings_Data.get(id)?.ValveSetting) === 2) { v.opening = 0; notes.push(`Valve ${lid} is closed at the start.`); }
     valves.push(v);
   }
+  if (shaped) notes.push(`${shaped} valve${shaped === 1 ? ' follows' : 's follow'} the closing characteristic in the file${throttled ? `; ${throttled} start partly closed, as set there` : ''}.`);
   // an inactive option leaves nodes nobody uses
   if (!nodes.some((n) => n.kind === 'reservoir')) notes.push('No reservoir was found in the active part of the model.');
   const how = db.has('HammerNumericalEngine') ? db.rows('HammerNumericalEngine').map((x) => x.TransientFrictionMethod).filter((v) => v !== null && v !== undefined).map(N) : [], steadyF = how.length > 0 && how.every((v) => v === 0);
-  const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: 'HW', duration: 300, unsteadyFriction: !steadyF } };
+  const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: dw ? 'DW' : 'HW', duration: 300, unsteadyFriction: !steadyF } };
   if (steadyF) notes.push('The file runs with steady friction, and that was kept. It damps nothing beyond the pipe friction, so spikes come out higher: the careful choice. Unsteady friction can be switched on in Run Setup.');
   for (const { id, rule } of strokes) { // time and relative closure: the stroke still open from the moment it starts to move
     const k = Math.max(0, rule.findIndex((q, i) => i > 0 && Math.abs(q[1] - rule[0][1]) > 1e-6) - 1), t0 = rule[k][0], ev = { kind: rule[rule.length - 1][1] > rule[0][1] ? ('valveClose' as const) : ('valveOpen' as const), targets: [id], start: Math.max(0.5, r(t0, 3)), curve: rule.slice(k).map((q): [number, number] => [r(q[0] - t0, 3), r(1 - q[1], 4)]) }, end2 = rule.find((q) => q[1] === rule[rule.length - 1][1])![0];
@@ -156,6 +181,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     net.settings.duration = Math.max(net.settings.duration, Math.ceil((end2 * 1.3) / 10) * 10);
     notes.push(`The operating law of valve ${id} was kept: ${r(end2 - t0, 1)} s from ${r(t0, 1)} s.`);
   }
+  for (const ev of speedEvents) { if (net.event.kind === 'none') net.event = ev; else net.extraEvents = [...(net.extraEvents ?? []), ev]; net.settings.duration = Math.max(net.settings.duration, Math.ceil(((ev.start + (ev.duration ?? 0)) * 1.3) / 10) * 10); notes.push(`Pump ${ev.targets[0]} ${ev.pumpMode === 'start' ? 'starts' : 'is slowed to a stop'} at ${r(ev.start, 1)} s over ${r(ev.duration ?? 0, 1)} s, as in the file.`); }
   if (curved) notes.push(`${curved} air valves follow the makers' air flow curves in the file.`);
   const km = pipes.reduce((q, p) => q + p.length, 0) / 1000;
   notes.unshift(`${nodes.length} nodes, ${pipes.length} pipes (${km.toFixed(1)} km), ${pumps.length} pump${pumps.length === 1 ? '' : 's'}, ${valves.length} valve${valves.length === 1 ? '' : 's'}, ${airs} air valves, ${nodes.filter((n) => n.vessel).length} surge vessels${vented ? ` (${vented} with a dipping tube)` : ''}.`);

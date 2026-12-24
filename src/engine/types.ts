@@ -216,6 +216,9 @@ export interface NetNode extends Guessed {
   /** Tank filled from the top: elevation of the inlet, m. The pipe discharges freely there, above the water, so no water
    *  can come back from the tank; when the flow stops, air follows the water down the pipe. */
   topInlet?: number;
+  /** Tanks and standpipes: the water surface moves during the surge with what flows in and out, between the bottom and the
+   *  overflow. Without it the level is held (right for large tanks). */
+  surface?: { /** Internal diameter, m. */ diameter: number; /** Lowest and highest water level, m. */ bottom: number; top: number };
   /** Reservoirs: head varies with time during the transient. */
   headSchedule?: HeadSchedule;
   /** Free text label shown on the drawing. */
@@ -422,8 +425,10 @@ export interface Pump extends Guessed {
   label?: string;
   from: string; // suction node
   to: string; // discharge node
-  /** Three points of the head curve at rated speed: shutoff, rated, maximum flow (m³/s, m). */
+  /** Head curve at rated speed (m³/s, m): one point (duty), three (shutoff, rated, maximum flow) or as many as the maker gives. */
   curve: [number, number][];
+  /** Flow at best efficiency, m³/s (default: the middle point of a three-point curve, see dutyPoint). */
+  bepFlow?: number;
   /** Best efficiency (0–1) at the rated point. */
   efficiency: number;
   /** Rated speed, rpm. */
@@ -560,6 +565,12 @@ export interface TransientEvent {
   exponent?: number;
   /** Valve events: operating curve [time from start s, stroke 0–1] (overrides duration / final opening). */
   curve?: [number, number][];
+  /** Valve closures: the valve pauses while the pressure just upstream of it is at or above this value, m. This is what an
+   *  altitude or control valve with a pressure-limiting pilot does. */
+  hold?: number;
+  /** The operation is started by a pressure instead of a clock: when the pressure at `node` rises to `above` (or falls to
+   *  `below`), m, at the earliest at `start`; it then begins after `delay` seconds. It takes over from an earlier operation of the same valve or pump. */
+  when?: { node: string; above?: number; below?: number; delay?: number };
   /** Pump events: 'trip' = power failure, speed falls by inertia; 'ramp' = controlled stop (VFD), speed
    *  forced linearly to zero over `duration`; 'start' = pump start, off in steady state and speed raised
    *  linearly to full over `duration`. */

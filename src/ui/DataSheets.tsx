@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import type { TransientResult } from '../engine/transient';
 import { area, type Network, type NetNode, type Pipe, type Pump, type Valve } from '../engine/types';
 import { unitOf, useUnits, type Quantity, type UnitPrefs } from '../app/units';
+import { dutyIndex } from '../engine/hydraulics';
 import { EL, valveKind } from '../app/elements';
 import { PIPE_MATERIALS } from '../app/catalogues';
 import type { ElRef } from '../app/edit';
@@ -82,8 +83,8 @@ function sheets(): Sheet<any>[] { // eslint-disable-line @typescript-eslint/no-e
       { key: 'from', label: 'Suction', get: (r) => r.from, type: 'text' },
       { key: 'to', label: 'Discharge', get: (r) => r.to, type: 'text' },
       { key: 'h0', label: 'Shut-off head', q: 'head', get: (r) => r.curve[0]?.[1], set: (r, v) => ({ ...r, curve: r.curve.map((c, i) => (i === 0 ? [c[0], num(v)] : c)) as [number, number][] }) },
-      { key: 'qr', label: 'Duty flow', q: 'flow', get: (r) => r.curve[Math.min(1, r.curve.length - 1)]?.[0], set: (r, v) => ({ ...r, curve: r.curve.map((c, i) => (i === Math.min(1, r.curve.length - 1) ? [num(v), c[1]] : c)) as [number, number][] }) },
-      { key: 'hr', label: 'Duty head', q: 'head', get: (r) => r.curve[Math.min(1, r.curve.length - 1)]?.[1], set: (r, v) => ({ ...r, curve: r.curve.map((c, i) => (i === Math.min(1, r.curve.length - 1) ? [c[0], num(v)] : c)) as [number, number][] }) },
+      { key: 'qr', label: 'Duty flow', q: 'flow', get: (r) => r.curve[dutyIndex(r)]?.[0], set: (r, v) => ({ ...r, curve: r.curve.map((c, i) => (i === dutyIndex(r) ? [num(v), c[1]] : c)) as [number, number][] }) },
+      { key: 'hr', label: 'Duty head', q: 'head', get: (r) => r.curve[dutyIndex(r)]?.[1], set: (r, v) => ({ ...r, curve: r.curve.map((c, i) => (i === dutyIndex(r) ? [c[0], num(v)] : c)) as [number, number][] }) },
       { key: 'eff', label: 'Eff. %', get: (r) => Math.round(r.efficiency * 1000) / 10, set: (r, v) => ({ ...r, efficiency: num(v) / 100 }) },
       { key: 'speed', label: 'rpm', get: (r) => r.speed, set: (r, v) => ({ ...r, speed: num(v) }) },
       { key: 'inertia', label: 'Inertia', q: 'inertia', get: (r) => r.inertia, set: (r, v) => ({ ...r, inertia: num(v) }) },

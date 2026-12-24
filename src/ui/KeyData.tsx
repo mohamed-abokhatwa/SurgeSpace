@@ -1,5 +1,6 @@
 // The data a surge study stands on, in one short sheet: water levels, pump duty, pipe and levels. Every value shows
 // whether it was entered or is still assumed; the same sheet is asked before a run that would use assumed values.
+import { dutyIndex } from '../engine/hydraulics';
 import { useEffect, useState } from 'react';
 import { DN_SIZES, PIPE_MATERIALS, PN_CLASSES } from '../app/catalogues';
 import { assumptions, confirm, countAssumed, dutyCurve, isAssumed } from '../app/guess';
@@ -55,7 +56,7 @@ export function KeyData({ net, setNet, onSelect, onSection }: { net: Network; se
           {loose(n.id) && <p className="kd-loose">{tr('Not connected to the line.')} {joinTank(net, n.id) && <button className="linkbtn" onClick={() => setNet((m) => joinTank(m, n.id)?.net ?? m, 'Join tank')}>{tr('Join it to')} {joinTank(net, n.id)!.at}</button>}</p>}
         </section>
       ))}
-      {net.pumps.slice(0, 6).map((p) => { const q = p.curve[Math.min(1, p.curve.length - 1)] ?? [0, 0], g = isAssumed(p, 'curve'); return (
+      {net.pumps.slice(0, 6).map((p) => { const q = p.curve[dutyIndex(p)] ?? [0, 0], g = isAssumed(p, 'curve'); return (
         <section key={p.id} className="kd-row">
           <button className="kd-h" onClick={() => onSelect([{ type: 'pump', id: p.id }])}><ElIcon kind="pump" size={18} /><b>{p.label || p.id}</b><Dot on={!g} /></button>
           <PumpDuty key={g ? 'g' : 'k'} q={q[0]} h={q[1]} assumed={g} onSet={(a, b) => setPump(p.id, a, b)} />

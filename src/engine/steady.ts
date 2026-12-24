@@ -1,6 +1,6 @@
 // Steady state by the global gradient algorithm (Todini & Pilati), the method EPANET uses.
 // Gives the initial heads and flows for the transient.
-import { pipeR, pumpCurve, valveKv } from './hydraulics';
+import { pipeR, pumpCurve, pumpRatedQ, valveKv } from './hydraulics';
 import { G, applyFluid, area, fixedHead, type Network } from './types';
 import { controlArea, valveArea } from './devices';
 import { prepareNetwork } from './prepare';
@@ -138,7 +138,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     if (l.kind === 'pipe') return area(net.pipes[l.ref].diameter) * 0.3;
     if (l.kind === 'pump') {
       const p = net.pumps[l.ref];
-      return p.on ? [...p.curve].sort((a, b) => a[0] - b[0])[Math.min(1, p.curve.length - 1)][0] : 0;
+      return p.on ? pumpRatedQ(p) : 0;
     }
     return area(net.valves[l.ref].diameter) * 0.3;
   });

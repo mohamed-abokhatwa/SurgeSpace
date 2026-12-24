@@ -3,6 +3,7 @@
 import type { Network, TransientEvent, EventKind } from '../engine/types';
 import { PairsField } from './ValveEditors';
 import { valveKind, EL } from '../app/elements';
+import { tr } from '../app/i18n';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
@@ -17,6 +18,9 @@ const KINDS: { kind: EventKind; mode?: string; label: string; hint: string }[] =
   { kind: 'valveOpen', mode: 'acceptance', label: 'Turbine load acceptance', hint: 'The governor opens the wicket gates to take load; the unit stays synchronised to the grid.' },
 ];
 const keyOf = (e: TransientEvent) => (e.kind === 'pumpTrip' ? `pumpTrip:${e.pumpMode ?? 'trip'}` : e.turbineOp ? `${e.kind}:${e.turbineOp}` : e.kind);
+
+/** Where a pressure switch usually sits: the discharge of the first running pump. */
+const startNode = (net: Network, ev: TransientEvent) => (ev.kind === 'pumpTrip' ? net.pumps.find((p) => ev.targets.includes(p.id))?.to : net.valves.find((v) => ev.targets.includes(v.id))?.to) ?? net.pumps[0]?.to ?? net.nodes[0]?.id ?? '';
 
 function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; ev: TransientEvent; index: number; onChange: (e: TransientEvent) => void; onRemove?: () => void }) {
   const set = (p: Partial<TransientEvent>) => onChange({ ...ev, ...p });
@@ -58,6 +62,14 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
             </select>
           </label>
         )}
+        <label className="field"><span>{tr('Started by')}</span>
+          <select value={ev.when ? (ev.when.below !== undefined ? 'below' : 'above') : 'time'} onChange={(e) => { const m = e.target.value; const node = ev.when?.node ?? startNode(net, ev), p = ev.when?.above ?? ev.when?.below ?? 50; set({ when: m === 'time' ? undefined : { node, delay: ev.when?.delay ?? 0, ...(m === 'above' ? { above: p } : { below: p }) } }); }}>
+            <option value="time">{tr('The clock')}</option><option value="above">{tr('Pressure rising to')}</option><option value="below">{tr('Pressure falling to')}</option>
+          </select></label>
+        {ev.when && <label className="field"><span>{tr('Pressure')} <em className="unit">m</em></span><input type="number" step="1" value={ev.when.above ?? ev.when.below ?? 0} onChange={(e) => { const v = num(e.target.value) || 0, w = ev.when!; set({ when: { ...w, ...(w.below !== undefined ? { below: v } : { above: v }) } }); }} /></label>}
+        {ev.when && <label className="field"><span>{tr('Measured at')}</span><input list="op-nodes" value={ev.when.node} onChange={(e) => set({ when: { ...ev.when!, node: e.target.value } })} aria-invalid={!net.nodes.some((n) => n.id === ev.when!.node)} /></label>}
+        {ev.when && <label className="field"><span>{tr('Delay after that')} <em className="unit">s</em></span><input type="number" step="1" min={0} value={ev.when.delay ?? 0} onChange={(e) => set({ when: { ...ev.when!, delay: Math.max(0, num(e.target.value) || 0) } })} /></label>}
+        {ev.kind === 'valveClose' && !ev.turbineOp && <label className="field"><span>{tr('Pause at upstream pressure')} <em className="unit">m</em></span><input type="number" step="1" value={ev.hold ?? ''} placeholder={tr('no pilot')} title={tr('A pressure-limiting pilot: the valve stops closing while the pressure in front of it is at or above this value.')} onChange={(e) => set({ hold: e.target.value === '' ? undefined : num(e.target.value) })} /></label>}
         {!isPump && !ev.curve && <label className="field"><span>Stroke time <em className="unit">s</em></span><input type="number" step="0.1" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
         {!isPump && !ev.curve && <label className="field"><span>Final stroke <em className="unit">0–1</em></span><input type="number" step="0.05" min={0} max={1} value={ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)} onChange={(e) => set({ finalOpening: num(e.target.value) })} /></label>}
         {!isPump && !ev.curve && (
@@ -71,6 +83,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
           </label>
         )}
       </div>
+      {ev.when && <datalist id="op-nodes">{net.nodes.slice(0, 3000).map((n) => <option key={n.id} value={n.id} />)}</datalist>}
       {!isPump && ev.curve && <PairsField key={ev.curve.length} label="Time from start (s), stroke (0 shut – 1 open)" value={ev.curve} onChange={(c) => set({ curve: c.length >= 2 ? c : ev.curve })} rows={6} />}
     </div>
   );

@@ -2,7 +2,7 @@
 // run at once; those values are listed in the element's `guess` until the engineer enters or confirms them. The app
 // shows them as "assumed", asks for them before a run, and prints them in the report.
 import type { NetNode, Network, Pipe, Pump, Valve } from '../engine/types';
-import { estimateInertia, pumpRatedQ } from '../engine/hydraulics';
+import { dutyIndex, estimateInertia, pumpRatedQ } from '../engine/hydraulics';
 import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from './catalogues';
 import type { ElRef } from './edit';
 
@@ -114,7 +114,7 @@ export function settle(prev: Network, next: Network): Network {
       if (p.inertia !== o.inertia) m = drop(m, ['inertia']);
       if (p.curve !== o.curve || p.speed !== o.speed || p.efficiency !== o.efficiency) {
         if (p.curve !== o.curve) m = drop(m, ['curve']);
-        if (has(m, 'inertia')) { const q = pumpRatedQ(m), h = m.curve[Math.min(1, m.curve.length - 1)]?.[1] ?? 0, est = estimateInertia((998.2 * 9.80665 * q * h) / Math.max(m.efficiency, 0.05) / 1000, m.speed); if (est > 0 && Number.isFinite(est)) m = { ...m, inertia: +est.toPrecision(3) }; }
+        if (has(m, 'inertia')) { const q = pumpRatedQ(m), h = m.curve[dutyIndex(m)]?.[1] ?? 0, est = estimateInertia((998.2 * 9.80665 * q * h) / Math.max(m.efficiency, 0.05) / 1000, m.speed); if (est > 0 && Number.isFinite(est)) m = { ...m, inertia: +est.toPrecision(3) }; }
       }
       if (m !== p) touched = true;
       return m;

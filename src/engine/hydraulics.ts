@@ -33,9 +33,19 @@ export function pipeR(p: Pipe, q: number, model: 'DW' | 'HW'): number {
   return (f * p.length) / (2 * G * p.diameter * A * A) + (p.minorLoss ?? 0) / (2 * G * A * A);
 }
 
+/** Index of the point of a head curve that stands for the duty: the only one, the second of up to three, and on a longer
+ *  curve the one nearest to the best-efficiency flow (or, when that is not known, to three quarters of the largest flow). */
+export function dutyIndex(pump: Pick<Pump, 'curve' | 'bepFlow'>): number {
+  const c = pump.curve; if (c.length <= 3) return Math.min(1, c.length - 1);
+  const q = pump.bepFlow ?? 0.75 * Math.max(...c.map((p) => p[0])); let k = 1;
+  c.forEach((p, i) => { if (i > 0 && i < c.length - 1 && Math.abs(p[0] - q) < Math.abs(c[k][0] - q)) k = i; });
+  return k;
+}
+
 /** Quadratic through the three curve points: H = a + bQ + cQ² at rated speed. */
 export function pumpQuadratic(pump: Pump): { a: number; b: number; c: number } {
-  const pts = [...pump.curve].sort((p1, p2) => p1[0] - p2[0]);
+  let pts = [...pump.curve].sort((p1, p2) => p1[0] - p2[0]);
+  if (pts.length > 3) pts = [pts[0], pts[dutyIndex({ curve: pts, bepFlow: pump.bepFlow })], pts[pts.length - 1]];
   if (pts.length === 1) {
     // single design point (EPANET style): shutoff 133 % of design head, max flow 200 % of design flow
     const [q, h] = pts[0];
@@ -113,8 +123,9 @@ export function pumpHeadAt(c: PumpCurve, Q: number, alpha: number): number {
 
 /** Rated (best-efficiency) flow: the middle curve point, or the single design point. */
 export function pumpRatedQ(pump: Pump): number {
+  if (pump.bepFlow && pump.bepFlow > 0) return pump.bepFlow;
   const pts = [...pump.curve].sort((p1, p2) => p1[0] - p2[0]);
-  return pts.length === 1 ? pts[0][0] : pts[1][0];
+  return pts[dutyIndex({ curve: pts })][0];
 }
 
 export const omegaRated = (pump: Pump) => (2 * Math.PI * pump.speed) / 60;

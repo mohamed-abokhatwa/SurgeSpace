@@ -1,4 +1,4 @@
-import { estimateInertia } from '../engine/hydraulics';
+import { dutyIndex, estimateInertia } from '../engine/hydraulics';
 // Model Health Check: finds problems before a run (broken links, missing data, implausible values), with the
 // element each one concerns so the user can jump to it.
 import { allEvents, barometricHead, type Network } from '../engine/types';
@@ -76,7 +76,7 @@ export function healthCheck(net: Network): Issue[] {
     if (!p.curve?.length) out.push({ level: 'error', title: `Pump ${p.id} has no head curve`, ref: r });
     else if (p.curve.length >= 2 && p.curve.some((c, i) => i > 0 && c[1] > p.curve[i - 1][1] + 1e-9)) out.push({ level: 'warn', title: `Pump ${p.id}: head rises with flow somewhere on the curve`, ref: r });
     if (!(p.inertia > 0) && p.curve?.length) {
-      const pts = [...p.curve].sort((x, y) => x[0] - y[0]), d = pts.length === 1 ? pts[0] : pts[1];
+      const pts = [...p.curve].sort((x, y) => x[0] - y[0]), d = pts[dutyIndex({ curve: pts, bepFlow: p.bepFlow })];
       const est = Math.round(estimateInertia((998.2 * 9.80665 * d[0] * d[1]) / Math.max(p.efficiency || 0.75, 0.3) / 1000, p.speed || 1480) * 100) / 100;
       out.push({ level: 'error', title: `Pump ${p.id}: inertia must be above zero`, detail: `Thorley estimate for its duty: ${est} kg·m².`, ref: r, fix: { label: `Use ${est} kg·m²`, apply: (m) => ({ ...m, pumps: m.pumps.map((x) => (x.id === p.id ? { ...x, inertia: est } : x)) }) } });
     } else if (!(p.inertia > 0)) out.push({ level: 'error', title: `Pump ${p.id}: inertia must be above zero`, ref: r });
