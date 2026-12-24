@@ -472,7 +472,11 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const p = ps[0], atEnd = p.to === n.id, other = nodes[nIdx.get(atEnd ? p.from : p.to)!];
     const pts = [...(p.profile ?? [])].filter((q) => q.s > 0 && q.s < p.length).map((q) => [atEnd ? p.length - q.s : q.s, q.z] as [number, number]).sort((a, b) => a[0] - b[0]);
     const tab: [number, number][] = [[0, n.topInlet], ...pts, [p.length, other.elev]];
-    return { V: 0, maxAir: 0, A: area(p.diameter), at: (d: number) => Math.min(n.topInlet!, interpTable(tab, Math.min(d, p.length))) };
+    // at rest the water may stand below the inlet from the start
+    const h0 = steady.heads.get(n.id)!; let d0 = 0;
+    if (h0 < n.topInlet - 1e-6) { d0 = p.length; for (let k = 1; k < tab.length; k++) if (tab[k][1] <= h0) { const [s1, z1] = tab[k - 1], [s2, z2] = tab[k]; d0 = z1 > z2 ? s1 + ((z1 - h0) / (z1 - z2)) * (s2 - s1) : s1; break; } }
+    const V0 = d0 * area(p.diameter);
+    return { V: V0, maxAir: V0, A: area(p.diameter), at: (d: number) => Math.min(n.topInlet!, interpTable(tab, Math.min(d, p.length))) };
   });
   // water surfaces that move with the flow (standpipes, small tanks)
   const levels = nodes.map((n, i) => (n.kind === 'reservoir' && n.surface && n.surface.diameter > 0 && !tops[i] && !resSched[i] ? { h: resH0[i], q: n.surface.inflow ?? 0, A: area(n.surface.diameter), lo: Math.min(n.surface.bottom, resH0[i]), hi: Math.max(n.surface.top, resH0[i]) } : null));

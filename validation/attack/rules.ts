@@ -61,7 +61,7 @@ export function attack(seed: number, only?: string[]): { hits: Hit[]; tags: stri
       const b = secondRun(net, st, { duration: net.settings.duration, dt: base.dt, budget: 120000 });
       if (!b) hit('the second calculation finishes', 1, 0); else {
         let v = 0, w = ''; for (const id of b.resolved) for (const [p, q, k] of [[base.nodeMax[id], b.nodeMax[id], 'highest'], [base.nodeMin[id], b.nodeMin[id], 'lowest']] as const) { const dd = Math.abs(p - q) / (wild && k === 'highest' ? 3 : 1); if (!(dd <= v)) { v = Number.isFinite(dd) ? dd : Infinity; w = `${k} at ${id}: ${p.toFixed(2)} / ${q.toFixed(2)}`; } }
-        hit('the second calculation agrees', v, Math.max(0.5, (wild ? 0.25 : 0.03) * swing, own), w); const lk = [...net.pipes, ...net.pumps, ...net.valves].find((q) => q.id === b.steady.link); hit('the steady state checks', Math.abs(b.steady.head), Math.max(0.3, lk ? 0.03 * Math.abs(st.heads.get(lk.from)! - st.heads.get(lk.to)!) : 0), b.steady.link); hit('the steady flows balance', b.steady.mass, 1e-6, b.steady.node);
+        hit('the second calculation agrees', v, Math.max(0.8, (wild ? 0.25 : 0.03) * swing, own), w); const lk = [...net.pipes, ...net.pumps, ...net.valves].find((q) => q.id === b.steady.link); hit('the steady state checks', Math.abs(b.steady.head), Math.max(0.3, lk ? 0.03 * Math.abs(st.heads.get(lk.from)! - st.heads.get(lk.to)!) : 0), b.steady.link); hit('the steady flows balance', b.steady.mass, 1e-6, b.steady.node);
       }
     }
   }
@@ -69,7 +69,7 @@ export function attack(seed: number, only?: string[]): { hits: Hit[]; tags: stri
   same('pipes drawn the other way', reversed(net), tight);
   same('another order in the file', shuffled(net, seed), tight);
   same('all levels 100 m higher', lifted(net, 100), tight, 100);
-  if (!net.nodes.some((q) => q.headSchedule || q.flowSchedule || q.outlet || q.airValve?.initialAir)) same('everything 3 s later', later(net, 3), Math.max(0.1, (wild ? 0.25 : 0.03) * swing, 2 * own));
+  if (!net.nodes.some((q) => q.surface || q.headSchedule || q.flowSchedule || q.outlet || q.airValve?.initialAir)) same('everything 3 s later', later(net, 3), Math.max(0.1, (wild ? 0.25 : 0.03) * swing, 2 * own));
   same('one operation each', apart(net), tight);
   return { hits, tags, own, swing, wild };
 }

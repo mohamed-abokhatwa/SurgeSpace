@@ -73,15 +73,23 @@ function solveSteadyBase(netIn: Network): SteadyResult {
   const tops = new Set(netIn.nodes.filter((n) => n.kind === 'reservoir' && n.topInlet !== undefined && n.topInlet >= (n.head ?? n.elev)).map((n) => n.id));
   if (!tops.size) return solveSteadyOnce(netIn);
   let net = netIn;
+  // where nothing arrives, the water stands in the pipe below the inlet, at the level of the line
+  const rest = (r: SteadyResult): SteadyResult => {
+    for (const n of netIn.nodes) {
+      if (!tops.has(n.id)) continue; const ps = netIn.pipes.filter((p) => !p.closed && (p.from === n.id || p.to === n.id)); if (ps.length !== 1 || Math.abs(r.flows.get(ps[0].id) ?? 0) > 1e-6) continue;
+      const h = r.heads.get(ps[0].from === n.id ? ps[0].to : ps[0].from); if (h !== undefined && h < n.topInlet!) r.heads.set(n.id, h);
+    }
+    return r;
+  };
   for (let k = 0; k < 6; k++) {
     const r = solveSteadyOnce(net);
     const back = net.pipes.filter((p) => !p.closed && ((tops.has(p.from) && (r.flows.get(p.id) ?? 0) > 1e-6) || (tops.has(p.to) && (r.flows.get(p.id) ?? 0) < -1e-6)));
-    if (!back.length) return r;
+    if (!back.length) return rest(r);
     // the worst one first: closing it can turn the others round
     const w = back.reduce((a, b) => (Math.abs(r.flows.get(b.id)!) > Math.abs(r.flows.get(a.id)!) ? b : a));
     net = { ...net, pipes: net.pipes.map((p) => (p.id === w.id ? { ...p, closed: true } : p)) };
   }
-  return solveSteadyOnce(net);
+  return rest(solveSteadyOnce(net));
 }
 
 function solveSteadyOnce(netIn: Network): SteadyResult {

@@ -35,7 +35,8 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
 }
 { // a line in which nothing can flow is a steady state too
   const j = (id: string, x: number, elev: number, head?: number, topInlet?: number) => ({ id, kind: head === undefined ? 'junction' as const : 'reservoir' as const, x, y: 0, elev, ...(head === undefined ? {} : { head, topInlet }) }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 2.4, roughness: 0.5, wavespeed: 1000 });
-  const s = solveSteady({ ...make(1).net, nodes: [j('S', 0, 106, 110), j('n', 1500, 74), j('v', 1501, 74), j('E', 2500, 105, 109.6, 110.14)], pipes: [pipe('a', 'S', 'n', 1500), pipe('b', 'v', 'E', 1000)], pumps: [], valves: [{ id: 'V', from: 'n', to: 'v', diameter: 2.4, k0: 5, opening: 1 }], event: { kind: 'none', targets: [], start: 1 } });
+  const n0 = { ...make(1).net, nodes: [j('S', 0, 106, 110), j('n', 1500, 74), j('v', 1501, 74), j('E', 2500, 105, 109.6, 110.14)], pipes: [pipe('a', 'S', 'n', 1500), pipe('b', 'v', 'E', 1000)], pumps: [], valves: [{ id: 'V', from: 'n', to: 'v', diameter: 2.4, k0: 5, opening: 1 }], event: { kind: 'none' as const, targets: [], start: 1 } }, s = solveSteady(n0);
+  const still = runTransient(n0); t('and it stays still, with the water standing below the inlet', Math.max(...['n', 'v', 'E'].map((k) => still.nodeMax[k] - still.nodeMin[k])) < 0.01, `${(still.nodeMax.E - still.nodeMin.E).toFixed(3)} m`);
   t('a line in which nothing can flow has a steady state', s.converged && Math.abs(s.flows.get('a')!) < 1e-6, `${s.iterations} steps`);
 }
 { // a controlled valve that is nearly shut does not hunt with the line: a change in the tenth digit must not change the answer

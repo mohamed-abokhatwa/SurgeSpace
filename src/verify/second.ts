@@ -181,7 +181,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
       const last = n.topInlet !== undefined && n.topInlet >= (n.head ?? n.elev) ? live.filter((p) => p.from === n.id || p.to === n.id) : [];
       if (last.length) { // filled from the top: the end is open to the air, which follows the water back down the pipe
         if (last.length !== 1) return; const p = last[0], other = nodes[at.get(p.to === n.id ? p.from : p.to)!], A = PI4 * p.diameter ** 2, way = byX([[0, n.topInlet!], ...(p.profile ?? []).filter((v) => v.s > 0 && v.s < p.length).map((v) => [p.to === n.id ? p.length - v.s : v.s, v.z] as [number, number]), [p.length, other.elev]]);
-        let air = 0, h = n.topInlet!; s.head = () => h; s.after = () => { air = Math.max(0, air - s.q0 * dt); h = Math.min(n.topInlet!, line(way, Math.min(air / A, p.length))); }; return;
+        const h0 = Math.min(st.heads.get(n.id)!, n.topInlet!); let air = 0; if (h0 < n.topInlet! - 1e-6) { let a = 0; while (a < p.length && line(way, a) > h0) a += p.length / 2000; air = Math.min(a, p.length) * A; } let h = h0; s.head = () => h; s.after = () => { air = Math.max(0, air - s.q0 * dt); h = Math.min(n.topInlet!, line(way, Math.min(air / A, p.length))); }; return;
       }
       if (n.headSchedule) moving.push((t) => { const h = H0[i] + sched(n, t); s.head = () => h; });
       else if (n.surface && n.surface.diameter > 0) { const A = PI4 * n.surface.diameter ** 2; let h = H0[i]; const come = n.surface.inflow ?? 0, lo = Math.min(n.surface.bottom, h), hi = Math.max(n.surface.top, h); s.head = () => h; s.after = () => { h = Math.min(hi, Math.max(lo, h + ((s.q0 + come) * dt) / A)); }; }
