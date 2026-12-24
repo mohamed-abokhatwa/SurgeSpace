@@ -1,7 +1,7 @@
 // Air vessels in a network: sized on each side of the pumps, trimmed, and placed inside the network on low ground; the
 // design checked at every moment of the demands.
 import { fitter } from '../src/app/autopilot/vesselFit';
-import { momentRuns, studyBase, studyFinish, studyBranch, studyBranches, flagGoverning } from '../src/app/autopilot/protect';
+import { momentRuns, studyBase, studyFinish, studyBranch, studyBranches, flagGoverning, aimOf } from '../src/app/autopilot/protect';
 import { scenarioNet, standardScenarios, summarise } from '../src/app/autopilot/scenarios';
 import { runSettled } from '../src/engine/transient';
 import { defaultSettings, type Network } from '../src/engine/types';
@@ -27,7 +27,7 @@ t('it holds the limit, and is not larger than it has to be', !!one && min(one) >
 const high = { ...net, nodes: net.nodes.map((n) => (n.id === 'c' ? { ...n, elev: 116, airValve: undefined } : n)) }, heard: string[] = [];
 t('a high point above the source is not promised a cure by volume', fitter(high, sc, gov, (m) => heard.push(m)).atPumps() === null, heard.at(-1));
 const many = f.spread(one, (vs) => vs.reduce((s, v) => s + 30000 + 9000 * v.V ** 0.8, 0));
-t('a vessel inside the network, when proposed, stands on low ground and the design holds', !many || (min(many) >= -0.95 && many.every((v) => v.node !== 'c')), many ?? 'none is cheaper');
+t('vessels inside the network, when proposed, stand on low ground and the designs hold', many.every((m) => min(m) >= -0.95 && m.every((v) => v.node !== 'c')), many);
 t('the study offers the vessel branch for a network that falls too low', studyBranches(net, sc, base).includes('vessel'));
 const opts = studyBranch(net, sc, base, 'vessel');
 t('and the design passes every case', opts.some((o) => o.id === 'vessel' && o.pass), opts.map((o) => [o.name, o.pass]));
@@ -37,6 +37,18 @@ const st = studyFinish(net, sc, base, [of('slim', 0.24, 100), of('roomy', 1, 101
 t('the recommended design has a reserve; the cheaper one says that it has none', st.best?.id === 'roomy' && !!st.robustness?.pass && st.best.reserve === undefined && slim.pass && slim.reserve! < -0.95 && st.options[0].id === 'roomy', st.options.map((o) => [o.name, o.pass, o.reserve]));
 const alone = studyFinish(net, sc, base, [of('slim', 0.24, 100)]);
 t('alone, it is enlarged until it has one', !!alone.robustness?.pass && alone.best!.net.nodes.find((n) => n.id === 'h')!.vessel!.volume > 0.24, alone.best?.items[0].qty);
+// the margin chosen by the engineer above the limit
+const withM = (pressureMargin?: number): Network => ({ ...net, settings: { ...net.settings, minPressure: -3, pressureMargin } }), b3 = studyBase(withM(), sc);
+t('without a margin the −3 m limit needs nothing here', studyBranches(withM(), sc, b3).length === 0 && studyFinish(withM(), sc, b3, []).best?.id === 'none', b3.map((b) => +b.minP.toFixed(2)));
+t('a margin is part of what the design is made for', aimOf(withM(1.5)).target === -1.5 && studyBranches(withM(1.5), sc, b3).includes('vessel'));
+const m15 = studyBranch(withM(1.5), sc, b3, 'vessel').find((o) => o.id === 'vessel')!;
+t('the vessel keeps the margin, and is judged against the limit itself', m15.pass && Math.min(...m15.results.map((r) => r.minP)) >= -1.5 && m15.net.settings.minPressure === -3 && m15.net.settings.pressureMargin === 1.5, [m15.items.map((i) => i.qty), m15.margin]);
+const a9 = aimOf(withM(15));
+t('a margin the line itself does not have is held to what it has', !!a9.capped && a9.target < a9.capped.p && a9.target > -3, a9);
+const weak = { ...of('weak', 0.3, 100), pass: false, short: true }, less = { ...of('less', 0.24, 50), pass: false, short: true };
+weak.margin = 2.5; less.margin = 2.1;
+const far = studyFinish(withM(15), sc, b3, [less, weak]);
+t('when no design keeps the margin, the one with the most is proposed', far.best?.id === 'weak' && far.aim!.target === a9.target, [far.best?.id, far.best?.margin, far.aim]);
 const other = { ...net, nodes: net.nodes.map((n) => (n.id === 'c' ? { ...n, demand: 0.05 } : n)) };
 const project = { ...net, cases: [{ id: 'moment-0', name: 'Zone 1', model: net }, { id: 'moment-1', name: 'Zone 2', model: other }], activeCase: 'moment-0' } as unknown as Network;
 const mr = momentRuns(opts[0].net, project);

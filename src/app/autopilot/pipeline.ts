@@ -184,7 +184,7 @@ export function triageGaps(gaps: Gap[]): { questions: Question[]; assume: Gap[] 
 const now = () => Date.now();
 
 /** Run the whole study. `onUpdate` receives every change of state (for the screen). */
-export async function runAutopilot(input: { name: string; narrative: string; docs: IntakeDoc[]; rates?: Partial<Rates>; minPressure?: number }, deps: AutopilotDeps, onUpdate: (s: AutopilotState) => void): Promise<AutopilotState> {
+export async function runAutopilot(input: { name: string; narrative: string; docs: IntakeDoc[]; rates?: Partial<Rates>; minPressure?: number; pressureMargin?: number }, deps: AutopilotDeps, onUpdate: (s: AutopilotState) => void): Promise<AutopilotState> {
   let S: AutopilotState = { stage: 'brief', name: input.name, narrative: input.narrative, docs: input.docs, evidence: [], gaps: [], summaries: {}, questions: [], answers: {}, assumptions: [], log: [] };
   const set = (p: Partial<AutopilotState>) => { S = { ...S, ...p }; onUpdate(S); };
   const log = (text: string, kind: LogLine['kind'] = 'do') => set({ log: [...S.log, { t: now(), stage: S.stage, text, kind }] });
@@ -312,9 +312,10 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       verify = await verifyNetwork(net);
     }
     // the lowest pressure allowed belongs to the project: set by the engineer, else written in the description, else recommended
-    const limit = input.minPressure ?? brief.minPressure ?? RECOMMENDED_MIN_PRESSURE; net = { ...net, settings: { ...net.settings, minPressure: limit } };
+    const limit = input.minPressure ?? brief.minPressure ?? RECOMMENDED_MIN_PRESSURE; net = { ...net, settings: { ...net.settings, minPressure: limit, ...(input.pressureMargin ? { pressureMargin: input.pressureMargin } : {}) } };
     if (input.minPressure === undefined && brief.minPressure === undefined) S.assumptions.push({ what: 'Lowest pressure allowed', value: `${limit} m`, why: 'The recommended value; it decides the size of the protection. Change it before starting, or in Run Setup.', confidence: 'medium' });
     else log(`Lowest pressure allowed: ${limit} m (${input.minPressure !== undefined ? 'set by you' : 'from the description'}).`, 'decide');
+    if (input.pressureMargin) log(`Margin above it: ${input.pressureMargin} m (set by you).`, 'decide');
     // surveyed levels are heights above the sea: the air is thinner up there, and the water boils sooner
     const site = siteLevel(net); if (net.settings.siteElevation === undefined && site) { net = { ...net, settings: { ...net.settings, siteElevation: site } }; S.assumptions.push({ what: 'Site level', value: `${site} m above sea level`, why: `Taken from the pipe levels; it sets the atmospheric pressure (${barometricHead(site).toFixed(2)} m instead of 10.33 m).`, confidence: 'high' }); }
     set({ assumptions: [...S.assumptions] });

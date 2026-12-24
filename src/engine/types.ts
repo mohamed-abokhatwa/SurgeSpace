@@ -610,6 +610,8 @@ export interface Settings {
   emitterExp?: number;
   /** Minimum allowed pressure head, m (checks). */
   minPressure: number;
+  /** Margin the engineer wants above `minPressure` when protection is designed, m (default 0: the cheapest that holds). */
+  pressureMargin?: number;
   /** Liquid (default water at 20 °C). */
   fluid?: FluidSpec;
   /** Site elevation above sea level, m (sets the atmospheric pressure). Default 0. */

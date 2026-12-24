@@ -1,6 +1,6 @@
 // Dialogs: Run Setup, Units, Catalogues (materials, liquids, wave speed calculator), Model Health Check,
 // Project details, Element Defaults and Help.
-import { LimitField } from './LimitField';
+import { LimitField, MarginField } from './LimitField';
 import { AccuracyTable, RunLength } from './AccuracyTable';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Network, Settings } from '../engine/types';
@@ -111,6 +111,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
           <>
             <div className="grid2">
               <LimitField value={s.minPressure} onChange={(v) => set({ minPressure: v })} />
+              <MarginField value={s.pressureMargin} limit={s.minPressure} onChange={(v) => set({ pressureMargin: v || undefined })} />
               <QNum label="Highest allowed pressure (blank = pipe class)" q="pressureHead" value={s.maxPressure} placeholder="pipe class" onChange={(v) => set({ maxPressure: v })} />
             </div>
             <p className="hint">Kept in this project and used by the checks, the map colours, the automatic sizing and the report. −3 m is recommended; use 0 m where no negative pressure is accepted.</p>

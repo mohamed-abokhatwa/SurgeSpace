@@ -44,12 +44,18 @@ export function fitter(net0: Network, scenarios: Scenario[], gov: Scenario, say:
     for (let k = 0, j = hi - 2; k < 2 && j >= 0; k++, j--) if (pass(j)) { const more = vs.map((v, i) => (i === which ? { ...v, V: +(sizes[j] * 1.1).toFixed(2) } : v)); if (okSide(look(more), vs[which].side, more)) hi = j; else break; }
     return at(hi);
   };
+  /** Vessels for the suction side of the stations that have none. */
+  const sucks = (vs: FitVessel[]): FitVessel[] => heads.map(([suc]) => suc).filter((suc) => net.nodes.find((n) => n.id === suc)?.kind === 'junction' && !vs.some((v) => v.node === suc)).map((node) => ({ node, V: 10, side: 'suction' as const, gas: 1 / 3 }));
   /** Make each vessel as small as every case allows, the dearest first; or larger where another case still fails. */
   const settle = (vs0: FitVessel[]): FitVessel[] | null => {
     let vs = vs0; const cases = [gov, ...scenarios.filter((s) => s.id !== gov.id)], bad = (t: FitVessel[]) => { for (const sc of cases) { const r = look(t, sc); for (const s of ['delivery', 'suction'] as const) if (!okSide(r, s, t)) return { sc, side: s, r }; } return null; };
     for (let k = 0; ; k++) {
       const b = bad(vs); if (!b) break;
-      const mine = vs.map((v, i) => ({ v, i })).filter((x) => x.v.side === b.side).sort((x, y) => x.v.V - y.v.V)[0]; if (!mine || k >= 6 || mine.v.V >= 500) return null;
+      const mine = vs.map((v, i) => ({ v, i })).filter((x) => x.v.side === b.side).sort((x, y) => x.v.V - y.v.V)[0];
+      if (!mine && b.side === 'suction' && k < 6) { // the delivery side is held; the suction main now needs its own vessel
+        const add = sucks(vs); if (!add.length) return null; say(`"${b.sc.name}" falls to ${b.r.suction.min.toFixed(1)} m on the suction main: a vessel of 5 m³ at ${add.map((v) => v.node).join(' and ')}.`); vs = [...vs, ...add.map((v) => ({ ...v, V: 5 }))]; continue;
+      }
+      if (!mine || k >= 6 || mine.v.V >= 500) return null;
       const up = VESSEL_SIZES[VESSEL_SIZES.indexOf(mine.v.V) + 1]; say(`"${b.sc.name}" still falls to ${b.r[b.side].min.toFixed(1)} m on the ${b.side} side: ${mine.v.node} to ${up} m³.`); vs = vs.map((v, i) => (i === mine.i ? { ...v, V: up } : v));
     }
     for (const i of vs.map((v, k) => ({ k, V: v.V })).sort((a, b) => b.V - a.V).map((x) => x.k)) for (;;) {
@@ -82,23 +88,34 @@ export function fitter(net0: Network, scenarios: Scenario[], gov: Scenario, say:
     // both sides of the pumps act on each other (a starved suction main also starves the network), so they are sized together
     let vs: FitVessel[] = heads.map(([, dis]) => ({ node: dis, V: 20, side: 'delivery' as const, gas: 1 / 3 }));
     const first = look(vs);
-    if (!okSide(first, 'suction', vs)) for (const [suc] of heads) if (net.nodes.find((n) => n.id === suc)?.kind === 'junction' && !vs.some((v) => v.node === suc)) vs.push({ node: suc, V: 10, side: 'suction', gas: 1 / 3 });
+    if (!okSide(first, 'suction', vs)) vs.push(...sucks(vs));
     for (let k = 0; k < vs.length; k++) { const a = smallest(vs, k); if (!a) return null; vs = a; }
     const done = settle(vs); return done && lasts(done) ? done : null;
   };
-  /** A smaller vessel at the pumps and others in the network, near what is still too low. `cost` compares the designs. */
-  const spread = (single: FitVessel[] | null, cost: (vs: FitVessel[]) => number): FitVessel[] | null => {
-    const main = single?.find((v) => v.side === 'delivery'), rest = single?.filter((v) => v !== main) ?? [], V1 = main?.V ?? 60, node = main?.node ?? heads[0]?.[1]; if (!node) return null;
-    let vs: FitVessel[] = [{ node, V: near(V1 * 0.4), side: 'delivery', gas: 1 / 3 }, ...rest]; const open = sites(node, 9), V = near(Math.max(2, V1 * 0.2));
+  /** A smaller vessel at the pumps and others in the network, near what is still too low; then the same volume in one vessel
+   *  more, up to four on the delivery side, as long as that pays. `cost` compares the designs. */
+  const spread = (single: FitVessel[] | null, cost: (vs: FitVessel[]) => number): FitVessel[][] => {
+    const main = single?.find((v) => v.side === 'delivery'), rest = single?.filter((v) => v !== main) ?? [], V1 = main?.V ?? 60, node = main?.node ?? heads[0]?.[1]; if (!node) return [];
+    let vs: FitVessel[] = [{ node, V: near(V1 * 0.4), side: 'delivery', gas: 1 / 3 }, ...rest]; const open = sites(node, 9), V = near(Math.max(2, V1 * 0.2)); let order = open;
+    const compare = (at: string[], vs: FitVessel[], V: number) => at.filter((n) => !vs.some((v) => v.node === n)).map((n) => { const t = [...vs, { node: n, V, side: 'delivery' as const, gas: 1 / 3 }], r = look(t).delivery; say(`A vessel of ${V} m³ at ${n}: lowest pressure ${r.min.toFixed(1)} m, ${r.short.toFixed(0)} m² still short.`); return { n, t, r }; }).sort((a, b) => a.r.short - b.r.short || b.r.min - a.r.min);
     for (let k = 0; k < 3 && !okSide(look(vs), 'delivery', vs); k++) {
-      const now = look(vs).delivery.short, tests = open.filter((n) => !vs.some((v) => v.node === n)).map((n) => { const t = [...vs, { node: n, V, side: 'delivery' as const, gas: 1 / 3 }], r = look(t).delivery; say(`A vessel of ${V} m³ at ${n}: lowest pressure ${r.min.toFixed(1)} m, ${r.short.toFixed(0)} m² still short.`); return { t, r }; }).sort((a, b) => a.r.short - b.r.short || b.r.min - a.r.min);
-      if (!tests.length || tests[0].r.short >= 0.98 * now) return null; // nothing inside the network helps
+      const now = look(vs).delivery.short, tests = compare(open, vs, V);
+      if (!tests.length || tests[0].r.short >= 0.98 * now) return []; // nothing inside the network helps
+      if (!k) order = tests.map((t) => t.n);
       vs = tests[0].t;
       // nearly there: let the new vessel grow before another site is opened
       if (!okSide(look(vs), 'delivery', vs)) { const g = vs.map((v, i) => (i === vs.length - 1 ? { ...v, V: near(V * 2) } : v)); if (okSide(look(g), 'delivery', g)) vs = g; }
     }
-    if (!okSide(look(vs), 'delivery', vs)) return null;
-    const s = settle(vs); return s && (!main || cost(s) < 1.6 * cost(single!)) && lasts(s) ? s : null;
+    if (!okSide(look(vs), 'delivery', vs)) return [];
+    const out: FitVessel[][] = [], s = settle(vs); if (!s || (main && cost(s) >= 1.6 * cost(single!)) || !lasts(s)) return out;
+    out.push(s);
+    for (let cur = s; ;) {
+      const del = cur.filter((v) => v.side === 'delivery'), n = del.length, sum = del.reduce((q, v) => q + v.V, 0); if (n < 2 || n > 3 || sum < 4 * n) break;
+      const less = cur.map((v) => (v.side === 'delivery' ? { ...v, V: near((v.V * n) / (n + 1)) } : v)), t = compare(order.slice(0, 4), less, near(sum / (n + 1)))[0]; if (!t) break;
+      const next = settle(t.t); if (!next || cost(next) > 1.1 * cost(cur) || !lasts(next)) break;
+      say(`${n + 1} vessels in the network: ${next.map((v) => `${v.V} m³ at ${v.node}`).join(', ')}.`); out.push(next); cur = next;
+    }
+    return out;
   };
   return { put, atPumps, spread, runs: () => runs };
 }

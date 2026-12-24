@@ -1366,6 +1366,8 @@ details.pgroup > summary:hover { color: var(--select); }
 /* ── project limit and dipping-tube tank ── */
 .limit-f { margin: 10px 0 12px; } .limit-f .kd-f { max-width: 260px; } .limit-c { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .chip-btn.on { border-color: var(--select); color: var(--select); background: var(--select-soft); }
+  .limit-n { margin: 7px 0 0; font-size: 12px; color: var(--muted); }
+.limit-2 { display: flex; flex-wrap: wrap; gap: 0 36px; } .limit-2 .limit-f { min-width: 280px; }
 .limit-w { margin: 7px 0 0; font-size: 12px; color: var(--warn-text, #92600a); }
 .ap-left { display: flex; flex-direction: column; gap: 14px; } .ap-limit { display: flex; flex-direction: column; padding: 14px; } .ap-limit .limit-f { margin-top: 0; }
 .dip { display: flex; flex-direction: column; gap: 9px; }

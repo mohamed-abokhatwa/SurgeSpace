@@ -12,7 +12,7 @@ import { DIP_SIZES, dippingTank, resizeDip, searchDip, tryTanks } from '../dipTa
 import type { ClosingResult } from '../closing';
 import { resolveCases } from '../cases';
 import { deviceDefaults } from '../elements';
-import { summarise, margin, pumpStations, runScenarios, scenarioNet, type Scenario, type ScenarioResult } from './scenarios';
+import { summarise, margin, pumpStations, runScenarios, scenarioNet, steadyLowest, type Scenario, type ScenarioResult } from './scenarios';
 
 export { DEFAULT_RATES, type Rates } from './rates';
 import { drainsAfterStop, drainText } from '../../engine/drain';
@@ -33,11 +33,15 @@ export interface ProtectionOption {
   results: ScenarioResult[];
   pass: boolean;
   margin: number;
+  /** Holds the limit of the project, but not the margin asked for above it. */
+  short?: boolean;
   /** Passes with the inputs as given, but not with the uncertain ones: how low it then falls, m. */
   reserve?: number;
 }
 export interface ProtectionStudy {
   base: ScenarioResult[];
+  /** What the designs were made for. */
+  aim?: Aim;
   options: ProtectionOption[];
   best: ProtectionOption | null;
   /** The uncertainty check of the recommended option on its governing case. */
@@ -81,10 +85,22 @@ export function flagGoverning(scenarios: Scenario[], base: ScenarioResult[]): Sc
 const governing = (all: Scenario[], base: ScenarioResult[], scenarios = flagGoverning(all, base)) => scenarios.find((s) => s.governing) ?? scenarios[base.findIndex((r) => !r.pass)] ?? scenarios[0];
 
 /** Run every case on a protected model, with the option's own operations where it changes them. */
-function evaluate(net: Network, scenarios: Scenario[], events: Record<string, TransientEvent[]> | undefined, keep: string) {
-  const results = runScenarios(net, withEvents(scenarios, events), undefined, keep);
-  return { results, pass: results.every((r) => r.pass), margin: margin(net, results) };
+function evaluate(net: Network, scenarios: Scenario[], events: Record<string, TransientEvent[]> | undefined, keep: string, aim: Aim) {
+  const m = { ...net, settings: { ...net.settings, minPressure: aim.limit } }, results = runScenarios(m, withEvents(scenarios, events), undefined, keep), holds = results.every((r) => r.pass), pass = holds && lowest(results) >= aim.target;
+  return { results, pass, short: holds && !pass ? true : undefined, margin: margin(m, results) };
 }
+
+/** What a design is made for: the limit of the project and, above it, the margin chosen by the engineer. */
+export interface Aim { limit: number; target: number; /** The margin asked for is more than the line itself has before the event: held to this point. */ capped?: { at: string; p: number } }
+const lowest = (rs: ScenarioResult[]) => Math.min(...rs.map((r) => r.minP));
+export function aimOf(net: Network): Aim {
+  const limit = net.settings.minPressure, m = Math.max(0, net.settings.pressureMargin ?? 0); if (!m) return { limit, target: limit };
+  const low = steadyLowest(net), room = Math.max(limit, low.p - 0.3); // next to an open tank the pressure is near zero before anything happens
+  return room < limit + m ? { limit, target: room, capped: { at: low.at, p: low.p } } : { limit, target: limit + m };
+}
+/** The model the sizing works on: the margin counts as part of the limit there. */
+const aimed = (n: Network, aim: Aim): Network => ({ ...n, settings: { ...n.settings, minPressure: aim.target } });
+const enough = (base: ScenarioResult[], aim: Aim) => base.every((r) => r.pass) && lowest(base) >= aim.target;
 
 export type Branch = 'dipTube' | 'proposed' | 'fewValves' | 'airValves' | 'vessel' | 'inertia' | 'feedTank' | 'slower';
 export interface StudyOptions { rates?: Partial<Rates>; onProgress?: (msg: string) => void; onOption?: (o: ProtectionOption) => void }
@@ -104,6 +120,8 @@ export function designProtection(net: Network, scenarios: Scenario[], o: StudyOp
 export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions = {}): ScenarioResult[] {
   o.onProgress?.(`Running ${scenarios.length} cases without new protection…`);
   for (const d of drainsAfterStop(net)) o.onProgress?.(`${drainText(d)} An air vessel, however large, would only delay this, so tanks and valves that let air in are compared.`);
+  const aim = aimOf(net); if (aim.target > aim.limit) o.onProgress?.(`Designing for ${aim.target.toFixed(1)} m: the limit of ${aim.limit.toFixed(1)} m and a margin of ${(aim.target - aim.limit).toFixed(1)} m.`);
+  if (aim.capped) o.onProgress?.(`The margin asked for is more than the line has before the event (${aim.capped.p.toFixed(1)} m at ${aim.capped.at}), so it is held to ${(aim.target - aim.limit).toFixed(1)} m.`);
   const gov = scenarios.find((s) => s.governing) ?? scenarios[0];
   const base = runScenarios(screen(net), scenarios, undefined, gov?.id);
   // another case governs: keep its envelope instead
@@ -114,8 +132,8 @@ export function studyBase(net: Network, scenarios: Scenario[], o: StudyOptions =
 
 /** The kinds of protection worth trying for these results. */
 export function studyBranches(net: Network, scenarios: Scenario[], base: ScenarioResult[]): Branch[] {
-  if (base.every((r) => r.pass)) return [];
-  const low = base.some((r) => r.minP < net.settings.minPressure || r.cavity > 1e-4), pumped = pumpStations(net).some((s) => s.running.length);
+  const aim = aimOf(net); if (enough(base, aim)) return [];
+  const low = base.some((r) => r.minP < aim.target || r.cavity > 1e-4), pumped = pumpStations(net).some((s) => s.running.length);
   const network = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
   // a line that empties by gravity would draw on a closed vessel for ever: only a tank that lets air in ends well there
   const drains = drainsAfterStop(net).length > 0;
@@ -188,17 +206,17 @@ export function motorInertia(kW: number, rpm: number): number {
 
 /** One kind of protection: every design of that kind, each tested against every case. */
 export function studyBranch(net0: Network, scenarios: Scenario[], base: ScenarioResult[], branch: Branch, o: StudyOptions = {}): ProtectionOption[] {
-  const net = screen(net0);
+  const aim = aimOf(net0), net = aimed(screen(net0), aim);
   const rates = { ...DEFAULT_RATES, ...o.rates };
   const say = (m: string) => o.onProgress?.(m);
   const options: ProtectionOption[] = [];
   const own = (m: Network): Network => ({ ...m, settings: net0.settings });
   const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>, done?: ReturnType<typeof evaluate>) => {
     if (!done) say(`Testing "${name}" against every case…`);
-    const ev = done ?? evaluate(pnet, scenarios, events, gov.id);
+    const ev = done ?? evaluate(pnet, scenarios, events, gov.id, aim);
     const opt = { id, name, description, net: own(pnet), events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     options.push(opt); o.onOption?.(opt);
-    say(`${name}: ${ev.pass ? 'passes every case' : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
+    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
   const gov = governing(scenarios, base);
   const govNet = scenarioNet(net, gov);
@@ -303,7 +321,7 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     let last = -Infinity, done: ReturnType<typeof evaluate> | undefined;
     // grow the vessels together until every case passes (other cases can need more than the governing one)
     for (let k = 0; k < 3; k++) {
-      const ev = evaluate(pnet, scenarios, undefined, gov.id);
+      const ev = evaluate(pnet, scenarios, undefined, gov.id, aim);
       if (ev.pass) { done = ev; break; }
       if (ev.margin <= last + 0.01) { done = ev; say(`${label}: a larger vessel does not help further.`); break; }
       last = ev.margin;
@@ -321,8 +339,10 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
     if (one) push('vessel', 'Air vessel at the pumps', `A hydropneumatic vessel at each pump station discharge feeds the network when the pumps stop${one.some((v) => v.side === 'suction') ? '; the suction main, which surges on its own side of the pumps, has its own vessel' : ''}.`, f.put(net, one), fitItems(one));
     else say('No vessel at the pumps alone is enough: the pressure falls where it cannot reach in time.');
     say('Looking for places inside the network where smaller vessels do the same…');
-    const many = f.spread(one, (vs) => vs.reduce((c, v) => c + vesselCost(rates, v.V), 0)), inside = many?.filter((v) => v.side === 'delivery') ?? [];
-    if (many && inside.length > stations.length) push('vessels', `${many.length} air vessels, ${inside.length - stations.length} of them inside the network`, `A smaller vessel at the pumps and ${inside.length - stations.length > 1 ? 'others' : 'another'} near the places where the pressure falls. More sites to build, power and maintain.`, f.put(net, many), fitItems(many));
+    for (const many of f.spread(one, (vs) => vs.reduce((c, v) => c + vesselCost(rates, v.V), 0))) {
+      const inside = many.filter((v) => v.side === 'delivery').length - stations.length, suc = many.some((v) => v.side === 'suction');
+      if (inside > 0) push(`vessels-${inside}`, `${many.length} air vessels, ${inside} of them inside the network`, `A smaller vessel at the pumps and ${inside > 1 ? 'others' : 'another'} near the places where the pressure falls${suc ? '; the suction main has its own vessel' : ''}. More sites to build, power and maintain.`, f.put(net, many), fitItems(many));
+    }
   } else if (stations.length && (branch === 'vessel' || branch === 'airValves')) {
     const v = branch === 'vessel' ? vesselOn(net, 'Air vessel', false) : null;
     if (v) push('vessel', 'Air vessel at the pumps', v.items.length > stations.length ? 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop; the suction main, which surges on its own side of the pumps, has its own vessel.' : 'A hydropneumatic vessel at each pump station discharge feeds the main when the pumps stop.', v.pnet, v.items, undefined, v.done);
@@ -393,23 +413,23 @@ export function studyBranch(net0: Network, scenarios: Scenario[], base: Scenario
 /** Combine what does not pass alone, rank, confirm the recommended design at full accuracy, and check it against
  *  uncertain inputs. */
 export function studyFinish(net0: Network, scenarios: Scenario[], base: ScenarioResult[], tried: ProtectionOption[], o: StudyOptions = {}): ProtectionStudy {
-  const net = screen(net0), rates = { ...DEFAULT_RATES, ...o.rates }, log: string[] = [];
+  let aim = aimOf(net0); const net = aimed(screen(net0), aim), rates = { ...DEFAULT_RATES, ...o.rates }, log: string[] = [];
   const say = (m: string) => { log.push(m); o.onProgress?.(m); };
   const options = [...tried];
-  if (base.every((r) => r.pass)) {
+  if (enough(base, aim)) {
     say('Every case passes as the model stands: no further protection is needed.');
     const none: ProtectionOption = { id: 'none', name: 'No further protection', description: 'Every case passes with the model as it is.', net: net0, items: [], cost: 0, results: base, pass: true, margin: margin(net0, base) };
-    return { base, options: [none], best: none, log };
+    return { base, aim, options: [none], best: none, log };
   }
   const gov = governing(scenarios, base);
   const highFails = base.some((r) => r.maxRatio > 1);
   const stations = pumpStations(net).filter((s) => s.running.length);
   const push = (id: string, name: string, description: string, pnet: Network, items: CostItem[], events?: Record<string, TransientEvent[]>) => {
     say(`Testing "${name}" against every case…`);
-    const ev = evaluate(screen(pnet), scenarios, events, gov.id);
+    const ev = evaluate(screen(pnet), scenarios, events, gov.id, aim);
     const opt = { id, name, description, net: { ...pnet, settings: net0.settings }, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     options.push(opt); o.onOption?.(opt);
-    say(`${name}: ${ev.pass ? 'passes every case' : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
+    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
   };
 
   // 5b · nothing passes on its own: the best vessel option with flywheels (the vessel protects the main, the extra
@@ -448,21 +468,25 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     if (u.items.length) push(from ? `${from.id}+class` : 'class', from ? `${from.name} and stronger pipe` : 'Stronger pipe (higher class)', 'Pipes whose highest pressure exceeds their class move to the next standard class (with 10 % margin).', u.m, [...(from?.items ?? []), ...u.items], from?.events);
   }
 
+  // no design keeps the margin asked for: the ones that hold the limit are compared instead, the largest margin first
+  const missed = aim.target > aim.limit && !options.some((x) => x.pass) && options.some((x) => x.short);
+  if (missed) { say(`No design keeps a margin of ${(aim.target - aim.limit).toFixed(1)} m: the one that keeps the most is proposed.`); aim = { ...aim, target: aim.limit }; for (const x of options) if (x.short) x.pass = true; }
+
   // rank: passing options by cost (within 10 % the larger margin wins), then the rest by margin
-  const ranked = [...options].sort((a, b) => (a.pass !== b.pass ? (a.pass ? -1 : 1) : a.pass ? (Math.abs(a.cost - b.cost) <= 0.1 * Math.max(a.cost, b.cost, 1) ? b.margin - a.margin : a.cost - b.cost) : b.margin - a.margin));
+  const ranked = [...options].sort((a, b) => (a.pass !== b.pass ? (a.pass ? -1 : 1) : a.pass && !missed ? (Math.abs(a.cost - b.cost) <= 0.1 * Math.max(a.cost, b.cost, 1) ? b.margin - a.margin : a.cost - b.cost) : b.margin - a.margin));
   // the cheapest design is run again at the model's own accuracy; a vessel that just misses is enlarged a little
   let best: ProtectionOption | null = null;
   for (const c of ranked) {
     if (!c.pass) break;
     say(`Confirming ${c.name.toLowerCase()} at full accuracy…`);
-    let ev = evaluate(c.net, scenarios, c.events, gov.id);
+    let ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
     for (let k = 0; !ev.pass && k < 4 && c.items.some((it) => it.what.startsWith('Air vessel at ')); k++) {
       const at = new Set(c.items.filter((it) => it.what.startsWith('Air vessel at ')).map((it) => it.what.replace('Air vessel at ', '')));
       c.net = { ...c.net, nodes: c.net.nodes.map((x) => (at.has(x.id) && x.vessel ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.1, x.vessel.volume < 1 ? 0.01 : 0.1), gasVolume: round(x.vessel.gasVolume * 1.1, 0.01) } } : x)) };
       c.items = c.items.map((it) => { const v = c.net.nodes.find((x) => it.what === `Air vessel at ${x.id}`)?.vessel?.volume; return v ? { ...it, qty: `${+v.toFixed(1)} m³`, cost: vesselCost(rates, v) } : it; });
       c.cost = c.items.reduce((q, it) => q + it.cost, 0);
       const tk = c.net.nodes.find((x) => at.has(x.id) && x.vessel?.dipTube)?.vessel; if (tk) c.description = c.description.replace(/The tube \([\d.]+ m\)/, `The tube (${tk.dipTube!.length.toFixed(2)} m)`);
-      ev = evaluate(c.net, scenarios, c.events, gov.id);
+      ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
     }
     Object.assign(c, ev);
     if (c.pass) { best = c; break; }
@@ -476,7 +500,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     const tanksOf = (o: ProtectionOption) => new Set(o.items.filter((it) => /^(Dipping-tube tank|Air vessel) at /.test(it.what)).map((it) => it.what.replace(/^.* at /, '')));
     /** The same design with its tanks at another volume. */
     const resize = (o: ProtectionOption, V: (v: number, dip: boolean) => number): Network => { const at = tanksOf(o); return { ...o.net, nodes: o.net.nodes.map((x) => { if (!at.has(x.id) || !x.vessel) return x; const v = V(x.vessel.volume, !!x.vessel.dipTube); if (x.vessel.dipTube) return { ...x, vessel: resizeDip(o.net, x.id, x.vessel, v) }; return { ...x, vessel: { ...x.vessel, volume: v, gasVolume: round((x.vessel.gasVolume * v) / x.vessel.volume, 0.001) } }; }) }; };
-    const lim = net.settings.minPressure, coarse = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
+    const lim = aim.limit, coarse = net.pipes.length - net.nodes.length + 1 > 0 || net.pipes.length > 60;
     /** `quick` stops at the first input that breaks the design. Networks use the grid of the search (within 0.05 m of the fine one, a third of the time). */
     const check = (o: ProtectionOption, quick = false): NonNullable<ProtectionStudy['robustness']> => {
       const own = coarse ? { ...o.net, settings: { ...o.net.settings, maxAdjust: Math.max(o.net.settings.maxAdjust, 0.1), rigidTravel: Math.max(o.net.settings.rigidTravel ?? 0, 0.1) } } : o.net;
@@ -507,9 +531,9 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     interface Try { of: ProtectionOption; o: ProtectionOption; steps: number }
     const first = best, queue: Try[] = [{ of: best, o: best, steps: 0 }]; let opened = false, first0: ReturnType<typeof check> | null = null;
     for (let k = 0; k < 10 && queue.length; k++) {
-      queue.sort((a, b) => a.o.cost - b.o.cost); const t = queue.shift()!, r = check(t.o, sized(t.o)); first0 ??= r;
+      if (!missed) queue.sort((a, b) => a.o.cost - b.o.cost); const t = queue.shift()!, r = check(t.o, sized(t.o)); first0 ??= r;
       if (r.pass) {
-        if (t.o !== first) { Object.assign(t.o, evaluate(t.o.net, scenarios, t.o.events, gov.id)); if (!t.o.pass) continue; } // every case, at the model's own accuracy
+        if (t.o !== first) { Object.assign(t.o, evaluate(t.o.net, scenarios, t.o.events, gov.id, aim)); if (!t.o.pass) continue; } // every case, at the model's own accuracy
         delete t.of.reserve; if (t.o !== t.of) Object.assign(t.of, t.o); delete t.of.reserve;
         best = t.of; robustness = r; break;
       }
@@ -530,7 +554,7 @@ export function studyFinish(net0: Network, scenarios: Scenario[], base: Scenario
     say(robustness.pass ? 'It holds under the uncertain inputs.' : `Under the uncertain inputs the lowest pressure reaches ${robustness.minPressure.toFixed(1)} m and the highest ${Math.round(robustness.maxRatio * 100)} % of class: allow a margin.`);
     if (accuracy) say(`Half the time step changes the lowest pressure by ${(accuracy as { lowest: number }).lowest.toFixed(1)} m and the highest by ${(accuracy as { highest: number }).highest.toFixed(1)} m.`);
   } else say('No single option passes every case: the best compromise is listed first; a combination or a different layout is needed.');
-  return { base, options: ranked, best, robustness, accuracy, log };
+  return { base, aim: missed ? aimOf(net0) : aim, options: ranked, best, robustness, accuracy, log };
 }
 
 /** The recommended design set up for its governing case (with the option's own operation, e.g. a slower closure),

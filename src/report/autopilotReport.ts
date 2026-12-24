@@ -26,7 +26,7 @@ const AR: Record<string, string> = {
   'Assumption': 'الافتراض', 'Why': 'السبب', 'Confidence': 'الثقة', 'Check': 'الفحص', 'Result': 'النتيجة', 'Case': 'الحالة', 'Highest pressure (m)': 'أعلى ضغط (م)',
   'Lowest pressure (m)': 'أدنى ضغط (م)', 'Vapour cavity (L)': 'تجويف البخار (لتر)', 'Slams': 'الصدمات', 'Option': 'البديل', 'What it adds': 'ما يضيفه',
   'Cost': 'التكلفة', 'Passes every case': 'ينجح في كل الحالات', 'Margin': 'الهامش', 'Qty': 'الكمية', 'yes': 'نعم', 'no': 'لا', 'pass': 'ناجح', 'fail': 'راسب',
-  'Cases run': 'عدد الحالات', 'Failing without new protection': 'الحالات الراسبة بدون حماية', 'Recommended option': 'البديل الموصى به', 'Worst lowest pressure with it': 'أدنى ضغط معه',
+  'Margin above the limit': 'الهامش فوق الحد', 'asked for': 'المطلوب', 'Cases run': 'عدد الحالات', 'Failing without new protection': 'الحالات الراسبة بدون حماية', 'Recommended option': 'البديل الموصى به', 'Worst lowest pressure with it': 'أدنى ضغط معه',
   'Highest pressure with it (% of class)': 'أعلى ضغط معه (٪ من الفئة)', 'Documents compared with each other': 'مقارنة الوثائق ببعضها', 'Checks of the calculation': 'فحوص الحساب', 'Water balance closes in every case': 'ميزان المياه متطابق في كل حالة', 'Half the time step gives the same answer': 'نصف الخطوة الزمنية يعطي النتيجة نفسها', 'The design holds with uncertain inputs': 'التصميم صامد مع عدم يقين المدخلات', 'Uncertainty check': 'فحص عدم اليقين', 'holds': 'صامد', 'allow a margin': 'يلزم هامش إضافي',
   'No option passes every case on its own; the engineer must decide. The best compromise is listed first.': 'لا يوجد بديل ينجح في كل الحالات وحده؛ القرار للمهندس. أفضل حل وسط مذكور أولاً.',
   'Every case passes with the model as it is.': 'كل الحالات ناجحة بالنموذج كما هو.', 'No questions were needed.': 'لم تكن هناك حاجة لأسئلة.', 'No assumptions.': 'لا افتراضات.',
@@ -85,6 +85,7 @@ export function autopilotReport(S: AutopilotState, o: { version: string; detaile
     [T('Failing without new protection'), st.base.filter((r) => !r.pass).length],
     [T('Recommended option'), best ? esc(N(best.name)) : esc(T('No option passes every case on its own; the engineer must decide. The best compromise is listed first.'))],
     ...(best ? [[T('Indicative cost'), `${money(best.cost)} ${cur}`], [T('Worst lowest pressure with it'), `${f(worstAfter?.minP)} m (${esc(N(worstAfter?.name ?? ''))})`], [T('Highest pressure with it (% of class)'), `${Math.round((maxAfter ?? 0) * 100)} %`]] as (string | number)[][] : []),
+    ...(best && st.aim && (net?.settings.pressureMargin ?? 0) > 0 ? [[T('Margin above the limit'), `${f((worstAfter?.minP ?? 0) - st.aim.limit)} m (${T('asked for')}: ${f(net!.settings.pressureMargin!)} m)`]] as (string | number)[][] : []),
     ...(st.robustness ? [[T('Uncertainty check'), `${T(st.robustness.pass ? 'holds' : 'allow a margin')} (${f(st.robustness.minPressure)} m, ${Math.round(st.robustness.maxRatio * 100)} %)`]] : []),
   ]) : '';
 
