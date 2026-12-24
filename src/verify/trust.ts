@@ -93,7 +93,8 @@ export function verify(net: Network, r: TransientResult, budget = 240000): Trust
         const boil = r.envelopes.some((e) => e.cavMax.some((v) => v > 1e-5)), cav = boil || r.slams.length > 0, typical = gaps[gaps.length >> 1], dHi = Math.abs(hi[0] - hi[1]), dLo = Math.abs(lo[0] - lo[1]), key = Math.max(dHi, dLo);
         second = { highest: hi, lowest: lo, anywhere: worst, where, typical, dt, ms: b.ms };
         const s = `${m1(hi[0])} / ${m1(hi[1])}, ${m1(lo[0])} / ${m1(lo[1])}`;
-        if (key <= Math.max(1, (boil ? 0.03 : cav ? 0.05 : 0.02) * swing)) lines.unshift({ state: 'ok', text: 'A second, separately written calculation gives the same highest and lowest pressure', detail: s });
+        const one = Math.min(lo[0], lo[1]) < -9.3 && Math.max(lo[0], lo[1]) > -9; // the column breaks in one calculation and not in the other
+        if (!one && key <= Math.max(1, Math.min((boil ? 0.03 : cav ? 0.05 : 0.02) * swing, 0.04 * Math.abs(hi[1])))) lines.unshift({ state: 'ok', text: 'A second, separately written calculation gives the same highest and lowest pressure', detail: s });
         else lines.unshift({ state: 'check', text: boil ? 'The water column separates, and the pressure when it closes again is uncertain: the second calculation differs' : cav ? 'A valve closes with a slam, and the height of its pressure spike is uncertain: the second calculation differs' : 'The second calculation gives a different highest or lowest pressure', detail: s });
         if (worst > Math.max(3, (cav ? 0.2 : 0.06) * swing)) lines.push({ state: 'check', text: 'At one place the two calculations differ more', detail: where });
       }

@@ -231,7 +231,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   for (const p of net.pipes) if (p.checkValve) devRows.push([p.id, 'Check valve in pipe', `at ${p.from}; ${cvText(p.checkValve)}; K ${p.checkValve.kOpen ?? 1}`]);
 
   const opText = (ev: typeof net.event) => ev.turbineOp ? `Turbine load ${ev.turbineOp} of ${ev.targets.join(', ')} at ${ev.start} s, gate stroke ${ev.duration ?? 0} s.` : ev.kind === 'pumpTrip'
-    ? `${ev.pumpMode === 'start' ? 'Pump start' : ev.pumpMode === 'ramp' ? 'Controlled pump stop' : 'Pump trip (power failure)'} of ${ev.targets.join(', ') || '—'} at ${ev.start} s${ev.pumpMode && ev.pumpMode !== 'trip' ? `, ramp ${ev.duration ?? 0} s` : ''}.`
+    ? `${ev.pumpMode === 'start' ? 'Pump start' : ev.pumpMode === 'ramp' ? 'Controlled pump stop' : ev.pumpMode === 'speed' ? 'Speed law' : ev.pumpMode === 'torque' ? 'Torque law' : 'Pump trip (power failure)'} of ${ev.targets.join(', ') || '—'} at ${ev.start} s${ev.pumpMode && ev.pumpMode !== 'trip' ? `, ramp ${ev.duration ?? 0} s` : ''}.`
     : ev.kind === 'none' ? 'No event (steady state held).'
       : `Valve ${ev.kind === 'valveClose' ? 'closure' : 'opening'} of ${ev.targets.join(', ')} at ${ev.start} s: ${ev.curve ? `operating curve ${ev.curve.map(([a, b]) => `${a} s → ${b}`).join(', ')}` : `stroke ${ev.duration ?? 0} s to ${ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)}, law exponent ${ev.exponent ?? 1}`}.`;
   const evs = [net.event, ...(net.extraEvents ?? [])].filter((e) => e.kind !== 'none');
