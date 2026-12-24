@@ -1336,7 +1336,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     let was = speeds();
     const evEnd = (e: TransientEvent) => e.start + (e.kind === 'pumpTrip' && (e.pumpMode ?? 'trip') === 'trip' ? 0 : isValveEv(e) ? Math.max(strokeOfEv(e), ...(evCurves.get(e) ?? []).map((c) => c[0])) : (e.duration ?? 0) * (opt.strokeFactor ?? 1));
     watch = new SettleWatch({
-      opsEnd: Math.max(0, ...evs.filter((e) => e.kind !== 'none').map(evEnd)), travel: systemTravel(net, waveF), minPressure: st.minPressure, min: until.min, max: until.max, ms: until.ms,
+      opsEnd: Math.max(0, ...evs.filter((e) => e.kind !== 'none').map(evEnd)), travel: systemTravel(net, waveF), minPressure: st.minPressure, drains: drainsAfterStop(net).length > 0, min: until.min, max: until.max, ms: until.ms,
       spinning: () => { const s = speeds(), moved = s.some((x, k) => Math.abs(x - was[k]) > 0.02); was = s; return moved; },
       pipes: pipes.map((p) => ({ get H() { return p.H; }, hMax: p.env.hMax as Float64Array, hMin: p.env.hMin as Float64Array, z: p.z, cls: net.pipes.find((q) => q.id === p.env.id)?.pressureClass ?? 100 })),
       stores,

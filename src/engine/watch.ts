@@ -18,6 +18,8 @@ export interface WatchPlan {
   /** Wave travel time across the system (one way), s. */
   travel: number;
   minPressure: number;
+  /** The line empties by gravity after the stop. */
+  drains: boolean;
     spinning: () => boolean;
   pipes: WatchPipe[];
   stores: WatchStore[];
@@ -124,7 +126,8 @@ export class SettleWatch {
       const s = this.pk[i], V0 = s.V0, q = Math.max(s.q, this.lately(`q${i}`, t, s.q)), going = this.lately(`r${i}`, t, (s.V - V0) / W) * 0.5 * t > 0.02 * s.top; s.q = 0; s.V0 = s.V;
       // a line that empties by gravity draws in air for good, but only when nothing slows it: a column that slows down turns, and comes back
       const r = (s.V - V0) / W, turn = r < s.r ? (r * W) / (s.r - r) : Infinity; if (r > 0 && s.V >= 0.999 * s.top && t + turn > P.max) { if (!s.steady++) s.from = t - W; } else s.steady = 0; s.r = r;
-      const drains = s.steady >= 3 && t - s.from >= 0.35 * t; // for a third of the run at least: by gravity, or where a demand draws the water off
+      // for a third of the run at least: by gravity, or air where a demand draws the water off (never vapour: it closes hard)
+      const drains = s.steady >= 3 && t - s.from >= 0.35 * t && (P.drains || !k.vapour);
       if (s.V < (k.vapour ? 1e-6 : 1e-4) || q <= 0) { if (k.each) s.each = k.each().slice(); return; }
       let grows = s.V > V0 * 1.02, te = (s.V * W) / Math.max(V0 - s.V, 1e-12);
       if (k.each) { // the first of its voids to close
