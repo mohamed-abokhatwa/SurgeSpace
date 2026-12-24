@@ -319,7 +319,20 @@ export function studyBranch(given: Network, scenarios: Scenario[], base: Scenari
     if (!found.best) say(`No dipping-tube tank up to ${found.largest} m³ is enough on its own (the lowest pressure stays at ${pick.min.toFixed(1)} m, ${pick.at}).`);
     const dnet = put(V, pick.share), items = stations.map((s) => ({ what: `Dipping-tube tank at ${s.key.split('>')[1]}`, qty: `${V} m³`, cost: dipCost(rates, V) }));
     push('dipTube', 'Dipping-tube tank at the pumps', `A tank with the air it traps when filled as cushion, open to the air through a tube once the water falls: no compressor. The tube (${tubeOf(dnet).toFixed(2)} m) is as long as serves this line best: ${found.tried.length} combinations of volume and length were run.${drains ? ' On this line, which empties by gravity after a stop, it also lets the air in where it does no harm.' : ''}`, dnet, items);
-    if (!options[options.length - 1].pass) {
+    // the suction main surges on its own side of the pumps, out of reach of the tank: where it comes close to the limit, it gets a small vessel of its own
+    const fine = (m: Network): Network => ({ ...m, settings: { ...m.settings, maxAdjust: net0.settings.maxAdjust, minPressure: net.settings.minPressure + 0.5 } });
+    const trips = scenarios.filter((q) => q.events.some((e) => e.kind === 'pumpTrip')), bySuction = new Map<string, Scenario>(); for (const q of trips) for (const id of suctionFails(scenarioNet(fine(dnet), q), stations.map((st) => st.key.split('>')[0]))) if (!bySuction.has(id)) bySuction.set(id, q);
+    if (bySuction.size) {
+      let snet = dnet; const more: CostItem[] = [];
+      for (const [id, q] of bySuction) {
+        say(`The suction main at ${id} falls close to the limit in "${q.name}": sizing a small air vessel there…`);
+        const r = sizeVessel(scenarioNet(fine(snet), q), id, undefined, pipesOnSide(snet, id)); if (!r.ok) { say(`No vessel at ${id}: ${r.message}`); continue; }
+        snet = { ...snet, nodes: snet.nodes.map((x) => (x.id === id ? { ...x, vessel: { n: 1.2, kIn: 2.5, kOut: 0.5, gasInput: 'volume' as const, volume: r.volume, gasVolume: r.gasVolume, connDiameter: r.connDiameter || Math.max(0.1, Math.cbrt(r.volume) * 0.12) } } : x)) };
+        more.push({ what: `Air vessel at ${id}`, qty: `${+r.volume.toFixed(2)} m³`, cost: vesselCost(rates, r.volume) });
+      }
+      if (more.length) push('dipTube+suction', 'Dipping-tube tank at the pumps, small vessel on the suction', 'The tank protects the main; the suction main, which surges on its own side of the pumps, has a small vessel of its own.', snet, [...items, ...more]);
+    }
+    if (!options.some((x) => x.pass)) {
       const plan = planAirValves(dnet, isNetwork ? { minDiameter: 0.25 } : {}).filter((p) => !p.existing);
       if (plan.length) {
         const a = applyAirValvePlan(dnet, plan).net;
@@ -597,11 +610,12 @@ export function studyFinish(given: Network, scenarios: Scenario[], base: Scenari
       const tk = c.net.nodes.find((x) => at.has(x.id) && x.vessel?.dipTube)?.vessel; if (tk) c.description = c.description.replace(/The tube \([\d.]+ m\)/, `The tube (${tk.dipTube!.length.toFixed(2)} m)`);
       ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
     }
-    for (let k = 0; !ev.pass && k < 4 && c.id !== 'proposed' && c.items.some((it) => it.what.startsWith('Dipping-tube tank at ')) && ev.results.every((r) => r.pass || (r.maxRatio <= 1 && r.minP > aim.target - 1.5)); k++) {
+    let was = -Infinity;
+    for (let k = 0; !ev.pass && k < 4 && lowest(ev.results) > was + 0.05 && c.id !== 'proposed' && c.items.some((it) => it.what.startsWith('Dipping-tube tank at ')) && ev.results.every((r) => r.pass || (r.maxRatio <= 1 && r.minP > aim.target - 1.5)); k++) {
       const at = new Set(c.items.filter((it) => it.what.startsWith('Dipping-tube tank at ')).map((it) => it.what.replace('Dipping-tube tank at ', ''))), prev = c.net;
       c.net = { ...prev, nodes: prev.nodes.map((x) => (at.has(x.id) && x.vessel?.dipTube ? { ...x, vessel: resizeDip(prev, x.id, x.vessel, DIP_SIZES.find((v) => v > x.vessel!.volume + 1e-6) ?? round(x.vessel.volume * 1.25, 1)) } : x)) };
       c.items = c.items.map((it) => { const v = c.net.nodes.find((x) => it.what === `Dipping-tube tank at ${x.id}`)?.vessel?.volume; return v ? { ...it, qty: `${+v.toFixed(1)} m³`, cost: dipCost(rates, v) } : it; }); c.cost = c.items.reduce((q, it) => q + it.cost, 0);
-      say(`${c.name}: the size just misses at full accuracy; trying ${c.items.filter((it) => it.what.startsWith('Dipping-tube tank at ')).map((it) => it.qty).join(' and ')}…`); ev = evaluate(c.net, scenarios, c.events, gov.id, aim);
+      say(`${c.name}: the size just misses at full accuracy; trying ${c.items.filter((it) => it.what.startsWith('Dipping-tube tank at ')).map((it) => it.qty).join(' and ')}…`); was = lowest(ev.results); ev = evaluate(c.net, scenarios, c.events, gov.id, aim); // a larger tank that does not help is not the answer
     }
     Object.assign(c, ev);
     if (c.pass) { best = c; break; }

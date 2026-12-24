@@ -1588,7 +1588,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     elIn.fill(0);
     elements.forEach((e) => { if (e.Q !== 0) { elIn[e.i] -= e.Q; elIn[e.j] += e.Q; } });
     for (let i = 0; i < NN; i++) {
-      if (isRes[i]) { if (levels[i] || resSched[i]) { nodeMax[i] = Math.max(nodeMax[i], Hn[i]); nodeMin[i] = Math.min(nodeMin[i], Hn[i]); } continue; } // a tank whose level moves
+      if (isRes[i]) { if (levels[i] || resSched[i] || tops[i]?.at) { nodeMax[i] = Math.max(nodeMax[i], Hn[i]); nodeMin[i] = Math.min(nodeMin[i], Hn[i]); } continue; } // a tank whose level moves
       const H = Hn[i];
       const vs = vessels[i];
       if (vs) {
