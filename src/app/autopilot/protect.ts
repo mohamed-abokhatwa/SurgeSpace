@@ -6,7 +6,7 @@ import { verify } from '../../verify/trust';
 import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
 import { PIPE_CLASSES } from '../../engine/optimise';
 import { solveSteady } from '../../engine/steady';
-import { runSettled } from '../../engine/transient';
+import { runSettled, runTransient } from '../../engine/transient';
 import type { Network, TransientEvent } from '../../engine/types';
 import { applyAirValvePlan, planAirValves, testAirValvePlan, type AirValvePlanItem } from '../airValvePlan';
 import { DIP_SIZES, dippingTank, resizeDip, searchDip, tryTanks } from '../dipTank';
@@ -188,8 +188,9 @@ const flywheels = (net0: Network, m: Network, ids: Set<string>, f: number, rates
 });
 
 /** Pump suction nodes on a pipe where the pressure still fails in this case (ignoring a tank at the pumps). */
-function suctionFails(net: Network, nodes: string[]): string[] {
-  const r = runSettled(net, { envelopeOnly: true }, { maxRuntimeMs: 4000 });
+function suctionFails(net: Network, nodes: string[], first = 0): string[] {
+  // the suction answers at once: its first seconds, at the model's own time step, show what a coarse run rounds off
+  const r = first ? runTransient({ ...net, settings: { ...net.settings, duration: Math.min(net.settings.duration, first), runLength: 'fixed' } }, { envelopeOnly: true }) : runSettled(net, { envelopeOnly: true }, { maxRuntimeMs: 4000 });
   return [...new Set(nodes)].filter((id) => {
     const n = net.nodes.find((x) => x.id === id);
     if (!n || n.kind !== 'junction' || n.vessel) return false;
@@ -321,7 +322,7 @@ export function studyBranch(given: Network, scenarios: Scenario[], base: Scenari
     push('dipTube', 'Dipping-tube tank at the pumps', `A tank with the air it traps when filled as cushion, open to the air through a tube once the water falls: no compressor. The tube (${tubeOf(dnet).toFixed(2)} m) is as long as serves this line best: ${found.tried.length} combinations of volume and length were run.${drains ? ' On this line, which empties by gravity after a stop, it also lets the air in where it does no harm.' : ''}`, dnet, items);
     // the suction main surges on its own side of the pumps, out of reach of the tank: where it comes close to the limit, it gets a small vessel of its own
     const fine = (m: Network): Network => ({ ...m, settings: { ...m.settings, maxAdjust: net0.settings.maxAdjust, minPressure: net.settings.minPressure + 0.5 } });
-    const trips = scenarios.filter((q) => q.events.some((e) => e.kind === 'pumpTrip')), bySuction = new Map<string, Scenario>(); for (const q of trips) for (const id of suctionFails(scenarioNet(fine(dnet), q), stations.map((st) => st.key.split('>')[0]))) if (!bySuction.has(id)) bySuction.set(id, q);
+    const trips = scenarios.filter((q) => q.events.some((e) => e.kind === 'pumpTrip')), bySuction = new Map<string, Scenario>(); for (const q of trips) for (const id of suctionFails(scenarioNet(fine(dnet), q), stations.map((st) => st.key.split('>')[0]), 30)) if (!bySuction.has(id)) bySuction.set(id, q);
     if (bySuction.size) {
       let snet = dnet; const more: CostItem[] = [];
       for (const [id, q] of bySuction) {
