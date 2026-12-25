@@ -1121,7 +1121,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
           if (isRes[ns[a]] && a > 0) continue; // a fixed head parts it too
           for (const k of open) { const e = elements[k]; if (es.includes(k) || (e.i !== ns[a] && e.j !== ns[a])) continue; es.push(k); const o = e.i === ns[a] ? e.j : e.i; if (!ns.includes(o)) { ns.push(o); left.delete(o); } }
         }
-        if (!es.length) { const i = s0; if (!isRes[i]) Hn[i] = Sb[i] === 0 ? Hprev[i] : plainNode(i) ? dgcm(Sb[i], Sc[i], -demConst[i], nodes[i].elev, nodeC3[i], nodeV[i]).H : solveNode(i); }
+        if (!es.length) { const i = s0; if (!isRes[i]) Hn[i] = Sb[i] === 0 && plainNode(i) ? Hprev[i] : plainNode(i) ? dgcm(Sb[i], Sc[i], -demConst[i], nodes[i].elev, nodeC3[i], nodeV[i]).H : solveNode(i); }
         else if (es.length === 1 && !ns.some(rigidNode)) solveSingle(elements[es[0]]);
         else if (es.length === 1 && elements[es[0]].kind === 'rigid') {
           // a short pipe that ends at the shut element: its flow stops within the step
@@ -1149,7 +1149,30 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
 
   /** A node between rigid elements only: it stores nothing, so its head follows from the flows, not the other way. */
   const rigidNode = (i: number) => !isRes[i] && Sb[i] === 0 && nodeC3[i] === 0 && plainNode(i);
+  /** Elements one behind the other with nothing between them that could hold water (a pump and its late check valve): they share one flow,
+   *  and that flow is found by halving, which cannot stall. False when the elements do not stand in such a row. */
+  const solveRow = (c: { nodes: number[]; els: number[] }): boolean => {
+    if (c.nodes.length !== c.els.length + 1 || c.els.some((k) => elements[k].check || elements[k].closed || (elements[k].kind === 'valve' && (elements[k] as Extract<Element, { kind: 'valve' }>).open <= 0) || (elements[k].kind === 'pump' && !(elements[k] as Extract<Element, { kind: 'pump' }>).on))) return false;
+    const touch = (i: number) => c.els.filter((k) => elements[k].i === i || elements[k].j === i), ends = c.nodes.filter((i) => touch(i).length === 1);
+    if (ends.length !== 2 || c.nodes.some((i) => !ends.includes(i) && !rigidNode(i)) || !c.nodes.some(rigidNode)) return false;
+    if (rigidNode(ends[0])) ends.reverse(); const [a, b] = ends; if (rigidNode(a)) return false;
+    const row: { e: Element; s: 1 | -1; to: number }[] = []; for (let at = a, was = -1; row.length < c.els.length;) { const k = touch(at).find((x) => x !== was)!, e = elements[k], s = e.i === at ? 1 : -1; at = s === 1 ? e.j : e.i; was = k; row.push({ e, s, to: at }); }
+    const drop = (e: Element, Q: number) => (e.kind === 'valve' ? (e.kq / (e.open * e.open) + cvLoss(e)) * Q * Math.abs(Q) : e.kind === 'rigid' ? (e.inert * (Q - e.Qold)) / dt + rigidR(e, Q) * Q * Math.abs(Q) : cvLoss(e) * Q * Math.abs(Q) - pHead(e, Q, alphaAt(e, Q)));
+    const headAt = (i: number, q: number) => (isRes[i] ? Hn[i] : solveNode(i, q)), lost = (q: number) => row.reduce((x, r) => x + r.s * drop(r.e, r.s * q), 0), F = (q: number) => headAt(a, -q) - headAt(b, q) - lost(q);
+    let q = 0;
+    if (!rigidNode(b)) { // a point without storage at the end lets nothing through
+      let lo = row[0].s * row[0].e.Q, hi = lo, step = Math.max(1e-4, 0.05 * Math.abs(lo)); const f0 = F(lo);
+      if (f0 > 0) for (let k = 0; k < 80; k++) { lo = hi; hi += step; step *= 2; if (F(hi) <= 0) break; } else for (let k = 0; k < 80; k++) { hi = lo; lo -= step; step *= 2; if (F(lo) >= 0) break; }
+      if (!(F(lo) >= 0 && F(hi) <= 0)) return false;
+      for (let k = 0; k < 90 && hi - lo > 1e-13 * Math.max(1, Math.abs(hi)); k++) { q = 0.5 * (lo + hi); if (F(q) > 0) lo = q; else hi = q; } q = 0.5 * (lo + hi);
+    }
+    if (!isRes[a]) Hn[a] = headAt(a, -q);
+    let h = Hn[a]; for (const r of row) { h -= r.s * drop(r.e, r.s * q); r.e.Q = r.s * q; if (r.e.kind === 'pump') r.e.alpha = alphaAt(r.e, r.e.Q); if (rigidNode(r.to)) Hn[r.to] = Math.max(h, vapourH(r.to) + 1e-13); }
+    if (!rigidNode(b) && !isRes[b]) Hn[b] = headAt(b, q);
+    return true;
+  };
   const solveJoint = (c: { nodes: number[]; els: number[] }) => {
+    if (solveRow(c)) return;
     for (let attempt = 0; attempt < 6; attempt++) {
       const free = c.nodes.filter((i) => !isRes[i]);
       const els = c.els.map((k) => elements[k]);
@@ -1583,7 +1606,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     clusters.forEach((c) => solveCluster(c));
     for (let i = 0; i < NN; i++) {
       if (isRes[i] || inCluster[i] >= 0) continue;
-      if (Sb[i] === 0) { Hn[i] = Hprev[i]; continue; }
+      if (Sb[i] === 0 && plainNode(i)) { Hn[i] = Hprev[i]; continue; } // closed in, and nothing stands there; a vessel there settles by itself
       if (plainNode(i)) {
         const r = dgcm(Sb[i], Sc[i], -demConst[i], nodes[i].elev, nodeC3[i], nodeV[i]);
         Hn[i] = r.H;

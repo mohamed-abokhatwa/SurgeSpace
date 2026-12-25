@@ -56,6 +56,9 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
 { // every valve around a point shuts at the same moment: its head depends on nothing any more, and the run has to go on
   const n = cut(make(80179).net, 80179), r = runTransient(n); t('a point closed in between shut valves does not empty the run', r.ok && Object.values(r.nodeMin).every(Number.isFinite) && Object.values(r.nodeMax).every(Number.isFinite), `${r.nodeMin.d.toFixed(1)} m`);
 }
+{ // a vessel between two valves that are both shut gets no water from anywhere
+  const n = make(95224).net, r = runTransient(n), b = r.balance!; t('a vessel closed in between shut valves keeps its water', Math.abs(b.error) < 0.002 * b.moved, `${(1000 * b.error).toFixed(1)} L of ${b.moved.toFixed(1)} m³`);
+}
 { // a vessel joined without any loss is the same vessel in the second calculation
   const j = (id: string, elev: number, more = {}) => ({ id, kind: 'junction' as const, x: 0, y: 0, elev, ...more }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.3, roughness: 130, wavespeed: 1000, pressureClass: 200 });
   const n: Network = { name: 'v', nodes: [{ id: 'R', kind: 'reservoir', x: 0, y: 0, elev: 60, head: 80 }, j('V', 5, { vessel: { volume: 4, gasVolume: 1.6, gasInput: 'volume', n: 1.2, connDiameter: 0.3, kIn: 0, kOut: 0 } }), j('J', 0), j('K', 0), { id: 'E', kind: 'reservoir', x: 0, y: 0, elev: 60, head: 70 }],
