@@ -128,7 +128,7 @@ try {
   await p.getByRole('button', { name: 'Build the model' }).click();
   await p.waitForSelector('.verify', { timeout: 15000 });
   const ver = await p.locator('.vrow').allTextContents();
-  t('model checked against the documents (flow within 10 %, the data-sheet pump curve agrees with the duty point, the high point above the tank level flagged)', ver.length === 5 && ver[0].startsWith('✓') && ver[1].startsWith('!') && ver[1].includes('CH2600') && ver.some((v) => v.startsWith('✓Pump curve')), ver.map((v) => v.slice(0, 60)).join(' | '));
+  t('model checked against the documents (flow within 10 %, the data-sheet pump curve agrees with the duty point, the high point above the tank level flagged)', ver.length === 6 && ver.some((v) => v.startsWith('✓Flow against')) && ver[0].startsWith('!') && ver[0].includes('CH2600') && ver[0].includes('part full') && ver.some((v) => v.startsWith('✓Pump curve')), ver.map((v) => v.slice(0, 60)).join(' | '));
   if (shots) await p.screenshot({ path: `${shots}/intake-4-build.png` });
 
   // protection
