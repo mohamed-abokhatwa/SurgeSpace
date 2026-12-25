@@ -218,7 +218,20 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
  *  β = P α|α| + R α v − S v|v| (normalised on the rated point). The centrifugal head A α² does not depend on the direction of
  *  rotation; reverse flow through a stopped impeller is a head loss and turns it backwards; disc friction always
  *  opposes the rotation. This is an approximation: use the manufacturer's Suter data for final design. */
-export interface FourQ { head: (q: number, alpha: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number }
+export interface FourQ { head: (q: number, alpha: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number; /** What the engineer has to know about the data. */ note?: string }
+
+/** Tables of four-quadrant data measure the angle in different ways, all with WH = 0.5 at the duty: θ = atan(α/v) here, atan(v/α)
+ *  elsewhere, each with or without 180° added. Read the wrong way, a pump at its duty jumps to another head as soon as its speed
+ *  changes. The way that gives this pump's own curve back at rated speed is the right one. */
+const SUTER_WAYS: { name: string; at: (deg: number) => number }[] = [
+  { name: 'θ = atan(α/v)', at: (d) => d }, { name: 'θ = atan(v/α)', at: (d) => 90 - d },
+  { name: 'θ = 180° + atan(v/α)', at: (d) => 270 - d }, { name: 'θ = 180° + atan(α/v)', at: (d) => d + 180 },
+];
+function suterWay(wh: (deg: number) => number, h: (v: number) => number): { way: (typeof SUTER_WAYS)[number]; off: number } {
+  const V = [0, 0.25, 0.5, 0.75, 1], off = SUTER_WAYS.map((w) => V.reduce((s, v) => s + Math.abs((1 + v * v) * wh(w.at((Math.atan2(1, v) * 180) / Math.PI)) - h(v)), 0) / V.length);
+  let k = 0; off.forEach((x, i) => { if (off[0] > 0.2 && x < 0.5 * off[k]) k = i; });
+  return { way: SUTER_WAYS[k], off: off[k] };
+}
 export function fourQuadrant(pump: Pump): FourQ {
   const QR = pumpRatedQ(pump);
   const curve = pumpCurve(pump);
@@ -234,10 +247,13 @@ export function fourQuadrant(pump: Pump): FourQ {
       const n = th.length - 1, span = 2 * Math.PI - th[n] + th[0];
       return arr[n] + ((arr[0] - arr[n]) * (t - th[n])) / (span || 1);
     };
+    const RAD = Math.PI / 180, { way, off } = suterWay((d) => at(pump.suter!.wh, d * RAD), (v) => curve.h(v * QR) / HR), x = (a: number, v: number) => way.at(Math.atan2(a, v) / RAD) * RAD;
     return {
       HR, QR, TR,
-      head: (q, a) => { const v = q / QR; const r2 = a * a + v * v; return r2 < 1e-12 ? 0 : HR * r2 * at(pump.suter!.wh, Math.atan2(a, v)); },
-      torque: (q, a) => { const v = q / QR; const r2 = a * a + v * v; return r2 < 1e-12 ? 0 : TR * r2 * at(pump.suter!.wb, Math.atan2(a, v)); },
+      head: (q, a) => { const v = q / QR; const r2 = a * a + v * v; return r2 < 1e-12 ? 0 : HR * r2 * at(pump.suter!.wh, x(a, v)); },
+      torque: (q, a) => { const v = q / QR; const r2 = a * a + v * v; return r2 < 1e-12 ? 0 : TR * r2 * at(pump.suter!.wb, x(a, v)); },
+      ...(off > 0.2 ? { note: `its four-quadrant data does not give its own head curve back at rated speed (${(off * 100).toFixed(0)} % off on average). The surge results depend on it: check the data, or use the generic behaviour` }
+        : way !== SUTER_WAYS[0] ? { note: `its four-quadrant data was read with ${way.name}, because only that gives the pump's own head curve back` } : {}),
     };
   }
   // generic: least squares on the normal zone (α = 1, 0 ≤ v ≤ 1.3)

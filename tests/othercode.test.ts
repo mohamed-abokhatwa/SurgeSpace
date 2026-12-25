@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { parseInp } from '../src/engine/inp';
 import { solveSteady } from '../src/engine/steady';
 import { runTransient } from '../src/engine/transient';
+import { defaultSettings, type Network } from '../src/engine/types';
 let ok = 0, bad = 0; const t = (name: string, pass: boolean, info: unknown = '') => { if (pass) ok++; else bad++; console.log(`${pass ? 'PASS' : 'FAIL'} ${name}${info === '' ? '' : ` (${info})`}`); };
 interface Kept { kind: string; device: string; middle: string; area: number; stroke: number; length: number; step: number; waves: Record<string, number>; extremes: Record<string, [number, number]>; inp: string }
 const all = JSON.parse(readFileSync(new URL('../validation/data/tsnet-models.json', import.meta.url), 'utf8')) as Kept[], by = new Map<string, { n: number; worst: number; at: string }>();
@@ -21,4 +22,15 @@ for (const m of all) {
   for (const [id, [hi, lo]] of vals) { const d = Math.max(Math.abs(hi - r.nodeMax[id]), Math.abs(lo - r.nodeMin[id])) / swing; if (d > row.worst) { row.worst = d; row.at = id; } } by.set(key, row);
 }
 for (const [k, v] of by) t(`${v.n} × ${k}: every point within 2 % of the swing`, v.worst < 0.02, `worst ${(100 * v.worst).toFixed(2)} % at ${v.at}`);
+
+// And in R-THYM (rthym_moc 2026-12, MIT licence): air vessels with their gas law and losses, surge tanks, surge anticipation valves, and pumps
+// tripped or ramped down through all four quadrants with the same pump table; valve closures and branched and looped mains around them.
+interface Kept2 { device: string; step: number; net: Pick<Network, 'nodes' | 'pipes' | 'pumps' | 'valves' | 'event'> & { length: number }; extremes: Record<string, [number, number]> }
+const NAMES: Record<string, string> = { vessel: 'air vessel', standpipe: 'surge tank', sav: 'surge anticipation valve', pumptrip: 'pump trip, four quadrants', pumpramp: 'pump ramped down, four quadrants' }, rows = new Map<string, { n: number; worst: number }>();
+for (const m of JSON.parse(readFileSync(new URL('../validation/data/rthym-models.json', import.meta.url), 'utf8')) as Kept2[]) {
+  const net: Network = { name: m.device, ...m.net, settings: { ...defaultSettings(), friction: 'HW', unsteadyFriction: false, pressureDependentDemand: false, runLength: 'fixed', duration: m.net.length } };
+  const r = runTransient(net, { steady: solveSteady(net), noCavitation: true, dtMax: m.step }), vals = Object.entries(m.extremes), swing = Math.max(...vals.map(([, v]) => v[0] - v[1])), row = rows.get(m.device) ?? { n: 0, worst: 0 }; row.n++;
+  for (const [id, [hi, lo]] of vals) row.worst = Math.max(row.worst, Math.max(Math.abs(hi - r.nodeMax[id]), Math.abs(lo - r.nodeMin[id])) / swing); rows.set(m.device, row);
+}
+for (const [k, v] of rows) t(`${v.n} × ${NAMES[k]}: every point within 1 % of the swing`, v.worst < 0.01, `worst ${(100 * v.worst).toFixed(2)} %`);
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

@@ -26,7 +26,14 @@ const run = (n: Network) => runTransient(n, { steady: solveSteady(n), frames: 40
   const su = fourQuadrant({ ...p, fourQuadrant: 'suter', suter: { theta: th.slice(0, 72), wh: wh.slice(0, 72), wb: wb.slice(0, 72) } });
   let dh = 0;
   for (const [q, a] of [[0.2, 1], [-0.1, 0.5], [-0.2, -0.3], [0.1, -0.2]]) dh = Math.max(dh, Math.abs(su.head(q, a) - fq.head(q, a)) / fq.HR);
-  t('Suter table reproduces the characteristic', dh < 0.02, `${(dh * 100).toFixed(2)} % of rated head`);
+  t('Suter table reproduces the characteristic', dh < 0.02 && !su.note, `${(dh * 100).toFixed(2)} % of rated head`);
+  // the same table with its angle measured in the other usual ways (textbooks and other programs) must not give another pump
+  for (const [name, own] of [['atan(v/α)', (x: number) => 90 - x], ['180° + atan(v/α)', (x: number) => 270 - x], ['180° + atan(α/v)', (x: number) => x + 180]] as const) {
+    const at = (x: number) => (((own(x) % 360) + 360) % 360) / 5, T = th.slice(0, 72), o = fourQuadrant({ ...p, fourQuadrant: 'suter', suter: { theta: T, wh: T.map((x) => wh[at(x)]), wb: T.map((x) => wb[at(x)]) } });
+    let d = 0; for (const [q, a] of [[0.2, 1], [-0.1, 0.5], [-0.2, -0.3], [0.1, -0.2]]) d = Math.max(d, Math.abs(o.head(q, a) - fq.head(q, a)) / fq.HR, Math.abs(o.torque(q, a) - fq.torque(q, a)) / fq.TR);
+    t(`a table with θ = ${name} is recognised, and said`, d < 0.03 && !!o.note?.includes(name), `${(d * 100).toFixed(2)} %`);
+  }
+  t('a table of another pump is not taken in silence', !!fourQuadrant({ ...p, fourQuadrant: 'suter', suter: { theta: th.slice(0, 72), wh: wh.slice(0, 72).map((x) => 2 * x), wb: wb.slice(0, 72) } }).note?.includes('check the data'));
 }
 {
   // trip without non-return valves: the generic 4Q pump runs down, reverses flow, then turns backwards

@@ -136,6 +136,12 @@ not describe; the pump runs past zero head, where its bypass sets a head that do
 which it solves in another way. With cavities on in both, the two calculations of this program agree on them within about a metre,
 but for one violent collapse (390 / 354 m).
 
+The same is done with R-THYM (`rthym_moc`, open source, MIT licence, `validation/data/rthym-models.json`): random mains with branches and loops
+and an air vessel, a surge tank, a surge anticipation valve, or a pump tripped or ramped down through all four quadrants with the same pump
+table. Every point of the kept models agrees within one per cent of the swing. Not kept, with the reason: relief valves (that program opens them
+over a set time and is unstable when they open at once; here they open at once), models in which the anticipation valve opens a second time (it
+waits for the pressure to recover first), and pressure-sustaining valves (there they pass reverse flow). Its turbine and air valve were not compared.
+
 ## 11. A measured collapse (`tests/laboratory.test.ts`)
 
 The copper pipe of Bergant and Simpson: 37.23 m, 22.1 mm, 1319 m/s, 0.30 m/s, 22 m in the tank. The measured pulse is given as

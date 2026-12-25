@@ -467,7 +467,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
           </select>
         </label>
         {p.fourQuadrant === 'suter' && (
-          <label className="field" style={{ marginTop: 6 }}><span>Suter data: one row per angle — θ (°), WH, WB</span>
+          <label className="field" style={{ marginTop: 6 }}><span>Suter data: one row per angle — θ (°), WH, WB, with θ = atan(speed ratio / flow ratio)</span>
             <textarea rows={6} defaultValue={p.suter ? p.suter.theta.map((t, i) => `${t}\t${p.suter!.wh[i]}\t${p.suter!.wb[i]}`).join('\n') : ''} placeholder={'0\t-0.55\t-0.43\n5\t-0.48\t-0.26\n…'}
               onBlur={(e) => { const rows = e.target.value.split(/\n/).map((l) => l.trim().split(/[\s,;]+/).map(Number)).filter((r) => r.length >= 3 && r.every(Number.isFinite)).sort((a, b) => a[0] - b[0]); set({ suter: rows.length ? { theta: rows.map((r) => r[0]), wh: rows.map((r) => r[1]), wb: rows.map((r) => r[2]) } : undefined }); }} />
           </label>

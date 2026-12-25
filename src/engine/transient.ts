@@ -1894,6 +1894,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   Object.entries(pumpOut).forEach(([id, o]) => {
     const pp = net.pumps.find((x) => x.id === id);
     if (pp?.fourQuadrant) {
+      const note = fourQuadrant(pp).note; if (note) warnings.push(`Pump ${id}: ${note}.`);
       const minS = Math.min(...o.speed);
       if (minS < -0.01) warnings.push(`Pump ${id} turned backwards (lowest speed ${(minS * 100).toFixed(0)} % of rated${pp.fourQuadrant === 'generic' ? ', generic four-quadrant characteristic: use the manufacturer\'s Suter data for design' : ''}). Check the motor and coupling for reverse rotation.`);
       return;
