@@ -126,3 +126,18 @@ with control valves, 3 s without).
 `data/ky4.inp` is network KY4 of the Kentucky research networks (Jolly, Lothes, Bryson & Ormsbee, 2014, University
 of Kentucky; as distributed with WNTR). `plan-dxf.ts` draws it as a plan (DXF), `tests/plan-ky4.test.ts` reads the
 drawing back and compares it with the network, and `write-plan-dxf.ts` writes the drawing for the interface test.
+
+## 10. The same models in TSNet (`tests/othercode.test.ts`)
+
+Ninety random models (lines, trees, looped grids of 3 × 3 and 4 × 4, valve closures, pumps ramped down, open surge tanks and closed
+vessels) were written as EPANET files and run in TSNet and here. Forty-eight agree within half a per cent of the swing and are kept
+as a test. The others were judged by the second calculation (`src/verify/second.ts`): they go below vapour pressure, which TSNet does
+not describe; the pump runs past zero head, where its bypass sets a head that does not fit the flow it keeps; or the closed vessel,
+which it solves in another way. With cavities on in both, the two calculations of this program agree on them within about a metre,
+but for one violent collapse (390 / 354 m).
+
+## 11. A measured collapse (`tests/laboratory.test.ts`)
+
+The copper pipe of Bergant and Simpson: 37.23 m, 22.1 mm, 1319 m/s, 0.30 m/s, 22 m in the tank. The measured pulse is given as
+95.6 m at 0.184 s by a later paper (IMECE2007-41997, read from a poor text copy); the engine gives 97 to 105 m, the second
+calculation 99 to 109 m, at every time step.

@@ -170,8 +170,8 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const wide = live.reduce((m: number[], p) => { for (const k of [at.get(p.from), at.get(p.to)]) if (k !== undefined) m[k] = Math.max(m[k], PI4 * p.diameter ** 2); return m; }, nodes.map(() => 0));
   const thin = Math.min(...live.map((p) => PI4 * p.diameter ** 2), 0.1);
   const add = (l: Link) => { stores[l.i].ids.push(links.length); stores[l.j].ids.push(links.length); links.push(l); };
-  /** Flow through a loss K (m per (m³/s)²), one for each direction. */
-  const loss = (kf: number, kb: number) => (dh: number) => { const k = dh >= 0 ? kf : kb, m = 1e-3 * Math.sqrt(k); return (Math.sign(dh) * 2 * Math.abs(dh)) / (m + Math.sqrt(m * m + 4 * k * Math.abs(dh))); };
+  /** Flow through a loss K (m per (m³/s)²), one for each direction. No loss at all would let any flow through: a trace of it stays. */
+  const least = 0.02 / (2 * G * Math.max(...live.map((p) => PI4 * p.diameter ** 2), 1e-4) ** 2), loss = (kf: number, kb: number) => (dh: number) => { const k = Math.max(dh >= 0 ? kf : kb, least), m = 1e-3 * Math.sqrt(k); return (Math.sign(dh) * 2 * Math.abs(dh)) / (m + Math.sqrt(m * m + 4 * k * Math.abs(dh))); };
 
   // pipes
   interface Wave { p: Pipe; N: number; i: number; j: number; B: number; c: number; gain: number; Q: Float64Array; y: Float64Array; H: Float64Array; z: Float64Array; r: Float64Array; /** Flow the resistance was worked out for. */ f: Float64Array; hi: Float64Array; lo: Float64Array; cal: number; k: number; q0: number; qN: number }

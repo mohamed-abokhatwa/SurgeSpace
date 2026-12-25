@@ -3,6 +3,8 @@
 //   npx tsx validation/attack/run.ts <first seed> <how many>
 import { attack } from '../validation/attack/rules';
 import { make } from '../validation/attack/make';
+import { cut } from '../validation/attack/rules';
+import { secondRun } from '../src/verify/second';
 import { runTransient } from '../src/engine/transient';
 import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
 import { solveSteady } from '../src/engine/steady';
@@ -50,5 +52,14 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
   const j = (id: string, x: number, demand = 0) => ({ id, kind: 'junction' as const, x, y: 0, elev: 0, demand }), nodes: Network['nodes'] = [{ id: 'R', kind: 'reservoir', x: 0, y: 0, elev: 0, head: 80 }], pipes: Network['pipes'] = [], pipe = (from: string, to: string, d: number) => pipes.push({ id: `p${pipes.length}`, from, to, length: 100, diameter: d, roughness: 130, wavespeed: 1000 });
   for (let i = 0; i < 40; i++) { nodes.push(j(`m${i}`, i), j(`a${i}`, i, i % 3 ? 0 : 0.004), j(`b${i}`, i)); pipe(i ? `m${i - 1}` : 'R', `m${i}`, 0.5); pipe(`m${i}`, `a${i}`, 0.18); pipe(`a${i}`, `b${i}`, 0.13); if (i) pipe(`b${i - 1}`, `b${i}`, 0.18); }
   const s = solveSteady({ ...make(1).net, nodes, pipes, pumps: [], valves: [], event: { kind: 'none', targets: [], start: 1 }, settings: { ...make(1).net.settings, friction: 'HW' } }); t('loops and dead ends with next to no flow settle', s.converged && s.iterations < 40, `${s.iterations} steps`);
+}
+{ // every valve around a point shuts at the same moment: its head depends on nothing any more, and the run has to go on
+  const n = cut(make(80179).net, 80179), r = runTransient(n); t('a point closed in between shut valves does not empty the run', r.ok && Object.values(r.nodeMin).every(Number.isFinite) && Object.values(r.nodeMax).every(Number.isFinite), `${r.nodeMin.d.toFixed(1)} m`);
+}
+{ // a vessel joined without any loss is the same vessel in the second calculation
+  const j = (id: string, elev: number, more = {}) => ({ id, kind: 'junction' as const, x: 0, y: 0, elev, ...more }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.3, roughness: 130, wavespeed: 1000, pressureClass: 200 });
+  const n: Network = { name: 'v', nodes: [{ id: 'R', kind: 'reservoir', x: 0, y: 0, elev: 60, head: 80 }, j('V', 5, { vessel: { volume: 4, gasVolume: 1.6, gasInput: 'volume', n: 1.2, connDiameter: 0.3, kIn: 0, kOut: 0 } }), j('J', 0), j('K', 0), { id: 'E', kind: 'reservoir', x: 0, y: 0, elev: 60, head: 70 }],
+    pipes: [pipe('a', 'R', 'V', 1000), pipe('b', 'V', 'J', 500), pipe('c', 'K', 'E', 100)], pumps: [], valves: [{ id: 'X', from: 'J', to: 'K', diameter: 0.3, k0: 0.2, opening: 1 }], event: { kind: 'valveClose', targets: ['X'], start: 1, duration: 3 }, settings: { ...make(1).net.settings, friction: 'HW', duration: 40, unsteadyFriction: false } };
+  const st = solveSteady(n), r = runTransient(n, { steady: st, dtMax: 0.02 }), q = secondRun(n, st, { duration: 40, dt: r.dt })!; t('a vessel joined without loss: both calculations agree', Math.abs(r.nodeMax.V - q.nodeMax.V) < 1, `${r.nodeMax.V.toFixed(1)} / ${q.nodeMax.V.toFixed(1)} m`);
 }
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

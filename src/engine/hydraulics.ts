@@ -184,6 +184,8 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
   const n = bin.length;
   const A = Ain.map((r) => r.slice());
   const b = bin.slice();
+  // an unknown that nothing depends on (the head of a point closed in between shut valves) keeps its value instead of dividing by nothing
+  const size = new Array(n).fill(0), loose = new Array(n).fill(false); for (const r of A) for (let j = 0; j < n; j++) size[j] = Math.max(size[j], Math.abs(r[j]));
   for (let k = 0; k < n; k++) {
     let p = k;
     for (let i = k + 1; i < n; i++) if (Math.abs(A[i][k]) > Math.abs(A[p][k])) p = i;
@@ -191,7 +193,8 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
       [A[k], A[p]] = [A[p], A[k]];
       [b[k], b[p]] = [b[p], b[k]];
     }
-    const piv = A[k][k] || 1e-30;
+    if (!(Math.abs(A[k][k]) > 1e-14 * size[k])) { loose[k] = true; continue; }
+    const piv = A[k][k];
     for (let i = k + 1; i < n; i++) {
       const f = A[i][k] / piv;
       if (f === 0) continue;
@@ -203,7 +206,7 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
   for (let i = n - 1; i >= 0; i--) {
     let s = b[i];
     for (let j = i + 1; j < n; j++) s -= A[i][j] * x[j];
-    x[i] = s / (A[i][i] || 1e-30);
+    x[i] = loose[i] ? 0 : s / A[i][i];
   }
   return x;
 }
