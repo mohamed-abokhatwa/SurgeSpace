@@ -1381,7 +1381,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   record(0);
 
   const prog = opt.onProgress ? { every: opt.until ? 300 : Math.max(1, Math.floor(steps / 50)), max: Float32Array.from(Hn), min: Float32Array.from(Hn) } : null;
-  let huBuf = new Float64Array(16);
+  let huBuf = new Float64Array(16), runBuf = new Float64Array(16);
+  const slopeW = Math.max(1, Math.round(systemTravel(net, waveF) / (64 * dt)));
   const elIn = new Float64Array(NN); // net flow into each node from pumps, valves and rigid pipes
   // water balance: held in the pipes (elastic storage: dt/B per reach and metre of head), less every gas pocket
   const rise = (i: number, q: number) => { const l = levels[i]; if (l) l.h = Math.max(l.lo, Math.min(l.hi, l.h + (q * dt) / l.A)); };
@@ -1522,10 +1523,14 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       // unsteady friction head term at every point, computed once per step
       const hu = huBuf.length >= N + 1 ? huBuf : (huBuf = new Float64Array(N + 1));
       if (kU > 0) {
+        // how the flow changes along the reaches, added up. At a cavity the flow arriving is not the flow leaving: that jump is no wave
+        // and is left out. The slope is taken over a fixed share of the system, not over whatever the step gives: its absolute value
+        // turns the noise from cell to cell into friction, and the finer the step the more a collapse was damped
+        const run = runBuf.length >= N + 1 ? runBuf : (runBuf = new Float64Array(N + 1)); run[0] = 0;
+        for (let i = 0; i < N; i++) run[i + 1] = run[i] + Qu[i + 1] - Qd[i];
         for (let i = 0; i <= N; i++) {
           const qm = 0.5 * (Qu[i] + Qd[i]);
-          const ia = i > 0 ? i - 1 : 0, ib = i < N ? i + 1 : N;
-          const dqdx = (0.5 * (Qu[ib] + Qd[ib]) - 0.5 * (Qu[ia] + Qd[ia])) / ((ib - ia) * dx);
+          const ia = i > slopeW ? i - slopeW : 0, ib = i < N - slopeW ? i + slopeW : N, dqdx = (run[ib] - run[ia]) / ((ib - ia) * dx);
           hu[i] = kU * ((qm - Qm1[i]) / dt + p.a * (qm > 0 ? 1 : qm < 0 ? -1 : 0) * Math.abs(dqdx));
         }
       } else hu.fill(0, 0, N + 1);

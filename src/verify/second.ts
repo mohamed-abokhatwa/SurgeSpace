@@ -167,6 +167,8 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const stores: Store[] = nodes.map((n, i) => ({ S: 0, head: () => H0[i], ins: 0, ids: [], wave: false, fixed: n.kind === 'reservoir', q0: 0 }));
   const comp = nodes.map(() => 0); // m³ per m of head held at a node by the pipe ends around it
   const links: Link[] = [];
+  const wide = live.reduce((m: number[], p) => { for (const k of [at.get(p.from), at.get(p.to)]) if (k !== undefined) m[k] = Math.max(m[k], PI4 * p.diameter ** 2); return m; }, nodes.map(() => 0));
+  const thin = Math.min(...live.map((p) => PI4 * p.diameter ** 2), 0.1);
   const add = (l: Link) => { stores[l.i].ids.push(links.length); stores[l.j].ids.push(links.length); links.push(l); };
   /** Flow through a loss K (m per (m³/s)²), one for each direction. */
   const loss = (kf: number, kb: number) => (dh: number) => { const k = dh >= 0 ? kf : kb, m = 1e-3 * Math.sqrt(k); return (Math.sign(dh) * 2 * Math.abs(dh)) / (m + Math.sqrt(m * m + 4 * k * Math.abs(dh))); };
@@ -213,7 +215,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
       else if (n.surface && n.surface.diameter > 0) { const A = PI4 * n.surface.diameter ** 2; let h = H0[i]; const come = n.surface.inflow ?? 0, lo = Math.min(n.surface.bottom, h), hi = Math.max(n.surface.top, h); s.head = () => h; s.after = () => { h = Math.min(hi, Math.max(lo, h + ((s.q0 + come) * dt) / A)); }; }
       return;
     }
-    if (comp[i] < 1e-9) comp[i] = 1e-7;
+    comp[i] = Math.max(comp[i], (1e-3 * dt * G * (wide[i] || thin)) / 1000); // a trace of storage, in measure with the pipes: a fixed one would be a tank to a thin pipe
     const C = comp[i], floor = n.elev + vap; let e = n.elev; e = floor;
     s.S = C * (H0[i] - e); s.head = (S) => (S > 0 ? e + S / C : e);
     // what leaves the system here
@@ -322,22 +324,23 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const root = stores.map((_, i) => i), find = (x: number): number => (root[x] === x ? x : (root[x] = find(root[x])));
   for (const l of links) if (!stores[l.i].fixed && !stores[l.j].fixed) root[find(l.i)] = find(l.j);
   const groups = new Map<number, { s: number[]; l: Set<number> }>(); stores.forEach((s, i) => { if (s.fixed) return; const r = find(i), g = groups.get(r) ?? { s: [], l: new Set<number>() }; g.s.push(i); s.ids.forEach((k) => g.l.add(k)); groups.set(r, g); });
-  const G_ = [...groups.values()].map((g) => ({ s: g.s, l: [...g.l] })), pos = new Int32Array(stores.length).fill(-1);
+  // solved until what is left over is a ten-millionth of the water that passes at 1 m/s in a step: a fixed volume would be much in a thin pipe
+  const G_ = [...groups.values()].map((g) => { const A = Math.max(0, ...g.s.map((i) => wide[i] ?? 0)); return { s: g.s, l: [...g.l], tol: Math.min(1e-10, Math.max(1e-17, 1e-7 * (A || 1e-3) * dt)) }; }), pos = new Int32Array(stores.length).fill(-1);
 
   const hNow = (i: number) => stores[i].head(stores[i].S); stores.forEach((_, i) => { headNow[i] = hNow(i); });
   const hi = headNow.slice(), lo = headNow.slice(), steps = Math.ceil(opt.duration / dt), HN = new Float64Array(Math.max(1, ...wave.map((w) => w.N)));
 
-  const solveGroup = (g: { s: number[]; l: number[] }): boolean => {
+  const solveGroup = (g: { s: number[]; l: number[]; tol: number }): boolean => {
     const n = g.s.length; g.s.forEach((i, k) => (pos[i] = k));
     const base = g.s.map((i) => stores[i].S + stores[i].ins * dt - 0); for (const k of g.l) { const l = links[k], q = l.Q * (1 - l.th) * dt; if (!stores[l.i].fixed) base[pos[l.i]] -= q; if (!stores[l.j].fixed) base[pos[l.j]] += q; }
     let S = g.s.map((i) => stores[i].S);
     const Hof = (i: number, x: number[]) => (stores[i].fixed ? headNow[i] : stores[i].head(x[pos[i]]));
     const eval_ = (x: number[]) => { const H = g.s.map((i, k) => stores[i].head(x[k])), R = x.map((v, k) => v - base[k] + (stores[g.s[k]].out ? dt * stores[g.s[k]].out!(H[k]) : 0)); for (const k of g.l) { const l = links[k], a = stores[l.i].fixed ? headNow[l.i] : H[pos[l.i]], b = stores[l.j].fixed ? headNow[l.j] : H[pos[l.j]], q = l.flow(a - b, a, b) * l.th * dt; if (!stores[l.i].fixed) R[pos[l.i]] += q; if (!stores[l.j].fixed) R[pos[l.j]] -= q; } return { R, H }; };
     const norm = (r: number[]) => r.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-    let e = eval_(S), nr = norm(e.R); const tol = 1e-10;
+    let e = eval_(S), nr = norm(e.R); const tol = g.tol;
     for (let it = 0; it < 60 && nr > tol; it++) {
       const J = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_x, c) => (r === c ? 1 : 0)));
-      const dHdS = S.map((v, k) => { const h = Math.max(1e-9, Math.abs(v) * 1e-7); return (stores[g.s[k]].head(v + h) - stores[g.s[k]].head(v - h)) / (2 * h); });
+      const dHdS = S.map((v, k) => { const h = Math.max(tol, Math.abs(v) * 1e-7); return (stores[g.s[k]].head(v + h) - stores[g.s[k]].head(v - h)) / (2 * h); });
       g.s.forEach((i, k) => { const o = stores[i].out; if (o) J[k][k] += (dt * (o(e.H[k] + 1e-4) - o(e.H[k] - 1e-4)) / 2e-4) * dHdS[k]; });
       for (const k of g.l) { const l = links[k], a = stores[l.i].fixed ? headNow[l.i] : e.H[pos[l.i]], b = stores[l.j].fixed ? headNow[l.j] : e.H[pos[l.j]], d = 1e-5, c = Math.max(0, (l.flow(a - b + d, a + d, b) - l.flow(a - b - d, a - d, b)) / (2 * d)) * l.th * dt; if (!stores[l.i].fixed) { const r = pos[l.i]; J[r][r] += c * dHdS[r]; if (!stores[l.j].fixed) J[r][pos[l.j]] -= c * dHdS[pos[l.j]]; } if (!stores[l.j].fixed) { const r = pos[l.j]; J[r][r] += c * dHdS[r]; if (!stores[l.i].fixed) J[r][pos[l.i]] -= c * dHdS[pos[l.i]]; } }
       const x = e.R.map((v) => -v); // elimination
@@ -346,8 +349,8 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
       let f = 1, best: typeof e | null = null, bx = S; for (let k = 0; k < 14; k++, f *= 0.5) { const y = S.map((v, q) => v + f * x[q]), t = eval_(y), m = norm(t.R); if (m < nr * (1 - 1e-4 * f)) { best = t; bx = y; nr = m; break; } }
       if (!best) break; S = bx; e = best;
     }
-    if (nr > 1e-5) { // one store at a time, each by halving: slow and safe
-      for (let sweep = 0; sweep < 200 && nr > 1e-7; sweep++) { g.s.forEach((_, k) => { const f = (v: number) => { const y = S.slice(); y[k] = v; return eval_(y).R[k]; }; let a = S[k], b = S[k], w = Math.max(1e-6, Math.abs(S[k]) * 0.01); while (f(a) > 0 && w < 1e9) { a -= w; w *= 2; } w = Math.max(1e-6, Math.abs(S[k]) * 0.01); while (f(b) < 0 && w < 1e9) { b += w; w *= 2; } for (let q = 0; q < 60; q++) { const m = (a + b) / 2; if (f(m) < 0) a = m; else b = m; } S[k] = (a + b) / 2; }); nr = norm(eval_(S).R); }
+    if (nr > 1e5 * tol) { // one store at a time, each by halving: slow and safe
+      for (let sweep = 0; sweep < 200 && nr > 1e3 * tol; sweep++) { g.s.forEach((_, k) => { const f = (v: number) => { const y = S.slice(); y[k] = v; return eval_(y).R[k]; }; let a = S[k], b = S[k], w = Math.max(1e3 * tol, Math.abs(S[k]) * 0.01); while (f(a) > 0 && w < 1e9) { a -= w; w *= 2; } w = Math.max(1e3 * tol, Math.abs(S[k]) * 0.01); while (f(b) < 0 && w < 1e9) { b += w; w *= 2; } for (let q = 0; q < 60; q++) { const m = (a + b) / 2; if (f(m) < 0) a = m; else b = m; } S[k] = (a + b) / 2; }); nr = norm(eval_(S).R); }
     }
     g.s.forEach((i, k) => (stores[i].S = S[k])); void Hof;
     return Number.isFinite(nr);
