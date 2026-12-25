@@ -31,7 +31,7 @@ const mark = (tag = 'a') => `<${tag} class="mark"${tag === 'a' ? ' href="index.h
 
 const NAV = [['features', 'features.html', 'Features'], ['ai', 'ai.html', 'From drawings'], ['proven', 'proven.html', 'Proven'], ['plans', 'plans.html', 'Plans'], ['docs', 'docs.html', 'Docs']];
 const MENU = [
-  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.0'], ['plans.html', 'Plans', 'Free, evaluation, licensed']]],
+  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.2'], ['plans.html', 'Plans', 'Free, evaluation, licensed']]],
   ['Engineering', [['proven.html', 'Proven', 'checked against EPANET, benchmarks, theory'], ['docs/theory.html', 'Theory and validation', 'the methods behind every number'], ['docs/manual.html', 'User manual', ''], ['docs/tutorials.html', 'Tutorials', '']]],
   ['Help', [['support.html', 'Support', 'questions, licences, a new computer'], ['docs/api.html', 'Command API', 'automation and the copilot commands'], ['privacy.html', 'Privacy', 'your models stay on your computer']]],
   ['Engineering Workspace', [['https://engspace.app', 'engspace.app', 'the company behind SurgeSpace'], ['mailto:support@engspace.app', 'support@engspace.app', ''], ['#', 'WhatsApp · the founder', '', 'data-wa hidden']]],
