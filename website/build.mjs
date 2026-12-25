@@ -3,7 +3,7 @@
 // Pages are fragments in src/pages (a JSON header in the first comment, then the body). The manuals come
 // straight from ../docs, so the site and the repository never disagree. Screenshots are made by
 // scripts/store-shots.mjs and resized into src/assets/shots.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync, statSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -22,6 +22,9 @@ cpSync(join(src, 'root'), out, { recursive: true });
 const hash = (f) => createHash('sha256').update(readFileSync(join(src, 'assets', f))).digest('hex').slice(0, 8);
 const V = { css: hash('site.css'), js: hash('site.js'), hero: hash('hero.js') };
 
+// the Mac disk image is offered once it is here, notarised; until then the page says it is on the way
+const MAC = existsSync(join(here, 'src', 'root', 'downloads', `SurgeSpace_${VERSION}_mac.dmg`));
+const macOr = (s) => s.replace(/<!--mac-->([\s\S]*?)<!--nomac-->([\s\S]*?)<!--\/mac-->/g, (_, yes, no) => (MAC ? yes : no));
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const crest = (s) => `<span class="crest"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true"><span><svg viewBox="0 0 26 26"><path d="M2 15h4.5l2.6-10 4 16 2.6-9.5 2 3.5H24"/></svg></span></span>`;
 const mark = (tag = 'a') => `<${tag} class="mark"${tag === 'a' ? ' href="index.html" aria-label="SurgeSpace home"' : ''}>${crest()}<span class="mname"><small>EngSpace</small><span>SurgeSpace</span></span></${tag}>`;
@@ -78,7 +81,7 @@ ${noindex ? '<meta name="robots" content="noindex">\n' : ''}<link rel="canonical
 </div></nav>
 <div class="mmenu" id="mmenu"><div class="wrap"><div class="mm-cols">${menu}</div></div></div>
 <main id="main">
-${body.replaceAll('{{p}}', p).replaceAll('{{store}}', STORE).replaceAll('{{version}}', VERSION)}
+${macOr(body).replaceAll('{{p}}', p).replaceAll('{{store}}', STORE).replaceAll('{{version}}', VERSION)}
 </main>
 <footer><div class="wrap">
   <div class="f-in">
@@ -91,7 +94,7 @@ ${body.replaceAll('{{p}}', p).replaceAll('{{store}}', STORE).replaceAll('{{versi
       <a href="${p}features.html">Features</a>
       <a href="${p}ai.html">Model from your drawings</a>
       <a href="${p}plans.html">Plans</a>
-      <a href="${p}download.html#new">What is new in ${VERSION.replace(/\.0$/, '')}</a>
+      <a href="${p}download.html#new${VERSION.replace(/\D/g, '').slice(0, 2)}">What is new in ${VERSION.replace(/\.0$/, '')}</a>
     </div>
     <div class="f-col"><b>Engineering</b>
       <a href="${p}proven.html">Proven</a>
