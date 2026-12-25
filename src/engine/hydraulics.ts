@@ -211,8 +211,8 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
 /** Four-quadrant pump model for one unit: head (m) and hydraulic torque (N·m) for any flow and speed ratio,
  *  including reverse flow (energy dissipation), reverse rotation (turbine) and the reverse pump zone.
  *  With Suter data: H = HR (α² + v²) WH(θ), T = TR (α² + v²) WB(θ), θ = atan2(α, v), v = Q/QR.
- *  Generic (no data): h = A α² + B α v − C v|v| and β = P α|α| + R α v − S v|v| (normalised on the rated point),
- *  fitted to the pump curve in the normal zone. The centrifugal head A α² does not depend on the direction of
+ *  Generic (no data): the pump curve itself in the normal zone; h = A α² + B α v − C v|v| outside it, joined to the curve, and
+ *  β = P α|α| + R α v − S v|v| (normalised on the rated point). The centrifugal head A α² does not depend on the direction of
  *  rotation; reverse flow through a stopped impeller is a head loss and turns it backwards; disc friction always
  *  opposes the rotation. This is an approximation: use the manufacturer's Suter data for final design. */
 export interface FourQ { head: (q: number, alpha: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number }
@@ -245,13 +245,14 @@ export function fourQuadrant(pump: Pump): FourQ {
     const b = [0, 1, 2].map((r) => rows.reduce((s, x, k) => s + x[r] * rhs[k], 0));
     return solveDense(M, b);
   };
-  let [A, B, C] = fit((v) => curve.h(v * QR) / HR);
-  if (C < 0.05) { C = 0.05; B = 1 - A + C; } // keep a loss for reverse flow through the impeller
+  // pumping forward the curve itself holds, so that a pump at its duty stays there; back through the wheel, or with the wheel turning
+  // backwards, its head and the loss of the wheel at rest stand against the water, joined to the curve at no flow and to a wheel at rest
+  const [, slope] = fit((v) => curve.h(v * QR) / HR), B = Math.min(slope, 0), A = Math.max(curve.h(0) / HR, 0), C = REST_HEAD;
   const tq = pumpTorqueQuadratic(pump);
   const [P, R, S] = fit((v) => (tq.ta + tq.tb * v * QR + tq.tc * (v * QR) ** 2) / TR);
     return {
     HR, QR, TR,
-    head: (q, a) => { const v = q / QR; return HR * (A * a * a + B * a * v - C * v * Math.abs(v)); },
+    head: (q, a) => { if (q >= 0 && a >= 0) return pumpHeadAt(curve, q, a); const v = q / QR; return HR * (A * a * a + (a > 0 ? B * a * v : 0) - C * v * Math.abs(v)); },
     torque: (q, a) => { const v = q / QR; return TR * (P * a * Math.abs(a) + R * a * v - S * v * Math.abs(v)); },
   };
 }

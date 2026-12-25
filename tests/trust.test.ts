@@ -5,7 +5,10 @@ import { solveSteady } from '../src/engine/steady';
 import { defaultSettings, type CheckValveSpec, type Network } from '../src/engine/types';
 import { secondRun, notCovered } from '../src/verify/second';
 import { slim, trustNow, verify } from '../src/verify/trust';
-import { confirmReceipt, openReceipt, receiptFromNotes } from '../src/app/receipt';
+import { confirmReceipt, giveClass, openReceipt, receiptFromNotes } from '../src/app/receipt';
+import { classHead, classUnknown } from '../src/engine/results';
+import { standardScenarios } from '../src/app/autopilot/scenarios';
+import { classesFirst } from '../src/app/autopilot/protect';
 import { against, readExtremes } from '../src/app/otherResults';
 import { healthCheck as health } from '../src/app/health';
 import { classesFirst, designProtection } from '../src/app/autopilot/protect';
@@ -41,6 +44,13 @@ const gapOf = (n: Network) => { const st = solveSteady(n), a = runTransient(n, {
 { const n = main(); n.pumps[0].checkValve = false; t('what the second calculation cannot do is said', notCovered(n).length === 1 && verify(n, slim(runTransient(n))).verdict !== 'verified'); }
 { const n = main(); n.nodes[3].elev = 175; const v = verify(n, slim(runTransient(n))); t('a steady state below vapour pressure is refused', v.verdict === 'check' && v.lines.some((l) => /cannot exist/.test(l.text))); }
 { const n = main(); n.nodes[3].guess = ['elev']; const r = runTransient(n); t('assumed values keep a result from being verified', trustNow(n, r, { verdict: 'verified', lines: [] }).verdict === 'check'); }
+
+// ── a class nobody gave proves nothing ──
+{ const base = main(), asked: Network = { ...base, pipes: base.pipes.map((p) => ({ ...p, pressureClass: 5 })), receipt: receiptFromNotes('x', ['Pressure classes are not in the file: PN16 was put in for every pipe. Enter the real classes before the checks are used.']) };
+  const all = confirmReceipt(asked), given = giveClass(asked, 255), none = giveClass(asked, null);
+  t('the class of an import is asked for by itself and is not confirmed with the rest', openReceipt(asked) === 1 && openReceipt(all) === 1 && openReceipt(given) === 0 && given.pipes.every((p) => p.pressureClass === 255) && openReceipt(none) === 0);
+  t('without a class nothing is judged by it', classUnknown(asked) && classUnknown(none) && !classUnknown(given) && classHead(none, none.pipes[0]) === Infinity && classHead(given, given.pipes[0]) === 255);
+  const sc = standardScenarios(none), f = classesFirst(none, sc); t('and the design asks for the real class instead of a stronger pipe', !f.items.length && /not known/.test(f.say) && f.net.pipes.every((p) => p.pressureClass === 5), f.say); }
 
 // ── receipt and comparison ──
 { let n: Network = { ...main(), receipt: receiptFromNotes('x', ['4 nodes.', 'Pump P has no inertia in the file: 1 kg·m² was put in.', '2 elements of a kind not carried over (SavSrv): taken as plain junctions.']) };

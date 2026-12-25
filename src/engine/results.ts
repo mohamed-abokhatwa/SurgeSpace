@@ -12,6 +12,10 @@ export interface Check {
   where?: { pipe?: string; node?: string; s?: number };
 }
 
+/** The imported file held no pressure class and nobody has given it: what stands in the pipes is a place-holder. */
+export const classUnknown = (n: Pick<Network, 'receipt'>) => !!n.receipt?.items.some((i) => /^Pressure classes are not in the file/.test(i.text) && (!i.ok || i.none));
+/** The head a pipe is judged by, m: nothing may be concluded from a class nobody gave. */
+export const classHead = (n: Pick<Network, 'receipt'>, p: { pressureClass?: number } | undefined) => (classUnknown(n) ? Infinity : p?.pressureClass ?? DEFAULT_CLASS);
 export const DEFAULT_CLASS = 100; // m, when a pipe has no pressure class
 
 /** A vapour cavity worth reporting: 0.1 L, or 0.1 % of the local reach volume in small (laboratory) pipes — above the
@@ -33,7 +37,7 @@ export function verdictOpen(net: Network, r: TransientResult): string | null {
   if (a.level !== 'auto' || a.ok) return null;
   if (!a.change) return 'the time step has not been checked';
   let low = Infinity, room = Infinity;
-  for (const e of r.envelopes) { const cls = Math.min(net.pipes.find((p) => p.id === e.id)?.pressureClass ?? DEFAULT_CLASS, net.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { low = Math.min(low, e.hMin[i] - e.z[i]); room = Math.min(room, cls - (e.hMax[i] - e.z[i])); } }
+  for (const e of r.envelopes) { const cls = Math.min(classHead(net, net.pipes.find((p) => p.id === e.id)), net.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { low = Math.min(low, e.hMin[i] - e.z[i]); room = Math.min(room, cls - (e.hMax[i] - e.z[i])); } }
   let dl = 0, dh = 0; for (let k = 1; k < a.rows.length; k++) { dl = Math.max(dl, Math.abs(a.rows[k].low - a.rows[k - 1].low)); dh = Math.max(dh, Math.abs(a.rows[k].high - a.rows[k - 1].high)); }
   return low - 3 * dl < net.settings.minPressure || room - 3 * dh < 0 ? 'a finer time step may still bring a pressure outside the limits' : null;
 }
@@ -59,6 +63,8 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
 export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
   const out: Check[] = [];
   const minLim = net.settings.minPressure;
+  // a class the import put in because the file held none proves nothing
+  const held = classUnknown(net) ? ' The file held no class: this is the one the import put in. Enter the real class.' : '';
   // maximum pressure vs pipe class
   let worstMax = { ratio: 0, pipe: '', s: 0, p: 0, cls: 0 };
   let worstMin = { p: Infinity, pipe: '', s: 0 };
@@ -80,10 +86,10 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   const fmt = (x: number) => x.toFixed(1);
   out.push(
     worstMax.ratio > 1
-      ? { level: 'fail', title: 'Maximum pressure exceeds the pipe class', detail: `${fmt(worstMax.p)} m in ${worstMax.pipe} at ${fmt(worstMax.s)} m, class ${fmt(worstMax.cls)} m (${Math.round(worstMax.ratio * 100)} %).`, where: { pipe: worstMax.pipe, s: worstMax.s } }
+      ? { level: held ? 'warn' : 'fail', title: 'Maximum pressure exceeds the pipe class', detail: `${fmt(worstMax.p)} m in ${worstMax.pipe} at ${fmt(worstMax.s)} m, class ${fmt(worstMax.cls)} m (${Math.round(worstMax.ratio * 100)} %).${held}`, where: { pipe: worstMax.pipe, s: worstMax.s } }
       : worstMax.ratio > 0.9
-        ? { level: 'warn', title: 'Maximum pressure is close to the pipe class', detail: `${fmt(worstMax.p)} m in ${worstMax.pipe} (${Math.round(worstMax.ratio * 100)} % of class).`, where: { pipe: worstMax.pipe, s: worstMax.s } }
-        : { level: 'pass', title: 'Maximum pressure within pipe class', detail: `Highest ${fmt(worstMax.p)} m in ${worstMax.pipe} (${Math.round(worstMax.ratio * 100)} % of class).`, where: { pipe: worstMax.pipe, s: worstMax.s } },
+        ? { level: 'warn', title: 'Maximum pressure is close to the pipe class', detail: `${fmt(worstMax.p)} m in ${worstMax.pipe} (${Math.round(worstMax.ratio * 100)} % of class).${held}`, where: { pipe: worstMax.pipe, s: worstMax.s } }
+        : { level: 'pass', title: 'Maximum pressure within pipe class', detail: `Highest ${fmt(worstMax.p)} m in ${worstMax.pipe} (${Math.round(worstMax.ratio * 100)} % of class).${held}`, where: { pipe: worstMax.pipe, s: worstMax.s } },
   );
   out.push(
     worstMin.p < minLim

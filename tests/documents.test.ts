@@ -265,19 +265,24 @@ else {
   t('the material written beside the size of the main is read from the drawing', ruleEvidence(doc).items.some((e) => e.type === 'pipe' && e.values.material === 'GRP'), ruleEvidence(doc).items.filter((e) => e.type === 'pipe'));
 }
 
+// ── the air flow curves of a model database, against the maker's catalogue ──
+{ const { airPoint } = await import('../src/app/modelDb'); const [kPa, q] = airPoint(-6.961811424, -15533.31654); // DN 150/200 at 0.52 bar absolute: 0.98 m³/s in the catalogue
+  t('an air flow curve keeps the flow of the catalogue', near(kPa, 48, 2e-3) && near(q / 3600, 0.98, 1e-3), [kPa, q]); }
+
 // ── a KYPipe model, written here cell by cell ─────────────────────────
 {
   const { importKypipe } = await import('../src/app/kypipe'); const b: number[] = [0x09, 0, 6, 0x10, 0, 6]; const u16 = (x: number) => b.push(x & 255, (x >> 8) & 255), f64 = (x: number) => b.push(...new Uint8Array(new Float64Array([x]).buffer));
   const sheet = (rows: (Record<number, string | number>)[]) => { b.push(0x0a, 0x09, 0, 6, 0x10, 0, 6); rows.forEach((r, i) => { for (const [c, v] of Object.entries(r)) { if (typeof v === 'number' && Number.isInteger(v) && v >= 0) { b.push(0x7e); u16(i); u16(+c); u16(1); const q = ((v << 2) | 2) >>> 0; b.push(q & 255, (q >> 8) & 255, (q >> 16) & 255, q >>> 24); } else if (typeof v === 'number') { b.push(0x03); u16(i); u16(+c); u16(1); f64(v); } else { b.push(0x04, 9 + v.length); u16(i); u16(+c); u16(1); u16(v.length); b.push(0); for (const ch of v) b.push(ch.charCodeAt(0)); } } }); };
   sheet([{ 0: 'settings', 3: 1 }]);
-  sheet([{ 0: 'Pump-1', 1: 0, 2: 5, 3: 10.5, 5: 73.5, 6: 11.25, 7: 63, 13: 4, 14: 1, 15: 1778, 19: 21 }, { 0: 'CV-1', 1: 10, 2: 5, 3: 10.5, 13: 12, 14: 2 }, { 0: 'J-1', 1: 20, 2: 5, 3: 10.75, 13: 1, 14: 3 }, { 0: 'SDO-1', 1: 30, 2: 5, 3: 10.75, 13: 13, 14: 4 }, { 1: 500, 2: 5, 3: 12, 13: 1, 14: 5 }, { 0: 'R-1', 1: 1000, 2: 5, 3: 14, 4: 14, 13: 3, 14: 6 }]);
+  sheet([{ 0: 'Pump-1', 1: 0, 2: 5, 3: 10.5, 5: 73.5, 6: 11.25, 7: 63, 13: 4, 14: 1, 15: 1778, 19: 21, 20: '~$2.25' }, { 0: 'CV-1', 1: 10, 2: 5, 3: 10.5, 13: 12, 14: 2, 17: 42.3, 19: 1 }, { 0: 'J-1', 1: 20, 2: 5, 3: 10.75, 13: 1, 14: 3 }, { 0: 'SDO-1', 1: 30, 2: 5, 3: 10.75, 13: 13, 14: 4 }, { 1: 500, 2: 5, 3: 12, 13: 1, 14: 5 }, { 0: 'R-1', 1: 1000, 2: 5, 3: 14, 4: 14, 13: 3, 14: 6 }]);
   sheet([{ 0: 'P-1', 1: 'Pump-1', 3: 'CV-1', 5: 1.5, 6: 250, 7: 130, 17: '2', 26: 1222.6 }, { 0: 'P-2', 1: 'J-1', 3: 'CV-1', 5: 2, 6: 250, 7: 130, 26: 1222.6 }, { 0: 'P-3', 1: 'J-1', 3: 'SDO-1', 5: 10, 6: 300, 7: 140, 26: 625.9 }, { 0: 'P-4', 1: 'SDO-1', 3: 'N5', 5: 1000, 6: 300, 7: 140, 26: 625.9 }, { 0: 'P-5', 1: 'N5', 3: 'R-1', 5: 900, 6: 300, 7: 140, 26: 625.9 }]);
   sheet([{ 0: '45Elbow, long radius', 1: '1', 2: 0.2 }, { 0: '*90Elbow, standard', 1: '2', 2: 0.75 }]); sheet([{ 0: 'pump-1', 1: 2, 2: 'speed ratio', 3: 1 }, { 0: 'pump-1', 1: 2, 2: 'trip', 3: '---' }]);
   for (let i = 0; i < 20; i++) b.push(0);
   const { network: k, notes: kn } = importKypipe(new Uint8Array(b), 'line.p2k'), st = solveSteady(k), q = st.flows.get('Pump-1 unit')!;
   t('a KYPipe file: points, pipes, fittings, wave speeds and the duty of the pump', k.pipes.length === 5 && near(k.pipes[3].length, 1000, 1e-6) && near(k.pipes[0].minorLoss ?? 0, 0.75, 1e-9) && near(k.pipes[4].wavespeed, 625.9, 1e-6) && near(k.pumps[0].curve[1][0], 0.063, 1e-9) && near(k.nodes.find((x) => x.id === 'Pump-1 suction')!.head!, 11.25, 1e-9) && k.name === 'line', kn);
+  t('its inertia, the loss of the check valve and the time it needs to close', near(k.pumps[0].inertia, 2.25 / 9.80665, 2e-3) && near(k.valves[0].k0, 2, 0.01) && k.valves[0].checkSpec?.closeTime === 1 && !k.pumps[0].checkValve && k.pumps[0].fourQuadrant === 'generic', JSON.stringify([k.pumps[0], k.valves[0]]));
   t('its valve faces away from the pump whichever way its pipes were drawn, and the line runs', st.converged && q > 0.04 && near(st.flows.get('P-2')!, -q, 1e-6) && k.valves[0].check === true, q);
-  t('its pump stop is kept, and what was not read is said', k.event.kind === 'pumpTrip' && k.event.targets[0] === 'Pump-1 unit' && k.event.start === 2 && k.receipt!.items.some((i) => i.group === 'left' && i.must && /SDO-1/.test(i.text)) && k.receipt!.items.some((i) => i.must && /inertia/.test(i.text)), k.receipt!.items.map((i) => i.text));
+  t('its pump stop is kept, and what was not read is said', k.event.kind === 'pumpTrip' && k.event.targets[0] === 'Pump-1 unit' && k.event.start === 2 && k.receipt!.items.some((i) => i.group === 'left' && i.must && /SDO-1/.test(i.text)) && k.receipt!.items.some((i) => /Inertia of pump and motor from the file: Pump-1 0.229/.test(i.text)) && k.receipt!.items.some((i) => /CV-1 1 s/.test(i.text)), k.receipt!.items.map((i) => i.text));
 }
 
 console.log(`${pass} passed, ${fail} failed`);

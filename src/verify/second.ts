@@ -33,8 +33,8 @@ export function notCovered(net: Network): string[] {
   }
   for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); }
   for (const p of net.pumps) {
-    if (p.fourQuadrant) out.add('a pump that turns backwards'); if (p.checkValve && real(p.checkSpec)) out.add('a check valve inside a pump that closes late');
-    if (!p.checkValve) out.add('a pump without a check valve'); if (p.vsd && p.vsd.active !== false) out.add('a pump that holds a pressure by its speed'); if (p.motor && ev.some((e) => e.pumpMode === 'start' && e.targets.includes(p.id))) out.add('a motor start by its torque curve'); if (p.power) out.add('a constant-power pump');
+    if (p.fourQuadrant === 'suter') out.add('a pump with its own four-quadrant data'); if (p.checkValve && real(p.checkSpec)) out.add('a check valve inside a pump that closes late');
+    if (!p.checkValve && !p.fourQuadrant) out.add('a pump without a check valve'); if (p.vsd && p.vsd.active !== false) out.add('a pump that holds a pressure by its speed'); if (p.motor && ev.some((e) => e.pumpMode === 'start' && e.targets.includes(p.id))) out.add('a motor start by its torque curve'); if (p.power) out.add('a constant-power pump');
   }
   for (const v of net.valves) { if (v.control?.active) out.add('a control valve that keeps acting'); if (v.turbine) out.add('a turbine'); }
   if (ev.some((e) => e.pumpMode === 'speed' || e.pumpMode === 'torque')) out.add('a speed or torque law of a drive');
@@ -85,8 +85,11 @@ function rotor(p: Pump): Rotor {
     const x = q / w, h = x > end ? hEnd + fall * (x - end) : !one && !three && x < pts[0][0] ? pts[0][1] + start * (x - pts[0][0]) : full(x), over = q - w * end;
     return w * w * h - (over > 0 && w < 1 ? rest * (1 - w) * over * over : 0);
   };
-  const flow = (dh: number, w: number) => { // forward flow only: the pumps here have a check valve
-    if (head(0, w) <= dh && head(end * w * 0.2, w) <= dh) return 0;
+  // back through the impeller: the head of the turning wheel and the loss of the wheel at rest both stand against the water
+  const back = !p.checkValve, top = Math.max(full(0), 0);
+  const flow = (dh: number, w: number) => {
+    if (back && w * w * top < dh) return -Math.sqrt((dh - w * w * top) / rest);
+    if (head(0, Math.max(w, 0)) <= dh && head(end * w * 0.2, w) <= dh) return 0;
     let lo = 0, hi = Math.max(end * w, qr * 0.01); while (head(hi, w) > dh && hi < 100 * end) hi *= 1.6;
     for (let k = 0; k < 60 && hi - lo > 1e-12 * end; k++) { const m = (lo + hi) / 2; if (head(m, w) > dh) lo = m; else hi = m; } return (lo + hi) / 2;
   };
@@ -94,7 +97,7 @@ function rotor(p: Pump): Rotor {
   const Om = (2 * Math.PI * p.speed) / 60, Tr = (RHO * G * qr * Math.max(rated, 0)) / (Math.max(p.efficiency, 0.05) * Om);
   let a = 0, b = 0; for (let k = 1; k <= 24; k++) { const x = k / 20, eta = Math.max(0.05, p.efficiency * x * (2 - x)), t = (RHO * G * x * qr * Math.max(full(x * qr) , 0)) / (eta * Om * Math.max(Tr, 1e-9)); a += (1 - x) * (t - 1.372 * x + 0.372 * x * x); b += (1 - x) ** 2; }
   const T0 = Math.min(1.4, Math.max(0.1, a / b));
-  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; return Tr * (T0 * w * w + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
+  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; return Tr * (T0 * w * Math.abs(w) + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
 }
 
 /** Air through an orifice, kg/s, from absolute pressure a to b, Pa. */
@@ -292,7 +295,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     before.push(() => {
       for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { cur = a; wAt = w; } }
       if (!cur) return; const x = now - cur.t0, m = cur.e.pumpMode ?? 'trip', T = cur.e.duration ?? 0;
-      if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, half = Math.max(0, w + (dt / 2) * f(w)); w = Math.max(0, w + Math.min(dt, x) * f(half)); }
+      if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, low = p.checkValve ? 0 : -3, half = Math.max(low, w + (dt / 2) * f(w)); w = Math.max(low, w + Math.min(dt, x) * f(half)); }
       else if (m === 'ramp') w = T > 0 ? Math.max(0, wAt * (1 - x / T)) : 0; else { on = true; w = T > 0 ? Math.min(w0, Math.max(0, (w0 * x) / T)) : w0; }
     });
     add(l);

@@ -3,12 +3,15 @@
 import { PIPE_MATERIALS, typicalWall } from './catalogues';
 import { dutyCurve } from './guess';
 import { solveSteady } from '../engine/steady';
-import { valveArea } from '../engine/devices';
+import { curveMassFlow, orificeMassFlow, valveArea } from '../engine/devices';
 import { leftBehind, Ledger, receiptFromNotes } from './receipt';
 import { SqliteFile, type Row } from './sqliteRead';
 import { defaultSettings, type ControlValve, type NetNode, type Network, type Pipe, type Pump, type SurgeVessel, type TransientEvent, type Valve } from '../engine/types';
 
 const FT = 0.3048, CFS = FT ** 3, PSI = 0.70307, LBFT2 = 0.0421401;
+const GPM_M3H = 1000 / (3.785411784 * 60); // US gallons a minute in one m³/h
+/** A point of an air flow curve: the file keeps psi and US gallons a minute; here kPa and m³/h of free air. */
+export const airPoint = (psi: number, gpm: number): [number, number] => [r(Math.abs(psi) * 6.894757, 3), r(Math.abs(gpm) / GPM_M3H, 1)];
 const N = (x: unknown) => (typeof x === 'number' ? x : Number(x ?? 0) || 0);
 const r = (x: number, d = 4) => +x.toFixed(d);
 
@@ -60,12 +63,12 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   const T = Object.fromEntries(['IdahoTank_Physical_Data', 'ConventionalTank_Physical_Data', 'ConventionalTank_InitialSettings_Data', 'AirValve_Hammer_Data', 'CheckValve_Hammer_Data', 'HydropneumaticTank_Hammer_Data', 'HydropneumaticTank_Physical_Data', 'SurgeTank_Hammer_Data', 'BaseDirectedNode_HMIDataSetTopology_Data', 'BaseLink_HMIDataSetTopology_Data', 'BaseLink_Physical_Data', 'IdahoPipe_Physical_Data', 'IdahoPipe_Hammer_Data', 'IdahoPipe_InitialSettings_Data', 'StandardPump_Physical_Data', 'BasePump_InitialSettings_Data', 'BasePump_Hammer_Data', 'BaseValve_Physical_Data', 'BaseValve_InitialSettings_Data', 'BaseValve_Hammer_Data', 'TCV_Hammer_Data', 'TCV_Physical_Data', 'TCV_InitialSettings_Data', 'PressureValve_InitialSettings_PressureValveSetting_ValvePressureType', 'PressureValve_InitialSettings_PressureValveSetting_ValveHGLType', 'BaseLink_HmiDataSetGeometry_Data'].map((t) => [t, table(t)])) as Record<string, Map<number, Row>>;
   const levels = list('HydropneumaticTank_Hammer_VariableLevelCurve');
   // air flow curves of the makers, stored in standard cubic feet a minute (70 °F) and psi: Nm³/h and kPa here
-  const airCurves = new Map([...list('AirFlowCurve_AirFlowPressureCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [r(Math.abs(N(x.AirFlowPressureCurve_Pressure)) * 6.894757, 3), r(Math.abs(N(x.AirFlowPressureCurve_Flow)) / 0.6340129, 1)]).sort((p, q) => p[0] - q[0])]));
+  const airCurves = new Map([...list('AirFlowCurve_AirFlowPressureCurve')].map(([id, a]) => [id, a.map((x) => airPoint(N(x.AirFlowPressureCurve_Pressure), N(x.AirFlowPressureCurve_Flow))).sort((p, q) => p[0] - q[0])]));
   const directed = new Set(['StandardPump', 'VariableSpeedPumpBattery', 'PRV', 'PSV', 'PBV', 'FCV', 'TCV', 'GPV', 'CheckValve', 'OrificeBetweenTwoPipes', 'ValveWithLinearAreaChange', 'Turbine']);
   // only what the pipes in use touch
   const topo = [...T.IdahoPipe_Physical_Data.keys()].filter(live).map((id) => ({ id, a: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStartNodeID), b: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStopNodeID) })).filter((p) => p.a && p.b);
   const touched = new Set(topo.flatMap((p) => [p.a, p.b]));
-  const offSize: string[] = [], freeEnds: string[] = [], chambers: string[] = []; let vented = 0, airs = 0, curved = 0;
+  const offSize: string[] = [], freeEnds: string[] = [], chambers: string[] = [], odd: string[] = []; let vented = 0, airs = 0, curved = 0;
   for (const id of touched) {
     const kind = kinds.get(id) ?? 'IdahoJunction', z = elev.get(id) ?? 0, [x, y] = xy.get(id) ?? [0, 0], lb = label.get(id) || `N${id}`;
     if (directed.has(kind)) {
@@ -90,7 +93,11 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       const slow = N(a.Hammer_TimeToClose), at0 = N(a.Hammer_InitialAirVolume) * CFS, turn = N(a.Hammer_TransitionVolume) * CFS, more = { ...(slow > 0 && t !== 3 ? { closeTime: r(slow, 3) } : {}), ...(at0 > 0 ? { initialAir: r(at0, 6) } : {}), ...(t === 2 && N(a.AirValveTransitionType) === 0 && turn > 0 ? { switchVolume: r(turn, 6) } : {}) };
       if (N(a.AirFlowCalculationMethod) === 1) { // the maker's curves instead of orifices
         const inC = airCurves.get(N(a.Hammer_AirInflowOrificeAirFlowCurve)), three = t === 2, outC = airCurves.get(N(three ? a.Hammer_LargeAirOutflowOrificeAirFlowCurve : a.Hammer_AirOutflowOrificeAirFlowCurve)), slam = three ? airCurves.get(N(a.Hammer_SmallAirOutflowOrificeAirFlowCurve)) : undefined;
-        if (inC?.length && outC?.length) { n.airValve = { inDiameter: r(inD, 5), outDiameter: r(out || inD, 5), type: 'curve', inCurve: inC, outCurve: outC, ...(slam?.length ? { slamCurve: slam, switchHead: r(N(a.Hammer_TransitionPressure) * PSI, 3) } : {}) }; curved++; }
+        if (inC?.length && outC?.length) {
+          // with curves the openings written beside them are not used by that program, and often belong to another valve
+          const need = Math.sqrt((4 / Math.PI) * Math.max(0, ...inC.filter(([dp]) => dp > 1).map(([dp]) => curveMassFlow(inC, dp) / orificeMassFlow(1, 101325, Math.max(101325 - dp * 1000, 1))))), wide = need > 1.03 * Math.max(inD, out);
+          if (wide) odd.push(`${n.id} (${Math.round(inD * 1000)} → ${Math.round(need * 1000)} mm)`);
+          n.airValve = { inDiameter: r(wide ? need : inD, 5), outDiameter: r(wide ? need : out || inD, 5), type: 'curve', inCurve: inC, outCurve: outC, ...(slam?.length ? { slamCurve: slam, switchHead: r(N(a.Hammer_TransitionPressure) * PSI, 3) } : {}) }; curved++; }
       }
       Object.assign(n.airValve, more);
     } else if (kind === 'HydropneumaticTank') {
@@ -202,6 +209,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   if (chambers.length) notes.push(`The air space above the dipping tube has the volume of the file, and the diameter was made to agree with it: ${chambers.join(', ')}.`);
   if (offSize.length) notes.push(`Surge vessels whose volume does not agree with their table of levels and diameters: ${offSize.join(', ')}. The volume of the file was taken, with the widest diameter of the table.`);
   if (curved) notes.push(`${curved} air valves follow the makers' air flow curves in the file.`);
+  if (odd.length) notes.push(`The opening written beside the air flow curve is too small for the curve. The curve was kept, and the opening follows it: ${odd.slice(0, 6).join(', ')}${odd.length > 6 ? ` and ${odd.length - 6} more` : ''}.`);
   const km = pipes.reduce((q, p) => q + p.length, 0) / 1000;
   notes.unshift(`${nodes.length} nodes, ${pipes.length} pipes (${km.toFixed(1)} km), ${pumps.length} pump${pumps.length === 1 ? '' : 's'}, ${valves.length} valve${valves.length === 1 ? '' : 's'}, ${airs} air valves, ${nodes.filter((n) => n.vessel).length} surge vessels${vented ? ` (${vented} with a dipping tube)` : ''}.`);
   if (trips.length) notes.push(`The pump stop of the file was kept: ${trips.map((t) => t.id).join(', ')} at ${Math.min(...trips.map((t) => t.at))} s.`);

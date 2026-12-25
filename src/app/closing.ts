@@ -4,7 +4,7 @@
 import { runTransient } from '../engine/transient';
 import { solveSteady } from '../engine/steady';
 import type { Network, ValveLaw } from '../engine/types';
-import { DEFAULT_CLASS } from '../engine/results';
+import { classHead } from '../engine/results';
 import { deliveryEnds, scenarioNet, waveTravel, type Scenario } from './autopilot/scenarios';
 
 export interface ClosingResult {
@@ -62,7 +62,7 @@ export function shortestClosing(net0: Network, tank: string, shut: string[], law
     const closing = 300, x = v.net.valves.find((q) => q.id === v.valve)!, s0 = solveSteady(net), up = [x.from, x.to].map((n) => ({ h: s0.heads.get(n) ?? 0, z: net.nodes.find((q) => q.id === n)!.elev })).sort((a, b) => b.h - a.h)[0], p0 = Math.max(up.h - up.z, 0);
     const go = (hold: number) => {
       const sc: Scenario = { id: 'closing', name: 'closing', why: '', events: [{ kind: 'valveClose', targets: [v.valve], start: 1, duration: closing, finalOpening: 0, hold }], shut, duration: Math.round(closing + Math.max(60, 5 * T2)) }, m = scenarioNet(net, sc), r = runTransient(m, { envelopeOnly: true });
-      let ratio = 0, maxP = -Infinity; for (const e of r.envelopes) { if (e.id === v.behind) continue; const cls = Math.min(m.pipes.find((p) => p.id === e.id)?.pressureClass ?? DEFAULT_CLASS, m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const hi = e.hMax[i] - e.z[i]; ratio = Math.max(ratio, hi / cls); maxP = Math.max(maxP, hi); } }
+      let ratio = 0, maxP = -Infinity; for (const e of r.envelopes) { if (e.id === v.behind) continue; const cls = Math.min(classHead(m, m.pipes.find((p) => p.id === e.id)), m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const hi = e.hMax[i] - e.z[i]; ratio = Math.max(ratio, hi / cls); maxP = Math.max(maxP, hi); } }
       const a = r.acted?.find((q) => q.kind === 'paused'); say?.(`A pilot that pauses the valve at ${hold.toFixed(0)} m: highest pressure ${maxP.toFixed(0)} m, ${Math.round(ratio * 100)} % of class.`);
       return { ok: ratio <= 0.997 && !!a, hold, maxP, shut: a ? 1 - (a.stroke ?? 0) : 1, at: a?.time ?? 0 };
     };
@@ -77,7 +77,7 @@ export function shortestClosing(net0: Network, tank: string, shut: string[], law
     const m = scenarioNet(net, sc), r = runTransient(m, { envelopeOnly: true });
     // the short pipe behind the valve is open to the tank: its suction as the valve shuts says nothing about the main
     let maxP = -Infinity, maxAt = '', minP = Infinity, ratio = 0;
-    for (const e of r.envelopes) { if (e.id === v.behind) continue; const cls = Math.min(m.pipes.find((p) => p.id === e.id)?.pressureClass ?? DEFAULT_CLASS, m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const hi = e.hMax[i] - e.z[i]; if (hi > maxP) { maxP = hi; maxAt = `${e.id} at ${e.s[i].toFixed(0)} m`; } ratio = Math.max(ratio, hi / cls); minP = Math.min(minP, e.hMin[i] - e.z[i]); } }
+    for (const e of r.envelopes) { if (e.id === v.behind) continue; const cls = Math.min(classHead(m, m.pipes.find((p) => p.id === e.id)), m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const hi = e.hMax[i] - e.z[i]; if (hi > maxP) { maxP = hi; maxAt = `${e.id} at ${e.s[i].toFixed(0)} m`; } ratio = Math.max(ratio, hi / cls); minP = Math.min(minP, e.hMin[i] - e.z[i]); } }
     // the search runs on a coarser grid, good to about 0.3 %
     const o = { pass: ratio <= 0.997 && minP >= net.settings.minPressure - 1e-6, maxP, maxAt, minP, high: ratio > 0.997 }; seen.set(t, o); return o;
   };

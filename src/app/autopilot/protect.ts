@@ -1,6 +1,7 @@
 // Autopilot, stage "Protect": the realistic protection options for the system, each tested against EVERY case,
 // costed with editable unit rates and ranked — cheapest option that passes every case first, then by margin.
 // The recommended option gets an uncertainty check (wave speed, stroke, inertia, time step).
+import { classHead, classUnknown } from '../../engine/results';
 import { extremes } from '../../engine/accuracy';
 import { verify } from '../../verify/trust';
 import { pipesOnSide, sizeVessel, uncertainty } from '../../engine/analysis';
@@ -132,13 +133,15 @@ export function designProtection(net: Network, scenarios: Scenario[], o: StudyOp
  *  They are given the class they need, every option carries the cost, and the designs are judged on the surge alone. */
 const strong = new WeakMap<Network, { net: Network; items: CostItem[]; say: string }>();
 export function classesFirst(net: Network, scenarios: Scenario[], rates: Rates = DEFAULT_RATES): { net: Network; items: CostItem[]; say: string } {
-  const had = strong.get(net); if (had) return had; const need = new Map<string, { p: number; of: string }>();
+  const had = strong.get(net); if (had) return had; const blank = classUnknown(net), need = new Map<string, { p: number; of: string }>();
   for (const s of scenarios) { const m = scenarioNet(net, s), H = solveSteady(m).heads, z = new Map(m.nodes.map((n) => [n.id, n.elev])); for (const p of m.pipes) for (const id of [p.from, p.to]) { const h = H.get(id), e = z.get(id); if (h === undefined || e === undefined) continue; const v = h - e; if (v > (need.get(p.id)?.p ?? -Infinity)) need.set(p.id, { p: v, of: s.name }); } }
   const up = new Map<number, { L: number; cost: number; p: number; of: string }>(), pipes = net.pipes.map((p) => {
     const q = need.get(p.id), cls = p.pressureClass ?? 100; if (!q || q.p <= cls) return p; const next = PIPE_CLASSES.find((c) => c >= q.p * 1.1) ?? Math.ceil(q.p * 1.1), a = up.get(next) ?? { L: 0, cost: 0, p: 0, of: '' };
     a.L += p.length; a.cost += rates.pipeClassPerMmPerM * p.diameter * 1000 * p.length * (PIPE_CLASSES.filter((c) => c > cls && c <= next).length || 1); if (q.p > a.p) { a.p = q.p; a.of = q.of; } up.set(next, a); return { ...p, pressureClass: next };
   });
-  const out = { net: up.size ? { ...net, pipes } : net, items: [...up].sort((a, b) => a[0] - b[0]).map(([c, a]) => ({ what: `Pipe class of ${c} m, whatever the protection`, qty: `${round(a.L)} m`, cost: a.cost })), say: [...up].map(([c, a]) => `${round(a.L)} m of pipe carries up to ${a.p.toFixed(0)} m before any surge ("${a.of}"), more than the class entered: it needs a class of ${c} m, whatever the protection.`).join(' ') };
+  let top = { p: 0, of: '' }; for (const q of need.values()) if (q.p > top.p) top = q;
+  // a class the import put in is no finding: the pipe is taken as strong enough, and what it has to carry is said
+  const out = blank ? { net, items: [] as CostItem[], say: `The pressure class of the pipes is not known, so the designs are judged on the low pressures alone. Before any surge the pipes carry up to ${top.p.toFixed(0)} m ("${top.of}"): make sure that their class is above this.` } : { net: up.size ? { ...net, pipes } : net, items: [...up].sort((a, b) => a[0] - b[0]).map(([c, a]) => ({ what: `Pipe class of ${c} m, whatever the protection`, qty: `${round(a.L)} m`, cost: a.cost })), say: [...up].map(([c, a]) => `${round(a.L)} m of pipe carries up to ${a.p.toFixed(0)} m before any surge ("${a.of}"), more than the class entered: it needs a class of ${c} m, whatever the protection.`).join(' ') };
   strong.set(net, out); if (out.net !== net) strong.set(out.net, { net: out.net, items: [], say: '' }); return out;
 }
 
@@ -197,7 +200,7 @@ function suctionFails(net: Network, nodes: string[], first = 0): string[] {
     return net.pipes.some((p) => {
       if (p.from !== id && p.to !== id) return false;
       const e = r.envelopes.find((x) => x.id === p.id);
-      return !!e && e.s.some((_, i) => e.hMin[i] - e.z[i] < net.settings.minPressure || e.cavMax[i] > 1e-4 || e.hMax[i] - e.z[i] > (p.pressureClass ?? 100));
+      return !!e && e.s.some((_, i) => e.hMin[i] - e.z[i] < net.settings.minPressure || e.cavMax[i] > 1e-4 || e.hMax[i] - e.z[i] > classHead(net, p));
     });
   });
 }
@@ -646,7 +649,7 @@ export function studyFinish(given: Network, scenarios: Scenario[], base: Scenari
       }
       const u = uncertainty(gNet, r0); variants.unshift(...u.runs.map((r) => r.label));
       for (const e of u.envelopes) {
-        const cls = gNet.pipes.find((p) => p.id === e.id)?.pressureClass ?? 100;
+        const cls = classHead(gNet, gNet.pipes.find((p) => p.id === e.id));
         for (let i = 0; i < e.s.length; i++) { minP = Math.min(minP, e.hMin[i] - e.z[i]); maxRatio = Math.max(maxRatio, (e.hMax[i] - e.z[i]) / cls); }
       }
       // the calculation itself: a coarse time step rounds off short, sharp drops, so the design must hold with a finer one too

@@ -77,5 +77,11 @@ export function make(seed: number): Made {
   if (av && yes(0.15)) { av.initialAir = r3(d * d * u(0.5, 8)); tags.push('air at the start'); } if (av && av.type === 'threeStage' && yes(0.4)) av.switchVolume = r3(d * d * u(0.2, 2));
   if (yes(0.06)) { const w = free(); if (w) { w.flowSchedule = yes(0.5) ? { mode: 'sine', amplitude: r3(Q * u(0.05, 0.2)), period: r3(u(4, 40)) } : { mode: 'table', table: [[0, 0], [2, 0], [r3(u(3, 12)), r3(Q * u(0.05, 0.25))]] }; tags.push('changing outflow'); } }
   if (yes(0.05)) { const w = free(); if (w) { w.outlet = { diameter: 0.1, trigger: 'time', time: 3, openTime: r3(u(0, 5)), ...(yes(0.5) ? { curve: [[0, 0], [20, r3(Q * 0.1)], [80, r3(Q * 0.2)]] } : { diameter: r3(d * 0.2) }) }; tags.push('outlet'); } }
+  { // one pump behind a check valve that takes its time, so that the water turns through the impeller (its own random numbers: the other systems stay as they were)
+    const R2 = rng(seed ^ 0x3c6ef372), P = net.pumps[0]; if (net.pumps.length === 1 && P.checkValve && !P.controlValve && (R2() < 0.12 || process.env.LATE)) {
+      nodes.push({ ...at('d'), id: 'dp', vessel: undefined, sav: undefined, airValve: undefined, relief: undefined, demand: undefined }); P.to = 'dp'; P.checkValve = false; delete P.checkSpec; P.fourQuadrant = 'generic';
+      net.valves.push({ id: 'NRV', from: 'dp', to: 'd', diameter: d, k0: r3(0.5 + 2 * R2()), opening: 1, check: true, checkSpec: { mode: 'delay', delay: 0, closeTime: r3(0.2 + 2 * R2()) } }); tags.push('late check valve at the pump');
+    }
+  }
   return { net, tags };
 }

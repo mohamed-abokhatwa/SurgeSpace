@@ -2,6 +2,7 @@
 //  · the volume: water for the line until the flow has turned (or the line has drained);
 //  · the length of the tube: a short one leaves too little air to soften the first drop, a long one stretches that air
 //    further below atmospheric pressure before outside air can enter.
+import { classHead } from '../engine/results';
 import { drainsAfterStop } from '../engine/drain';
 import { pipesOnSide } from '../engine/analysis';
 import { solveSteady } from '../engine/steady';
@@ -107,7 +108,7 @@ export function sizeDipTank(net0: Network, node: string, lim: DipLimits = {}, sa
 export function tryTanks(m: Network, V: number, share: number, length: number, need: number, drains: boolean, only?: Set<string>): DipTrial {
   const r = runSettled(m, { envelopeOnly: true }, { maxRuntimeMs: 12000 });
   let min = Infinity, at = '', max = 0, ratio = 0, cav = 0, cavAt = '';
-  for (const e of r.envelopes) { if (only && !only.has(e.id)) continue; const p = m.pipes.find((x) => x.id === e.id), cls = Math.min(p?.pressureClass ?? 100, m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const lo = e.hMin[i] - e.z[i], hi = e.hMax[i] - e.z[i]; if (lo < min) { min = lo; at = `${e.id}, ${Math.round(e.s[i])} m`; } max = Math.max(max, hi); ratio = Math.max(ratio, hi / cls); if (e.cavMax[i] > cav) { cav = e.cavMax[i]; cavAt = `${e.id}, ${Math.round(e.s[i])} m`; } } }
+  for (const e of r.envelopes) { if (only && !only.has(e.id)) continue; const p = m.pipes.find((x) => x.id === e.id), cls = Math.min(classHead(m, p), m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const lo = e.hMin[i] - e.z[i], hi = e.hMax[i] - e.z[i]; if (lo < min) { min = lo; at = `${e.id}, ${Math.round(e.s[i])} m`; } max = Math.max(max, hi); ratio = Math.max(ratio, hi / cls); if (e.cavMax[i] > cav) { cav = e.cavMax[i]; cavAt = `${e.id}, ${Math.round(e.s[i])} m`; } } }
   const empty = !drains && Object.values(r.vessels).some((v) => v.emptied);
   const why = min < need ? `the lowest pressure is ${min.toFixed(1)} m at ${at}` : cav >= 1e-4 ? `the water still separates (${(cav * 1000).toFixed(1)} L of vapour at ${cavAt})` : empty ? 'the tank runs empty and air enters the line' : ratio > 1 ? `the highest pressure is ${max.toFixed(0)} m, over the pipe class` : undefined;
   return { V, share, length, min, at, max, ok: !why, why };

@@ -2,7 +2,7 @@
 // design report, and a run of each with the result that matters (worst high and low pressure, vapour cavities,
 // slams, failed checks). Pure functions: the same code runs in the app's worker and in the tests.
 import { thin } from '../thin';
-import { designChecks, DEFAULT_CLASS, type Check } from '../../engine/results';
+import { classHead, designChecks, type Check } from '../../engine/results';
 import { solveSteady } from '../../engine/steady';
 import { runSettled, type TransientResult } from '../../engine/transient';
 import { drainsAfterStop, drainText } from '../../engine/drain';
@@ -266,7 +266,7 @@ export function summarise(net: Network, sc: Pick<Scenario, 'id' | 'name'>, r: Tr
   for (const e of r.envelopes) {
     pipeMax[e.id] = -Infinity;
     const pipe = net.pipes.find((p) => p.id === e.id);
-    const cls = Math.min(pipe?.pressureClass ?? DEFAULT_CLASS, net.settings.maxPressure ?? Infinity);
+    const cls = Math.min(classHead(net, pipe), net.settings.maxPressure ?? Infinity);
     for (let i = 0; i < e.s.length; i++) {
       const pMax = e.hMax[i] - e.z[i], pMin = e.hMin[i] - e.z[i];
       if (pMax > maxP) { maxP = pMax; maxAt = `${e.id} at ${e.s[i].toFixed(0)} m`; }

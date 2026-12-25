@@ -671,6 +671,8 @@ export const AR_PANELS: Record<string, string> = {
   'check that holds': 'فحص ناجح',
   'checks that hold': 'فحوص ناجحة',
   'Import receipt': 'إيصال الاستيراد',
+  'Class of the pipes': 'فئة ضغط الأنابيب',
+  'Not known: judge without it': 'غير معروفة: احكم من دونها',
   'everything is confirmed': 'تم تأكيد كل شيء',
   'item can change the answer and waits for you': 'عنصر قد يغيّر النتيجة وينتظر تأكيدك',
   'items can change the answer and wait for you': 'عناصر قد تغيّر النتيجة وتنتظر تأكيدك',

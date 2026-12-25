@@ -3,7 +3,7 @@
 // judged on its own side of the pumps, and at the end each one is made as small as every case allows.
 import { runSettled } from '../../engine/transient';
 import type { Network, SurgeVessel } from '../../engine/types';
-import { DEFAULT_CLASS } from '../../engine/results';
+import { classHead } from '../../engine/results';
 import { pumpStations, scenarioNet, type Scenario } from './scenarios';
 
 /** Volumes that are made and ordered, m³. */
@@ -29,7 +29,7 @@ export function fitter(net0: Network, scenarios: Scenario[], gov: Scenario, say:
     const m = scenarioNet(put(net, vs), sc), r = runSettled(m, { envelopeOnly: true }, { maxRuntimeMs: 25000, maxDuration: Math.max(300, sc.duration) }); runs++; // five minutes hold the low swing; the design is then run to its end with every case
     const side = (): Side => ({ min: Infinity, at: { pipe: '', s: 0 }, ratio: 0, short: 0 }), out: Look = { delivery: side(), suction: side(), emptied: Object.entries(r.vessels).filter(([, v]) => v.emptied).map(([k]) => k) };
     const pipes = new Map(m.pipes.map((p) => [p.id, p]));
-    for (const e of r.envelopes) { const p = pipes.get(e.id); if (!p) continue; const o = out[suction.has(p.from) ? 'suction' : 'delivery'], cls = Math.min(p.pressureClass ?? DEFAULT_CLASS, m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const lo = e.hMin[i] - e.z[i]; if (lo < o.min) { o.min = lo; o.at = { pipe: p.id, s: e.s[i] }; } o.ratio = Math.max(o.ratio, (e.hMax[i] - e.z[i]) / cls); if (i) o.short += (e.s[i] - e.s[i - 1]) * Math.max(0, limit + 0.25 - lo); } }
+    for (const e of r.envelopes) { const p = pipes.get(e.id); if (!p) continue; const o = out[suction.has(p.from) ? 'suction' : 'delivery'], cls = Math.min(classHead(m, p), m.settings.maxPressure ?? Infinity); for (let i = 0; i < e.s.length; i++) { const lo = e.hMin[i] - e.z[i]; if (lo < o.min) { o.min = lo; o.at = { pipe: p.id, s: e.s[i] }; } o.ratio = Math.max(o.ratio, (e.hMax[i] - e.z[i]) / cls); if (i) o.short += (e.s[i] - e.s[i - 1]) * Math.max(0, limit + 0.25 - lo); } }
     seen.set(key, out); return out;
   };
   const okSide = (r: Look, s: FitVessel['side'], vs: FitVessel[]) => r[s].min >= limit + 0.25 && r[s].ratio <= 1 && !r.emptied.some((n) => vs.find((v) => v.node === n)?.side === s);

@@ -1397,3 +1397,5 @@ details.pgroup > summary:hover { color: var(--select); }
 .about-h { display: flex; gap: 16px; align-items: center; margin: 4px 0 16px; } .about-h h2 { margin: 0; font-size: 24px; letter-spacing: -.01em; } .about-h p { margin: 2px 0 7px; color: var(--muted); }
 .about h3 { font-size: 14px; margin: 18px 0 6px; } .about ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 5px; font-size: 13.5px; } .about > p { font-size: 13.5px; margin: 6px 0; }
 .about-g { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .about-g > div { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; } .about-g p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+
+.rc-ask { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .rc-ask select { min-width: 150px; } .rc-dot.on { background: var(--warn, #b45309); opacity: 1; width: 8px; height: 8px; }

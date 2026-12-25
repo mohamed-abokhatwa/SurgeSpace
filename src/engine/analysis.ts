@@ -2,7 +2,7 @@
 import { solveSteady } from './steady';
 import { runSettled, runTransient, withDuration, type PipeEnvelope, type RunOptions, type TransientResult } from './transient';
 import { allEvents, type Network } from './types';
-import { DEFAULT_CLASS, cavityThreshold } from './results';
+import { classHead, cavityThreshold } from './results';
 export * from './results';
 
 export interface UncertaintyRun {
@@ -142,7 +142,7 @@ export function sizeVessel(net: Network, nodeId: string, onProgress?: (msg: stri
     let ratio = 0;
     for (const e of r.envelopes) {
       if (only && !only.has(e.id)) continue;
-      const cls = trial.pipes.find((p) => p.id === e.id)!.pressureClass ?? DEFAULT_CLASS;
+      const cls = classHead(trial, trial.pipes.find((p) => p.id === e.id));
       for (let i = 0; i < e.s.length; i++) ratio = Math.max(ratio, (e.hMax[i] - e.z[i]) / cls);
     }
     const emptied = Object.values(r.vessels).some((v) => v.emptied);

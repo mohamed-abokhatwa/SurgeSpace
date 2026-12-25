@@ -4,7 +4,7 @@ import type { Network } from '../engine/types';
 import type { Row } from './sqliteRead';
 
 export type ReceiptGroup = 'read' | 'assumed' | 'left';
-export interface ReceiptItem { key: string; group: ReceiptGroup; /** It can change the answer: to be confirmed. */ must?: boolean; text: string; detail?: string; ok?: boolean }
+export interface ReceiptItem { key: string; group: ReceiptGroup; /** It can change the answer: to be confirmed. */ must?: boolean; /** The engineer does not know it either. */ none?: boolean; text: string; detail?: string; ok?: boolean }
 export interface Receipt { file: string; items: ReceiptItem[] }
 
 /** How many items still wait for the engineer. */
@@ -12,8 +12,18 @@ export const openReceipt = (n: Pick<Network, 'receipt'>) => n.receipt?.items.fil
 const tick = <T extends Pick<Network, 'receipt'>>(n: T, text: Set<string>, ok: boolean): T => (n.receipt ? { ...n, receipt: { ...n.receipt, items: n.receipt.items.map((i) => (i.must && text.has(i.text) ? { ...i, ok } : i)) } } : n);
 /** Confirm items (all when none is named), here and in the other cases of the same file. */
 export function confirmReceipt(n: Network, keys?: string[], ok = true): Network {
-  if (!n.receipt) return n; const text = new Set(n.receipt.items.filter((i) => i.must && (!keys || keys.includes(i.key))).map((i) => i.text));
+  if (!n.receipt) return n; const text = new Set(n.receipt.items.filter((i) => i.must && (keys ? keys.includes(i.key) : !asksClass(i))).map((i) => i.text));
   return { ...tick(n, text, ok), ...(n.cases ? { cases: n.cases.map((c) => ({ ...c, model: tick(c.model, text, ok) })) } : {}) };
+}
+
+const NO_CLASS = /^Pressure classes are not in the file/;
+export const asksClass = (i: ReceiptItem) => NO_CLASS.test(i.text);
+/** The class of every pipe, here and in the other cases of the same file; the question of the receipt is answered with it. */
+export function giveClass(n: Network, head: number | null): Network {
+  const mark = (m: Pick<Network, 'receipt'>) => (m.receipt ? { receipt: { ...m.receipt, items: m.receipt.items.map((i) => (asksClass(i) ? { ...i, ok: true, none: head === null } : i)) } } : {});
+  if (head === null) return { ...n, ...mark(n), ...(n.cases ? { cases: n.cases.map((c) => ({ ...c, model: { ...c.model, ...mark(c.model) } })) } : {}) };
+  const put = <T extends Pick<Network, 'receipt' | 'pipes'>>(m: T): T => ({ ...m, ...mark(m), pipes: m.pipes.map((p) => ({ ...p, pressureClass: head })) });
+  return { ...put(n), ...(n.cases ? { cases: n.cases.map((c) => ({ ...c, model: put(c.model as Network) as typeof c.model })) } : {}) };
 }
 
 /** The notes of an importer, sorted: what it put in by itself, what it could not take, and what it read. */
