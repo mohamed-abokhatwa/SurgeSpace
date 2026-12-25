@@ -194,17 +194,19 @@ export function reliefLift(r: ReliefValve, p: number, was = 0, dt = Infinity): n
 
 // ── surge anticipation valve ──────────────────────────────────────────
 /** What a surge anticipation valve remembers from one time step to the next. */
-export interface SavState { open: number; /** When low pressure opened it, or -1. */ since: number; /** Low pressure may open it. */ armed: boolean; high: boolean; opened: number }
+export interface SavState { open: number; /** When low pressure opened it, or -1. */ since: number; /** Low pressure may open it. */ armed: boolean; high: boolean; opened: number; /** The pressure has come back above the low set point (closeOn 'pressure'). */ back?: boolean }
 /** Moves the valve on over the step that ends at t + dt, after the pressure head p at time t. */
 export function savStep(v: SurgeAnticipationValve, s: SavState, p: number, t: number, dt: number): void {
   const to = Math.max(v.openTime, 1e-6), tc = Math.max(v.closeTime, 1e-6), stay = to + Math.max(v.holdTime, 0), high = (v.highSet ?? 0) > 0 && p > v.highSet!;
-  if (s.since >= 0 && t - s.since >= stay && s.open <= 1e-9) s.since = -1; // shut again
+  const byP = v.closeOn === 'pressure';
+  if (byP && s.since >= 0 && s.open >= 1 - 1e-9 && p >= v.lowSet) s.back = true;
+  if (s.since >= 0 && (byP ? s.back : t - s.since >= stay) && s.open <= 1e-9) { s.since = -1; s.back = false; } // shut again
   if (s.since < 0 && !s.armed && s.open <= 1e-9 && v.again !== 'never' && (v.again !== 'recovered' || p >= v.lowSet)) s.armed = true;
   if (s.since < 0 && s.armed && p < v.lowSet) { s.since = t; s.armed = false; s.opened++; }
   if (high && !s.high && s.open <= 1e-9 && s.since < 0) s.opened++;
   s.high = high;
   // the part of the step in which it still opens, then the part in which it closes
-  const up = high ? dt : s.since >= 0 ? Math.min(dt, Math.max(0, s.since + stay - t)) : 0;
+  const up = high ? dt : s.since >= 0 ? (byP ? (s.back ? 0 : dt) : Math.min(dt, Math.max(0, s.since + stay - t))) : 0;
   s.open = Math.max(0, Math.min(1, s.open + up / to) - (dt - up) / tc);
 }
 /** Opening fraction (0–1) of a surge anticipation valve, t seconds after it was triggered. */

@@ -61,7 +61,10 @@ export function typedStart(net: Network): TypedStart {
     if (Math.abs(k - 1) > 0.03) notes.push(`Pump ${p.id} gives ${h.toFixed(1)} m by its curve and ${lift.toFixed(1)} m by the typed heads: its curve was scaled by ${k.toFixed(3)}.`);
     return { ...p, vsd: undefined, power: undefined, ...(p.group ? { group: { ...p.group, running: m } } : {}), curve: c.map(([x, y]) => [x, y * k] as [number, number]) };
   });
-  const nodes = net.nodes.map((n) => { if (n.kind === 'reservoir') return n; const left = into.get(n.id)!, was = n.demand ?? 0; if (Math.abs(left - was) > 1e-3 * total) dem.push(`${n.id} (${(1000 * was).toFixed(1)} → ${(1000 * left).toFixed(1)} L/s)`); return { ...n, demand: Math.abs(left) > still * 1e-3 ? left : undefined, emitter: undefined }; });
+  const nodes = net.nodes.map((n) => { if (n.kind === 'reservoir') return n; let left = into.get(n.id)!; const was = n.demand ?? 0, o = n.outlet?.closes && !(n.outlet.initialAir! > 0) ? n.outlet : null;
+    if (o) { // an outlet that runs from the start: its opening is made to pass what the typed flows leave for it
+      const p = H.get(n.id)! - n.elev, own = p > 0 ? (o.cd ?? 0.6) * area(o.diameter) * Math.sqrt(2 * G * p) : 0, q = left - was; if (q > still && own > 0) { const k = q / own; if (Math.abs(k - 1) > 0.03) notes.push(`The outlet at ${n.id} passes ${(1000 * own).toFixed(1)} L/s by its size and ${(1000 * q).toFixed(1)} L/s by the typed flows: it was scaled by ${k.toFixed(3)}.`); n = { ...n, outlet: { ...o, cd: (o.cd ?? 0.6) * k } }; left = was; }
+    } if (Math.abs(left - was) > 1e-3 * total) dem.push(`${n.id} (${(1000 * was).toFixed(1)} → ${(1000 * left).toFixed(1)} L/s)`); return { ...n, demand: Math.abs(left) > still * 1e-3 ? left : undefined, emitter: undefined }; });
   if (dem.length) notes.push(`What leaves the system follows the typed flows, not the demands: ${few(dem)}.`);
   return { net: { ...net, nodes, pipes, valves, pumps, settings: { ...net.settings, start: 'solved', demandModel: 'DDA' } }, notes, problems };
 }

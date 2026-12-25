@@ -93,6 +93,7 @@ export const PUMP_FIELDS: FieldDef<Pump>[] = [
   { key: 'group_units', label: 'Pump group: number of pumps', type: 'number', min: 1, help: 'Equal pumps in parallel that this element stands for, stand-by not counted (1 = a single pump). Curve and inertia are those of one pump.', get: (e) => e.group?.units ?? 1, set: (e, v) => ({ ...e, group: n(v) > 1 ? { ...e.group, units: Math.round(n(v)) } : undefined }) },
   { key: 'group_running', label: 'Pump group: running before the event', type: 'number', min: 0, help: 'How many of them run (0 = all, or with a drive as many as its set point needs).', get: (e) => e.group?.running ?? 0, set: (e, v) => (e.group ? { ...e, group: { ...e.group, running: n(v) > 0 ? Math.min(e.group.units, Math.round(n(v))) : undefined } } : e) },
   { key: 'starter', label: 'Motor starter', type: 'enum', options: ['ramp', 'dol', 'starDelta', 'soft'], help: 'How a pump start operation runs up: ramp = speed set linearly over the start time; dol, starDelta, soft = speed from the motor torque curve and the inertia.', get: (e) => e.motor?.starter ?? (e.motor ? 'dol' : 'ramp'), set: (e, v) => ({ ...e, motor: v === 'ramp' ? undefined : { ...e.motor, starter: v as 'dol' | 'starDelta' | 'soft' } }) },
+  { key: 'no_reverse', label: 'Ratchet: no reverse rotation', type: 'boolean', help: 'With four-quadrant behaviour: the rotor cannot turn backwards; water can still run back.', get: (e) => !!e.noReverse, set: (e, v) => ({ ...e, noReverse: v ? true : undefined }) },
   { key: 'four_quadrant', label: 'Four-quadrant behaviour', type: 'enum', options: ['off', 'generic', 'suter'], help: 'Reverse flow and reverse rotation after a trip (pumps without a non-return valve). generic = derived from the curve; suter = manufacturer data.', get: (e) => e.fourQuadrant ?? 'off', set: (e, v) => ({ ...e, fourQuadrant: v === 'off' ? undefined : (v as 'generic' | 'suter') }) },
   ...checkFields<Pump>((e) => e.checkSpec, (e, c) => ({ ...e, checkSpec: c }), (e) => !!e.checkValve),
 ];
@@ -160,13 +161,14 @@ export const DEVICE_FIELDS: Record<string, { key: string; unit?: string; help: s
     { key: 'diameter_mm', unit: 'mm', help: 'Valve diameter.', get: (x) => (x.sav ? x.sav.diameter * 1000 : undefined), set: (x, v) => ({ ...x, sav: { ...x.sav!, diameter: +v / 1000 } }) },
     { key: 'open_s', unit: 's', help: 'Opening time.', get: (x) => x.sav?.openTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, openTime: +v } }) },
     { key: 'hold_s', unit: 's', help: 'Time held open.', get: (x) => x.sav?.holdTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, holdTime: +v } }) },
+    { key: 'closes_on', help: 'time | pressure: it starts to close after the time held open, or when the pressure is back above the low set point.', get: (x) => x.sav?.closeOn ?? 'time', set: (x, v) => ({ ...x, sav: { ...x.sav!, closeOn: v === 'pressure' ? 'pressure' : undefined } }) },
     { key: 'close_s', unit: 's', help: 'Closing time.', get: (x) => x.sav?.closeTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, closeTime: +v } }) },
     { key: 'high_set_m', unit: 'm', help: 'Also opens above this head, for as long as it lasts (0 = no).', get: (x) => x.sav?.highSet, set: (x, v) => ({ ...x, sav: { ...x.sav!, highSet: +v || undefined } }) },
     { key: 'again', help: 'closed | recovered | never: when low pressure may open it again: as soon as it has closed, once the pressure has also recovered, or never.', get: (x) => x.sav?.again ?? 'closed', set: (x, v) => ({ ...x, sav: { ...x.sav!, again: v as 'closed' | 'recovered' | 'never' } }) },
   ],
   outlet: [
     { key: 'diameter_mm', unit: 'mm', help: 'Opening diameter.', get: (x) => (x.outlet ? x.outlet.diameter * 1000 : undefined), set: (x, v) => ({ ...x, outlet: { ...x.outlet!, diameter: +v / 1000 } }) },
-    { key: 'opens_at_s', unit: 's', help: 'Timed blow-off: opening time.', get: (x) => x.outlet?.time, set: (x, v) => ({ ...x, outlet: { ...x.outlet!, time: +v } }) },
+    { key: 'opens_at_s', unit: 's', help: 'Timed blow-off: when it opens (or closes, if it runs before the event).', get: (x) => x.outlet?.time, set: (x, v) => ({ ...x, outlet: { ...x.outlet!, time: +v } }) },
     { key: 'burst_head_m', unit: 'm', help: 'Burst disc: bursting pressure head.', get: (x) => x.outlet?.burstHead, set: (x, v) => ({ ...x, outlet: { ...x.outlet!, burstHead: +v } }) },
   ],
 };

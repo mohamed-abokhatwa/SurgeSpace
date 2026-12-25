@@ -30,7 +30,7 @@ export function notCovered(net: Network): string[] {
   const real = (s?: CheckValveSpec) => !!s && !shutsAtOnce(s);
   for (const n of net.nodes) {
     if (n.airValve?.closeTime && !n.airValve.treatAsJunction) out.add('an air valve that closes slowly');
-    if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir'); if (n.outlet?.closes) out.add('an outlet that closes');
+    if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir');
   }
   for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); }
   for (const p of net.pumps) {
@@ -220,6 +220,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     comp[i] = Math.max(comp[i], (1e-3 * dt * G * (wide[i] || thin)) / 1000); // a trace of storage, in measure with the pipes: a fixed one would be a tank to a thin pipe
     const C = comp[i], floor = n.elev + vap; let e = n.elev; e = floor;
     s.S = C * (H0[i] - e); s.head = (S) => (S > 0 ? e + S / C : e);
+    let share: (() => number) | null = null, airAt = (_h: number) => 1; // an outlet: how far it is open, and the part of a step left for water once the air in front of it is out
     // what leaves the system here
     const outs: ((H: number) => number)[] = [], D = Math.max(want[i] - (st.emitterFlow?.get(n.id) ?? 0), want[i] < 0 ? want[i] : 0), p0 = H0[i] - n.elev;
     if (D) { if (set.pressureDependentDemand && D > 0 && p0 > 0.5) outs.push((H) => D * Math.sqrt(Math.max(H - n.elev, 0) / p0)); else outs.push(() => D); }
@@ -233,29 +234,30 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     }
     if (n.sav) {
       const v = n.sav; let until = -1, ready = true, now = 0, open = 0; outs.push((H) => (v.cd ?? 0.6) * PI4 * v.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)));
-      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (open <= 1e-9 && now >= until && v.again !== 'never' && !(v.again === 'recovered' && p < v.lowSet)) ready = true; if (ready && now >= until && p < v.lowSet) { ready = false; until = now + v.openTime + v.holdTime; } const rise = (v.highSet ?? 0) > 0 && p > v.highSet! ? dt : Math.min(dt, Math.max(0, until - now)); open = Math.min(1, open + rise / Math.max(v.openTime, 1e-6)); open = Math.max(0, open - (dt - rise) / Math.max(v.closeTime, 1e-6)); };
+      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (open <= 1e-9 && now >= until && v.again !== 'never' && !(v.again === 'recovered' && p < v.lowSet)) ready = true; if (ready && now >= until && p < v.lowSet) { ready = false; until = v.closeOn === 'pressure' ? Infinity : now + v.openTime + v.holdTime; } if (until === Infinity && open >= 1 - 1e-9 && p >= v.lowSet) until = now; const rise = (v.highSet ?? 0) > 0 && p > v.highSet! ? dt : Math.min(dt, Math.max(0, until - now)); open = Math.min(1, open + rise / Math.max(v.openTime, 1e-6)); open = Math.max(0, open - (dt - rise) / Math.max(v.closeTime, 1e-6)); };
     }
     if (n.outlet) {
-      const o = n.outlet; let now = 0, t0 = o.trigger === 'time' ? o.time ?? 0 : Infinity; outs.push((H) => { const x = now + dt - t0, open = x < 0 ? 0 : (o.openTime ?? 0) > 0 ? Math.min(1, x / o.openTime!) : 1; return o.curve && o.curve.length > 1 ? (H > n.elev ? open * Math.max(0, line(byX(o.curve), H - n.elev)) : 0) : (o.cd ?? 0.6) * PI4 * o.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)); });
+      const o = n.outlet; let now = 0, t0 = o.trigger === 'time' ? o.time ?? (o.closes ? Infinity : 0) : Infinity; const moved = () => { const x = now + dt - t0; return x < 0 ? 0 : (o.openTime ?? 0) > 0 ? Math.min(1, x / o.openTime!) : 1; }; share = () => (o.closes ? 1 - moved() : moved());
+      outs.push((H) => { const open = airAt(H) * share!(); return o.curve && o.curve.length > 1 ? (H > n.elev ? open * Math.max(0, line(byX(o.curve), H - n.elev)) : 0) : (o.cd ?? 0.6) * PI4 * o.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)); });
       const prev = s.after; s.after = (H) => { prev?.(H); now += dt; if (o.trigger === 'pressure' && t0 === Infinity && o.burstHead !== undefined && H - n.elev >= o.burstHead) t0 = now; };
     }
     // the ends of the pipes: what passes follows from the volume next to the node and the head here
     if (ends[i].length) { const E = ends[i]; outs.push((H) => { let x = 0; for (const { w, first } of E) x += first ? w.Q[0] + (H - w.H[0]) / w.B : -w.Q[w.N - 1] - (w.H[w.N - 1] - H) / w.B; return x; }); }
-    if (ends[i].length && outs.length === (D && !(set.pressureDependentDemand && D > 0 && p0 > 0.5) ? 2 : 1) && !(n.airValve && !n.airValve.treatAsJunction)) s.simple = { e, C, D };
+    if (ends[i].length && outs.length === (D && !(set.pressureDependentDemand && D > 0 && p0 > 0.5) ? 2 : 1) && !n.outlet && !(n.airValve && !n.airValve.treatAsJunction)) s.simple = { e, C, D };
     if (outs.length) s.out = outs.length === 1 ? outs[0] : (H) => outs.reduce((x, f) => x + f(H), 0);
     // air valve: the air inside lies on top of the water of the node, S = C (H − limit) − volume of the air
-    const av = n.airValve;
-    if (av && !av.treatAsJunction) {
+    const own = n.airValve && !n.airValve.treatAsJunction ? n.airValve : null, av = own ?? (n.outlet ? { inDiameter: n.outlet.diameter, outDiameter: n.outlet.diameter, cdIn: n.outlet.cd ?? 0.6, cdOut: n.outlet.cd ?? 0.6, type: 'double' as const, initialAir: n.outlet.closes ? n.outlet.initialAir : undefined } as NonNullable<NetNode['airValve']> : null);
+    if (av) { const part = () => (own ? 1 : share!());
       const type = av.type ?? 'double', pa = RHO * G * HB, big = (av.cdOut ?? 0.6) * PI4 * av.outDiameter ** 2, small = (av.cdOut ?? 0.6) * PI4 * (av.smallDiameter ?? (type === 'threeStage' || type === 'releaseOnly' ? Math.max(av.outDiameter / 10, 0.002) : 0)) ** 2, inA = (av.cdIn ?? 0.6) * PI4 * av.inDiameter ** 2, sw = RHO * G * (av.switchHead ?? 0.3);
       const table = (c: [number, number][] | undefined, kPa: number) => { if (!c?.length || kPa <= 0) return 0; const t = byX(c), all2 = t[0][0] > 0 ? ([[0, 0], ...t] as [number, number][]) : t[0][1] > 0 ? ([[0, 0], [(t[1]?.[0] ?? 1) / 50, t[0][1]], ...t.slice(1)] as [number, number][]) : t, [x, y] = all2[all2.length - 1]; return ((kPa >= x && x > 0 ? y * Math.sqrt(kPa / x) : line(all2, kPa)) * 1.293) / 3600; };
       const rate = (p: number, m: number) => { // kg/s into the pipe
-        if (p < pa) return type === 'releaseOnly' ? 0 : type === 'curve' ? table(av.inCurve, (pa - p) / 1000) : orifice(inA, pa, p);
+        if (p < pa) return type === 'releaseOnly' ? 0 : type === 'curve' ? table(av.inCurve, (pa - p) / 1000) : orifice(inA * part(), pa, p);
         if (m <= 0 || type === 'vacuumBreaker') return 0; const late = av.switchVolume ? (m * AIR) / p < av.switchVolume : p - pa > sw;
         if (type === 'curve') return -table(av.slamCurve && late ? av.slamCurve : av.outCurve, (p - pa) / 1000);
-        return -orifice(type === 'releaseOnly' ? small : type === 'threeStage' ? (late ? small : big) : big + small, p, pa);
+        return -orifice(type === 'releaseOnly' ? small : type === 'threeStage' ? (late ? small : big) : (big + small) * part(), p, pa);
       };
-      let m = av.initialAir ? (RHO * G * Math.max(H0[i] - n.elev + HB, 0.1) * av.initialAir) / AIR : 0; const massAt = (H: number) => { const p = RHO * G * Math.max(H - e - 0, 1e-6) + RHO * G * HV; return Math.max(0, m + dt * rate(p, m)); };
-      const vol = (H: number) => (massAt(H) * AIR) / (RHO * G * Math.max(H - e, 1e-6) + RHO * G * HV);
+      const damp = own ? 1 : 0; let m = av.initialAir ? (RHO * G * Math.max(H0[i] - n.elev + HB - (1 - damp) * HV, 0.1) * av.initialAir) / AIR : 0; airAt = (H) => { if (own || m <= 0) return 1; const gone = -dt * rate(RHO * G * Math.max(H - e, 1e-6) + RHO * G * HV, m); return gone > m ? 1 - m / gone : 0; }; const massAt = (H: number) => { const p = RHO * G * Math.max(H - e - 0, 1e-6) + RHO * G * HV; return Math.max(0, m + dt * rate(p, m)); };
+      const vol = (H: number) => (massAt(H) * AIR) / (RHO * G * Math.max(H - e, 1e-6) + damp * RHO * G * HV); // at an outlet the pocket holds vapour beside the air, so that one shut on its air can go on growing
       const plain = s.head;
       s.head = (S) => { if (m <= 0 && plain(S) >= n.elev) return plain(S); let lo = e, hi = Math.max(e + 1, plain(S), n.elev) + 1; const g = (H: number) => C * (H - e) - vol(H) - S; while (g(hi) < 0 && hi < 1e5) hi = e + (hi - e) * 2; if (g(lo + 1e-9) >= 0) return lo; for (let k = 0; k < 70; k++) { const x = (lo + hi) / 2; if (g(x) < 0) lo = x; else hi = x; } return (lo + hi) / 2; };
       if (m > 0) s.S = C * (H0[i] - e) - av.initialAir!;
@@ -304,7 +306,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     before.push(() => {
       for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { cur = a; wAt = w; } }
       if (!cur) return; const x = now - cur.t0, m = cur.e.pumpMode ?? 'trip', T = cur.e.duration ?? 0;
-      if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, low = p.checkValve ? 0 : -3, half = Math.max(low, w + (dt / 2) * f(w)); w = Math.max(low, w + Math.min(dt, x) * f(half)); }
+      if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, low = p.checkValve || p.noReverse ? 0 : -3, half = Math.max(low, w + (dt / 2) * f(w)); w = Math.max(low, w + Math.min(dt, x) * f(half)); }
       else if (m === 'ramp') w = T > 0 ? Math.max(0, wAt * (1 - x / T)) : 0; else { on = true; w = T > 0 ? Math.min(w0, Math.max(0, (w0 * x) / T)) : w0; }
     });
     add(l);

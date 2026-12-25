@@ -25,7 +25,7 @@ export const useLibrary = () => useSyncExternalStore((f) => { subs.add(f); retur
 export const allItems = (user = items) => [...user, ...GENERIC];
 
 const pick = <T extends object>(o: T, keys: (keyof T)[]) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, structuredClone(o[k])])) as Record<string, unknown>;
-export const PUMP_KEYS: (keyof Pump)[] = ['curve', 'efficiency', 'speed', 'inertia', 'checkValve', 'checkSpec', 'power', 'fourQuadrant', 'suter'];
+export const PUMP_KEYS: (keyof Pump)[] = ['curve', 'efficiency', 'speed', 'inertia', 'checkValve', 'checkSpec', 'power', 'fourQuadrant', 'suter', 'noReverse'];
 export const VALVE_KEYS: (keyof Valve)[] = ['diameter', 'k0', 'law', 'lawCurve', 'check', 'checkSpec', 'pbv', 'gpv'];
 export const PIPE_KEYS: (keyof Pipe)[] = ['diameter', 'roughness', 'wavespeed', 'material', 'wall', 'pressureClass', 'minorLoss', 'viscoelastic'];
 

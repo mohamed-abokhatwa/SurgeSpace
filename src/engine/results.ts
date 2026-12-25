@@ -161,8 +161,9 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   }
   for (const [id, o] of Object.entries(r.outlets ?? {})) {
     const node = net.nodes.find((x) => x.id === id);
-    const what = node?.outlet?.trigger === 'pressure' ? 'Burst disc' : 'Blow-off';
-    out.push({ level: o.openedAt >= 0 && node?.outlet?.trigger === 'pressure' ? 'warn' : 'info', title: `${what} ${id}`, detail: o.openedAt >= 0 ? `${node?.outlet?.trigger === 'pressure' ? 'Burst' : 'Opened'} at ${o.openedAt.toFixed(2)} s; largest discharge ${(o.maxFlow * 1000).toFixed(0)} L/s, ${o.volume.toFixed(2)} m³ released.` : node?.outlet?.trigger === 'pressure' ? 'Did not burst.' : 'Did not open during the run.', where: { node: id } });
+    const what = node?.outlet?.trigger === 'pressure' ? 'Burst disc' : node?.outlet?.closes ? 'Outlet' : 'Blow-off', air = r.airValves[id]?.maxAir ?? 0, aired = air > 1e-4 ? ` Up to ${(air * 1000).toFixed(0)} L of air stood in the pipe behind it.` : '';
+    if (node?.outlet?.closes) { out.push({ level: 'info', title: `${what} ${id}`, detail: `${node.outlet.time === undefined || o.openedAt < 0 ? 'Open all the time' : `Closes from ${o.openedAt.toFixed(2)} s`}; largest discharge ${(o.maxFlow * 1000).toFixed(0)} L/s, ${o.volume.toFixed(2)} m³ released.${aired}`, where: { node: id } }); continue; }
+    out.push({ level: o.openedAt >= 0 && node?.outlet?.trigger === 'pressure' ? 'warn' : 'info', title: `${what} ${id}`, detail: o.openedAt >= 0 ? `${node?.outlet?.trigger === 'pressure' ? 'Burst' : 'Opened'} at ${o.openedAt.toFixed(2)} s; largest discharge ${(o.maxFlow * 1000).toFixed(0)} L/s, ${o.volume.toFixed(2)} m³ released.${aired}` : node?.outlet?.trigger === 'pressure' ? 'Did not burst.' : 'Did not open during the run.', where: { node: id } });
   }
   for (const v of net.valves) {
     if (!v.control || !r.valves[v.id]) continue;

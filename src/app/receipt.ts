@@ -48,19 +48,15 @@ type Rule = { text: string; must?: boolean; /** Values that say nothing. */ quie
 const nil = (v: number) => !v;
 /** Columns that mean something for a surge run, by the name the database gives them. */
 const MEANS: Record<string, Rule> = {
-  ShutDownType_TimeForCheckValveToClose: { must: true, text: 'The valve at the pump has its own operating time, s. A check valve that shuts as the flow reverses was put in' },
-  HammerPumpValveType: { must: true, text: 'The valve at the pump is of another kind than a check valve (code in the file). A check valve was put in' },
   VariableSpeedType_ControlVariable: { must: true, text: 'The pump is driven by a torque law instead of a speed law' },
   VariableSpeedType_TimeForValveToOperate: { must: true, text: 'The valve of a pump that starts has its own operating time, s' },
   Physical_IsVariableSpeedPump: { must: true, text: 'The pump is a variable-speed pump that holds a set point. It was read as running at its set speed' },
   IdahoPumpDefinition_SpecificSpeed: { must: true, quiet: (v) => v < 3500, text: 'A pump of high specific speed (mixed or axial flow): it runs down differently from the radial pumps the program is based on' },
-  ModulateValve: { must: true, text: 'The control valve keeps regulating during the surge. It was read as locked at its opening' },
+  Hammer_ModulateValve: { must: true, text: 'The control valve keeps regulating during the surge. It was read as locked at its opening' },
   Hammer_CheckValveOpenTime: { text: 'The check valve takes time to open, s' },
   SurgeTankType: { must: true, text: 'The surge tank is a differential tank. It was read as a simple one' },
-  SimpleType_WeirLength: { must: true, text: 'The surge tank spills over a weir' },
   Physical_InletValveThrottles: { must: true, text: 'The inlet valve of the tank closes as the tank fills' },
   Physical_EmitterCoefficient: { must: true, text: 'A leak or hydrant that follows the pressure (emitter)' },
-  HammerNumericalEngine_SpecifyInitialConditions: { must: true, text: 'The start of the run was typed into the file instead of being calculated' },
   HammerNumericalEngine_InitializeHammerRunAtTime: { must: true, text: 'The run starts from a later hour of the day, h' },
   HammerNumericalEngine_CalculateTransientForce: { text: 'Forces on the pipes are asked for' },
   HammerNumericalEngine_VaporPressure: { text: 'Vapour pressure used there, psi. The program takes it from the liquid and the site level', quiet: (v) => Math.abs(v * 0.70307 + 10.03) < 0.25 },

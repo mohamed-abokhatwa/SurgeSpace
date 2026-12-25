@@ -9,6 +9,7 @@
 import { airValveModel, orificeCurve, orificeMassFlow, prechargeGas, reliefFlow, savOpening, savStep, type SavState, vesselGeometry, waterDepthOf, waterVolumeAt, RAIR, TAIR } from '../src/engine/devices';
 import { runTransient, type TransientResult } from '../src/engine/transient';
 import { G, HB, RHO, area, defaultSettings, type Network, type NetNode, type Pump } from '../src/engine/types';
+import { verify } from '../src/verify/trust';
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ` (${info})` : ''}`); ok ? pass++ : fail++; };
@@ -373,6 +374,24 @@ function hill(av: NetNode['airValve'] | undefined, dur = 60, tHead = 60): Networ
 {
   const chart = (k: number): [number, number][] => [[0, 40 * k], [10, 1500 * k], [30, 3000 * k], [60, 4200 * k]], r = run(hill({ inDiameter: 0.15, outDiameter: 0.05, type: 'curve', inCurve: chart(1), outCurve: chart(0.1) }), 600);
   t('air valve with a chart that starts above zero: the water still balances', Math.abs(r.balance!.error) < 1e-3 * r.balance!.moved && r.airValves.HP.maxAir > 0.01, `${(r.balance!.error * 1000).toFixed(2)} L of ${r.balance!.moved.toFixed(1)} m³, air ${r.airValves.HP.maxAir.toFixed(3)} m³`);
+}
+
+// ── an outlet that is open to the air: air comes in when the pressure is gone, and leaves before the water does ──
+{
+  const line = (outlet: NonNullable<NetNode['outlet']>, H = 40, dt?: number) => { const n: Network = { name: 'o', nodes: [{ id: 'A', kind: 'reservoir', x: 0, y: 0, elev: 0, head: H }, { id: 'M', kind: 'junction', x: 1, y: 0, elev: 20 }, { id: 'E', kind: 'junction', x: 2, y: 0, elev: 25, outlet }], pumps: [], valves: [{ id: 'V', from: 'M', to: 'N', diameter: 0.3, k0: 0.5, opening: 1 }], pipes: [{ id: 'P1', from: 'A', to: 'M', length: 600, diameter: 0.3, roughness: 0.1, wavespeed: 1000, pressureClass: 160 }, { id: 'P2', from: 'N', to: 'E', length: 500, diameter: 0.3, roughness: 0.1, wavespeed: 1000, pressureClass: 160 }], event: { kind: 'valveClose', targets: ['V'], start: 1, duration: 2 }, settings: { ...defaultSettings(), friction: 'DW', duration: 40, runLength: 'fixed', unsteadyFriction: false } }; n.nodes.splice(2, 0, { id: 'N', kind: 'junction', x: 1, y: 0, elev: 20 }); return { n, r: runTransient(n, dt ? { dtMax: dt } : {}) }; };
+  const open = line({ diameter: 0.15, trigger: 'time', closes: true }), shutOff = open.r;
+  t('an open outlet lets air in instead of a vacuum', shutOff.nodeMin.E - 25 > -2 && shutOff.airValves.E.maxAir > 1e-3, `lowest ${(shutOff.nodeMin.E - 25).toFixed(2)} m, air ${shutOff.airValves.E.maxAir.toFixed(3)} m³`);
+  t('and no water is lost or made by it', Math.abs(shutOff.balance!.error) < 3e-3 * shutOff.balance!.moved, `${(1000 * shutOff.balance!.error).toFixed(3)} L of ${shutOff.balance!.moved.toFixed(2)} m³`);
+  // a branch that is empty at its end: the air goes, the water arrives, and the pressure of its arrival does not hang on the time step
+  const fill = (dt: number) => { const { n } = line({ diameter: 0.08, trigger: 'time', closes: true, initialAir: 0.3 }, 60); n.event = { kind: 'none', targets: [], start: 1 }; const r = runTransient(n, { dtMax: dt }); return { r, v: verify(n, r, 20000) }; }, f = [0.004, 0.0027, 0.0011].map(fill), peaks = f.map((x) => x.r.nodeMax.E - 25);
+  t('a pipe that fills: water leaves only when the air is out', f[0].r.outlets.E.flow[1] === 0 && f[0].r.outlets.E.flow[f[0].r.outlets.E.flow.length - 1] > 0.05 && f[0].r.airValves.E.air[f[0].r.airValves.E.air.length - 1] === 0);
+  t('its peak is the same with three time steps', Math.max(...peaks) - Math.min(...peaks) < 0.5, peaks.map((x) => x.toFixed(2)).join(', ')); t('and in the second calculation', f.every((x) => x.v.second && Math.abs(x.v.second.highest[0] - x.v.second.highest[1]) < 1), f[0].v.second?.highest.map((x) => x.toFixed(2)).join(' / '));
+  t('an outlet that closes, in the second calculation', (() => { const { n, r } = line({ diameter: 0.15, trigger: 'time', closes: true, time: 1, openTime: 3 }); n.event = { kind: 'none', targets: [], start: 1 }; const q = runTransient(n), v = verify(n, q, 20000); void r; return !!v.second && Math.abs(v.second.highest[0] - v.second.highest[1]) < 1 && q.nodeMax.E > 45; })());
+}
+// ── an anticipator that closes by the pressure instead of a clock ──
+{
+  const v = { diameter: 0.1, lowSet: 20, openTime: 1, holdTime: 0, closeTime: 4, closeOn: 'pressure' as const }, s = { open: 0, since: -1, armed: true, high: false, opened: 0 }, o: number[] = []; for (let k = 0; k < 200; k++) { savStep(v, s, k < 100 ? 10 : 30, k * 0.1, 0.1); o.push(s.open); }
+  t('it stays open as long as the pressure is low, and closes in its time once it is back', o[50] === 1 && o[99] === 1 && o[120] < 1 && o[120] > 0.3 && o[145] === 0 && s.opened === 1, `${o[50]}, ${o[120].toFixed(2)}, ${o[145]}`);
 }
 
 // ── determinism: the same model run twice gives identical results ──

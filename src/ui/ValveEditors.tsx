@@ -165,13 +165,14 @@ export function OutletEditor({ n, setOutlet }: { n: NetNode; setOutlet: (p: Part
         </label>
         <Num label="Opening Ø (mm)" value={o.diameter} scale={1000} digits={0} list="dn-sizes" onChange={(x) => setOutlet({ diameter: Math.max(x ?? 0.05, 0.002) })} />
         <Num label="Cd" value={o.cd ?? 0.6} step={0.05} onChange={(x) => setOutlet({ cd: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />
-        {o.trigger === 'time' ? <Num label={o.closes ? 'Closes at (s)' : 'Opens at (s)'} value={o.time ?? 0} step={0.5} onChange={(x) => setOutlet({ time: Math.max(x ?? 0, 0) })} />
+        {o.trigger === 'time' ? <Num label={o.closes ? 'Closes at (s)' : 'Opens at (s)'} value={o.closes ? o.time : o.time ?? 0} optional={o.closes} step={0.5} onChange={(x) => setOutlet({ time: o.closes && x === undefined ? undefined : Math.max(x ?? 0, 0) })} />
           : <Num label="Bursting pressure (m)" value={o.burstHead} onChange={(x) => setOutlet({ burstHead: x })} />}
         <Num label={o.closes ? 'Closing time (s)' : 'Opening time (s)'} value={o.openTime ?? 0} step={0.1} onChange={(x) => setOutlet({ openTime: Math.max(x ?? 0, 0) })} />
+        {o.closes && <Num label="Air in the pipe at the start (m³)" value={o.initialAir} optional onChange={(x) => setOutlet({ initialAir: x && x > 0 ? x : undefined })} />}
       </div>
       {!o.closes && <label className="row small"><input type="checkbox" checked={!!o.curve} onChange={(e) => setOutlet({ curve: e.target.checked ? [[0, 0], [10, 0.02], [40, 0.04]] : undefined })} /> By a rating curve instead of an opening</label>}
       {o.curve && <PairsField label="Pressure (m), flow (L/s) — fully open" value={o.curve.map(([p, q]) => [p, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => setOutlet({ curve: t.map(([p, q]) => [p, q / 1000] as [number, number]) })} rows={4} />}
-      <p className="muted dev-note">{o.closes ? 'Runs in the steady state: its flow is part of it.' : 'Closed in the steady state.'} Discharges to air: Q = Cd·A·opening·√(2g·p). A burst disc stays open once it bursts.</p>
+      <p className="muted dev-note">{o.closes ? 'Runs in the steady state: its flow is part of it. Without a closing time it stays open.' : 'Closed in the steady state.'} Discharges to air: Q = Cd·A·opening·√(2g·p). While it is open and the pressure falls below zero, air comes in. A burst disc stays open once it bursts.</p>
     </>
   );
 }

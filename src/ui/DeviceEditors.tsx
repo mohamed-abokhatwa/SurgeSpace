@@ -252,12 +252,18 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
     <>
       <div className="grid2">
         <Num label="Valve Ø (mm)" value={s.diameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ diameter: Math.max(x ?? 0.05, 0.005) })} />
-        <Num label="Cd" value={s.cd ?? 0.6} step={0.05} onChange={(x) => set({ cd: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />
+        <Num label="Cd" value={s.cd ?? 0.6} step={0.05} onChange={(x) => set({ cd: Math.min(Math.max(x ?? 0.6, 0.01), 1) })} />
         <Num label="Opens below (m)" value={s.lowSet} onChange={(x) => set({ lowSet: x ?? 0 })} />
         <Num label="Also opens above (m)" value={s.highSet} optional onChange={(x) => set({ highSet: x })} />
         <Num label="Opening time (s)" value={s.openTime} onChange={(x) => set({ openTime: Math.max(x ?? 1, 0.01) })} />
-        <Num label="Held open (s)" value={s.holdTime} onChange={(x) => set({ holdTime: Math.max(x ?? 0, 0) })} />
+        {s.closeOn !== 'pressure' && <Num label="Held open (s)" value={s.holdTime} onChange={(x) => set({ holdTime: Math.max(x ?? 0, 0) })} />}
         <Num label="Closing time (s)" value={s.closeTime} onChange={(x) => set({ closeTime: Math.max(x ?? 10, 0.01) })} />
+        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Starts to close</span>
+          <select value={s.closeOn ?? 'time'} onChange={(e) => set({ closeOn: e.target.value === 'pressure' ? 'pressure' : undefined })}>
+            <option value="time">After the time it is held open</option>
+            <option value="pressure">When the pressure is back above the low set point</option>
+          </select>
+        </label>
         <label className="field" style={{ gridColumn: '1 / -1' }}><span>May open again</span>
           <select value={s.again ?? 'closed'} onChange={(e) => set({ again: e.target.value === 'closed' ? undefined : (e.target.value as SurgeAnticipationValve['again']) })}>
             <option value="closed">As soon as it has closed</option>

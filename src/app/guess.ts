@@ -136,4 +136,4 @@ export function settle(prev: Network, next: Network): Network {
 }
 
 /** Head curve from a duty point: shut-off at 133 % of the duty head, run-out at 150 % of the flow. */
-export const dutyCurve = (q: number, h: number): [number, number][] => [[0, +(1.33 * h).toFixed(3)], [q, h], [+(1.5 * q).toFixed(5), +(0.5875 * h).toFixed(3)]];
+export const dutyCurve = (q: number, h: number): [number, number][] => [[0, +((4 / 3) * h).toFixed(3)], [q, h], [+(1.5 * q).toFixed(5), +((7 / 12) * h).toFixed(3)]];

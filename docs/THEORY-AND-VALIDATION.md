@@ -26,7 +26,9 @@ discharging C·p^γ at every step.
   of the controlled pressure or flow, so a PRV or PSV keeps its set point as the flow falls to zero and closes rather
   than letting the zone creep up; neither passes reverse flow), check valves (ideal, delay, reverse velocity, dynamic characteristic), air vessels
   (polytropic gas, shape, bladder, dip tube, bypass), air valves (isentropic air flow, three-stage, curves), open
-  and one-way tanks, anticipator, relief, outlets and burst discs, turbines (gate operation and speed).
+  and one-way tanks, anticipator, relief, outlets and burst discs, turbines (gate operation and speed). An open outlet lets
+  air in when the pressure falls below that outside; the air leaves first, and in the step in which it is out the water
+  has only the rest of that step, so the pressure of its arrival does not depend on the time step.
   A relief valve lifts with the pressure, no faster than its opening and closing strokes, and keeps its lift down to its
   closing pressure; lift and pressure are found together in each step. An anticipator also opens above its high set
   point at any moment. Pressure reducers and sustainers pass no water backwards.

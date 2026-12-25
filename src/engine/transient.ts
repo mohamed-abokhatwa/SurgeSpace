@@ -562,7 +562,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   // surge anticipation valves
   const savs = nodes.map((n, i) => (n.sav && n.kind !== 'reservoir' ? { node: i, cfg: n.sav, A: area(n.sav.diameter), cd: n.sav.cd ?? 0.6, since: -1, armed: true, high: false, open: 0, openUsed: 0, opened: 0, maxQ: 0, Q: 0 } : null));
   const reliefs = nodes.map((n, i) => (n.relief && n.kind !== 'reservoir' ? { node: i, cfg: n.relief, lift: 0, Q: 0, maxQ: 0, vol: 0 } : null));
-  const airv = nodes.map((n) => (n.airValve && !n.airValve.treatAsJunction && n.kind !== 'reservoir' ? { m: 0, V: 0, model: airValveModel(n.airValve), maxAir: 0, hist: [0, 0, 0, 0], z: n.elev, gate: null as null | (() => boolean), isOpen: false, closeT: n.airValve.closeTime ?? 0, leak: 0 } : null));
+  const airv: ({ m: number; V: number; model: ReturnType<typeof airValveModel>; maxAir: number; hist: number[]; z: number; gate: null | (() => boolean); isOpen: boolean; closeT: number; leak: number; /** Vapour beside the air, Pa: at an outlet that has shut on its air the pocket goes on growing at the vapour limit. */ pv?: number } | null)[] = nodes.map((n) => (n.airValve && !n.airValve.treatAsJunction && n.kind !== 'reservoir' ? { m: 0, V: 0, model: airValveModel(n.airValve), maxAir: 0, hist: [0, 0, 0, 0], z: n.elev, gate: null as null | (() => boolean), isOpen: false, closeT: n.airValve.closeTime ?? 0, leak: 0 } : null));
   // a valve that is set inside normal running discharges all the time
   for (const s of savs) if (s) { const p = Hprev[s.node] - nodes[s.node].elev; if (p < s.cfg.lowSet || ((s.cfg.highSet ?? 0) > 0 && p > s.cfg.highSet!)) warnings.push(`Anticipator valve ${nodes[s.node].id} opens in normal running: the pressure there is ${p.toFixed(1)} m before the event, ${p < s.cfg.lowSet ? `below its low set point (${s.cfg.lowSet.toFixed(1)} m)` : `above its high set point (${s.cfg.highSet!.toFixed(1)} m)`}.`); }
   for (const r of reliefs) if (r) { const p = Hprev[r.node] - nodes[r.node].elev; if (p > r.cfg.setHead) warnings.push(`Relief valve ${nodes[r.node].id} opens in normal running: the pressure there is ${p.toFixed(1)} m before the event, above its set pressure (${r.cfg.setHead.toFixed(1)} m).`); }
@@ -574,8 +574,16 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     if (!n.outlet || n.kind === 'reservoir') return null;
     const o = n.outlet;
     if (o.trigger === 'pressure' && o.burstHead !== undefined && Hprev[i] - n.elev >= o.burstHead) warnings.push(`Burst disc at ${n.id}: the steady pressure is already above its bursting pressure.`);
-    return { node: i, cfg: o, A: area(o.diameter), cd: o.cd ?? 0.6, tOpen: o.trigger === 'time' ? Math.max(o.time ?? 0, 0) : -1, open: o.closes ? 1 : 0, Q: o.closes ? outletFlow(o, 1, Hprev[i] - n.elev) : 0, maxQ: 0, vol: 0 };
+    return { node: i, cfg: o, A: area(o.diameter), cd: o.cd ?? 0.6, tOpen: o.trigger === 'time' ? (o.closes && o.time === undefined ? Infinity : Math.max(o.time ?? 0, 0)) : -1, open: o.closes ? 1 : 0, Q: o.closes ? outletFlow(o, 1, Hprev[i] - n.elev) : 0, maxQ: 0, vol: 0, cda: 0, maxAir: 0 };
   });
+  // an outlet that is open to the air lets it in when the pressure falls below it (a node with an air valve has its own way in)
+  const outletAir = (ou: NonNullable<(typeof outlets)[number]>) => {
+    const i = ou.node, a = airv[i]; if (nodes[i].airValve && !nodes[i].airValve!.treatAsJunction) return;
+    if (ou.open > 0 && !a) { const cda = ou.cd * ou.A, pv = RHO * G * HV, m = nodeV[i] > 1e-5 ? (Math.max(RHO * G * (Hprev[i] - nodes[i].elev + HB) - pv, 1) * nodeV[i]) / (RAIR * TAIR) : 0; airv[i] = { m, V: m > 0 ? nodeV[i] : 0, model: airValveModel({ inDiameter: 0, outDiameter: 0, type: 'double' }), maxAir: ou.maxAir, hist: [0, 0, 0, 0], z: nodes[i].elev, gate: null, isOpen: true, closeT: 0, leak: 0, pv }; ou.cda = cda; }
+    else if (a && ou.open <= 0 && a.m <= 0) { ou.maxAir = a.maxAir; airv[i] = null; nodeV[i] = nodeC3[i] / Math.max(Hprev[i] - nodes[i].elev + (opt.noCavitation ? HB + 1e5 : HB) - HV, 1e-9); return; }
+    const b = airv[i]; if (b) { b.model.cdAin = b.model.cdAout = ou.cda * ou.open; b.model.cdAsmall = 0; }
+  };
+  outlets.forEach((ou) => { if (!ou) return; outletAir(ou); const v0 = ou.cfg.initialAir, a = airv[ou.node]; if (v0 && v0 > 0 && a && !nodes[ou.node].airValve) { const p = RHO * G * Math.max(Hprev[ou.node] - a.z + HB, 0.1); a.m = ((p - a.pv!) * v0) / (RAIR * TAIR); a.V = a.maxAir = v0; a.hist.fill(v0); ou.Q = 0; } });
   // pipes meeting each node (wave speed and area, for slam estimates)
   const nodePipes: { a: number; A: number; L: number }[][] = nodes.map(() => []);
   livePipes.forEach((p) => {
@@ -606,12 +614,12 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   /** Net retarding torque on the rotor: pump torque less the motor torque while a motor start is under way. */
   let tNow = 0;
   const dTorque = (e: Extract<Element, { kind: 'pump' }>, alpha: number, Q: number) => pTorque(e, alpha, Q) - (e.motor?.on ? e.m * motorTorque(net.pumps[e.idx].motor!, e.motor.Tr, alpha, tNow - e.motor.t0) : e.law ? e.m * interpTable(e.law.table, tNow - e.law.t0) : 0);
-  const minAlpha = (e: Element) => (e.kind === 'pump' && e.fq ? -3 : 0);
+  const minAlpha = (e: Element) => (e.kind === 'pump' && e.fq && !net.pumps[e.idx].noReverse ? -3 : 0);
   // identical pumps in parallel are merged into one exact equivalent element (m units)
   const pumpGroups = new Map<string, number[]>();
   net.pumps.forEach((p, k) => {
     const trip = pumpEv.has(p.id);
-    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, p.vsd ?? null, p.fourQuadrant ?? null, p.suter ?? null, p.motor ?? null, steady.speeds?.get(p.id) ?? 1, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
+    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, p.vsd ?? null, p.fourQuadrant ?? null, p.suter ?? null, p.noReverse ?? null, p.motor ?? null, steady.speeds?.get(p.id) ?? 1, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
     pumpGroups.set(key, [...(pumpGroups.get(key) ?? []), k]);
     if (trip && !p.on) warnings.push(`Pump ${p.id} is set to trip but is not running.`);
   });
@@ -715,7 +723,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const pumpOut: TransientResult['pumps'] = {};
   elements.forEach((e) => e.kind === 'pump' && e.ids.forEach((id) => (pumpOut[id] = { speed: new Float32Array(nFrames), flow: new Float32Array(nFrames), reverseFlow: false })));
   const airOut: TransientResult['airValves'] = {};
-  airv.forEach((a, i) => a && (airOut[nodes[i].id] = { air: new Float32Array(nFrames), mass: new Float32Array(nFrames), maxAir: 0 }));
+  airv.forEach((a, i) => (a || outlets[i]) && (airOut[nodes[i].id] = { air: new Float32Array(nFrames), mass: new Float32Array(nFrames), maxAir: 0 }));
   const valveOut: TransientResult['valves'] = {};
   elements.forEach((e) => e.kind === 'valve' && (valveOut[net.valves[e.idx].id] = { opening: new Float32Array(nFrames), flow: new Float32Array(nFrames) }));
   // check valves: keyed by the pump, valve or pipe they belong to
@@ -915,7 +923,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const tk = tanks[i];
     if (tk) q -= tankFlow(tk, H);
     const ou = outlets[i];
-    if (ou && ou.open > 0) q -= outletFlow(ou.cfg, ou.open, p);
+    if (ou && ou.open > 0) q -= outletFlow(ou.cfg, ou.open, p) * afterAir(airv[i], H);
     const av = airv[i];
     if (av) { q += airCavityRate(av, H, n); if (av.leak > 0) q -= av.leak * av.model.cdAout * Math.sqrt(2 * G * Math.max(p, 0)); } // water that follows the air through an outlet that closes slowly
     else q += (gasVolume(nodeC3[i], H, n.elev) - nodeV[i]) / dt;
@@ -971,8 +979,13 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     void n;
     const p = Math.max(RHO * G * (H - av.z + HB), 500);
     const m = Math.max(av.m + dt * airValveMassRate(av.model, p, av.m), 0);
-    const V = m > 0 ? (m * RAIR * TAIR) / p : 0;
+    const V = m > 0 ? (m * RAIR * TAIR) / Math.max(p - (av.pv ?? 0), 1e-9) : 0;
     return { m, V };
+  }
+  /** Air in front of an outlet leaves first: the part of the step that is left for water once it is out. */
+  function afterAir(av: (typeof airv)[number], H: number) {
+    if (!av || av.m <= 0) return 1; const out = -dt * airValveMassRate(av.model, Math.max(RHO * G * (H - av.z + HB), 500), av.m);
+    return out > av.m ? 1 - av.m / out : 0;
   }
   function airCavityRate(av: NonNullable<(typeof airv)[number]>, H: number, n: NetNode) {
     return (airState(av, H, n).V - av.V) / dt;
@@ -993,7 +1006,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       const d = (nodeFlow(i, H + h, qext) - f) / h;
       let Hn2 = d < 0 ? H - f / d : (lo + hi) / 2;
       if (!(Hn2 > lo && Hn2 < hi)) Hn2 = (lo + hi) / 2;
-      if (Math.abs(Hn2 - H) < 1e-9) { H = Hn2; break; }
+      if (Math.abs(Hn2 - H) < (airv[i] ? 1e-13 : 1e-9)) { H = Hn2; break; } // the air through an opening starts like a root: a hair of head is a good deal of air
       H = Hn2;
       void n;
     }
@@ -1536,7 +1549,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       }
     });
     demSched.forEach((d, i) => { if (d) demConst[i] = demBase[i] + schedHead(d, t); });
-    outlets.forEach((ou) => ou && (ou.open = outletShare(ou.cfg, ou.tOpen, t)));
+    outlets.forEach((ou) => { if (ou) { ou.open = outletShare(ou.cfg, ou.tOpen, t); outletAir(ou); } });
     Sc.fill(0);
     Sb.fill(0);
     // interior points + characteristics toward the nodes
@@ -1703,7 +1716,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       if (ou) {
         const p = H - nodes[i].elev;
         const q0 = ou.Q;
-        ou.Q = outletFlow(ou.cfg, ou.open, p);
+        ou.Q = outletFlow(ou.cfg, ou.open, p) * afterAir(airv[i], H);
         ou.maxQ = Math.max(ou.maxQ, ou.Q);
         ou.vol += ((ou.Q + q0) / 2) * dt;
         if (ou.tOpen < 0 && ou.cfg.trigger === 'pressure' && ou.cfg.burstHead !== undefined && p >= ou.cfg.burstHead) ou.tOpen = t;
@@ -1894,7 +1907,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   });
   savs.forEach((sv) => sv && Object.assign(savOut[nodes[sv.node].id], { opened: sv.opened, maxFlow: sv.maxQ }));
   reliefs.forEach((rv) => rv && Object.assign(reliefOut[nodes[rv.node].id], { maxFlow: rv.maxQ, volume: rv.vol }));
-  airv.forEach((a, i) => a && (airOut[nodes[i].id].maxAir = a.maxAir));
+  airv.forEach((a, i) => { if (a) airOut[nodes[i].id].maxAir = a.maxAir; else if (outlets[i]) airOut[nodes[i].id].maxAir = outlets[i]!.maxAir; });
+  for (const ou of outlets) if (ou && airOut[nodes[ou.node].id] && !airOut[nodes[ou.node].id].maxAir) delete airOut[nodes[ou.node].id]; // no air came in: nothing to show
   outlets.forEach((ou) => ou && Object.assign(outletOut[nodes[ou.node].id], { openedAt: ou.tOpen >= 0 && ou.tOpen <= tEnd ? ou.tOpen : -1, maxFlow: ou.maxQ, volume: ou.vol }));
   Object.entries(pumpOut).forEach(([id, o]) => {
     const pp = net.pumps.find((x) => x.id === id);

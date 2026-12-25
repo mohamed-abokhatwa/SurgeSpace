@@ -211,6 +211,8 @@ export interface SurgeAnticipationValve {
   openTime: number;
   /** Time held fully open, s. */
   holdTime: number;
+  /** What makes it close: the end of `holdTime` (default), or the pressure back above the low set point once it is fully open. */
+  closeOn?: 'time' | 'pressure';
   /** Closing time, s. */
   closeTime: number;
 }
@@ -439,7 +441,8 @@ export interface ControlValve {
 }
 
 /** Discharge to atmosphere at a node: an orifice or blow-off that opens at a set time, or a rupture disk
- *  that bursts at a set pressure (closed in steady state). */
+ *  that bursts at a set pressure (closed in steady state). While it is open and the pressure is below that of the air outside,
+ *  air comes in through it, and water leaves again only when that air is out. */
 export interface Outlet {
   diameter: number;
   cd?: number;
@@ -448,8 +451,10 @@ export interface Outlet {
   time?: number;
   /** Opening time, s (0 = instant). */
   openTime?: number;
-  /** It runs before the event and closes at `time` over `openTime`, instead of opening (orifice only). */
+  /** It runs before the event and closes at `time` over `openTime`, instead of opening (orifice only). Without `time` it stays open. */
   closes?: boolean;
+  /** Air that stands in the pipe at the outlet when the run starts, m³ (an empty branch that fills). */
+  initialAir?: number;
   /** 'pressure': bursting pressure head, m. */
   burstHead?: number;
   /** Rating curve instead of an orifice: [pressure head m, flow m³/s] fully open. */
@@ -488,6 +493,8 @@ export interface Pump extends Guessed {
   fourQuadrant?: 'generic' | 'suter';
   /** Suter characteristic: θ in degrees (0–360), WH = h/(α²+v²), WB = β/(α²+v²), normalised on the rated point. */
   suter?: { theta: number[]; wh: number[]; wb: number[] };
+  /** A ratchet or the like keeps the rotor from turning backwards; water can still run back through the pump that stands. */
+  noReverse?: boolean;
   /** Variable-speed drive holding a pressure: the steady speed is found to meet the set point, and during the
    *  surge run a PI controller keeps adjusting it (unless the pump trips). */
   vsd?: VSDControl;

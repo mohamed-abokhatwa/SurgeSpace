@@ -479,6 +479,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
             <option value="suter">Manufacturer data (Suter curves)</option>
           </select>
         </label>
+        {p.fourQuadrant && <label className="row small"><input type="checkbox" checked={!!p.noReverse} onChange={(e) => set({ noReverse: e.target.checked || undefined })} /> {tr('A ratchet stops reverse rotation')}</label>}
         {p.fourQuadrant === 'suter' && (
           <label className="field" style={{ marginTop: 6 }}><span>Suter data: one row per angle — θ (°), WH, WB, with θ = atan(speed ratio / flow ratio)</span>
             <textarea rows={6} defaultValue={p.suter ? p.suter.theta.map((t, i) => `${t}\t${p.suter!.wh[i]}\t${p.suter!.wb[i]}`).join('\n') : ''} placeholder={'0\t-0.55\t-0.43\n5\t-0.48\t-0.26\n…'}

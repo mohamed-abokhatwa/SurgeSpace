@@ -92,5 +92,10 @@ export function make(seed: number): Made {
       if (q.sav && (all || R3() < 0.5)) { if (R3() < 0.6) q.sav.highSet = r3(press(q) * v(1.1, 1.5) + 2); q.sav.again = (['closed', 'recovered', 'never'] as const)[Math.floor(v(0, 3))]; }
     }
   }
+  { // outlets that run from the start, close or stay open, with air in front of them; anticipators that close by the pressure (own random numbers)
+    const R4 = rng(seed ^ 0x5be0cd19), v = (a: number, b: number) => a + (b - a) * R4(), all = !!process.env.OUT;
+    if ((all || R4() < 0.08) && !nodes.some((q) => q.outlet)) { const w = free(); if (w) { const k = R4(); w.outlet = { diameter: r3(d * v(0.08, 0.35)), trigger: 'time', ...(k < 0.35 ? { time: r3(v(1, 4)), openTime: r3(v(0, 6)) } : { closes: true, ...(k < 0.7 ? { time: r3(v(1, 4)), openTime: r3(v(0.2, 12)) } : {}), ...(R4() < 0.35 ? { initialAir: r3(d * d * v(0.5, 8)) } : {}) }) }; tags.push(w.outlet.initialAir ? 'outlet with air' : w.outlet.closes ? 'running outlet' : 'outlet'); } }
+    for (const q of nodes) if (q.sav && (all ? R4() < 0.5 : R4() < 0.2)) { q.sav.closeOn = 'pressure'; tags.push('closes by pressure'); }
+  }
   return { net, tags };
 }

@@ -151,7 +151,8 @@ right as it is" confirms what is left.
   flow), and after a run the duty point is marked on the chart. A source's water level must be above its bottom:
   raising the bottom past the water carries the water up with it, and the Health Check stops a run otherwise.
 - **Import:** File → Import (EPANET .inp with tanks, patterns, controls and rules; a Bentley model database,
-  `name.wtg.sqlite`, with pipes, wave speeds, pumps, air valves, tanks and surge vessels; spreadsheets of nodes and
+  `name.wtg.sqlite`, with pipes, wave speeds, pumps and their valves, control and check valves, air valves, tanks, surge vessels,
+  surge valves, discharges to the open air, turbines with their gates and load, and each scenario's operations; spreadsheets of nodes and
   pipes; a long section; DWG or DXF), File → Import GIS layers (shapefiles, all files of the layers together or in a zip, or GeoJSON; field names are matched, pipes are
   parted where others join them, and what the files do not say is marked as assumed).
 - **From a description:** ask the Copilot, for example "Build a 5 km DN600 rising main from the sump at 95 m to a tank
@@ -175,7 +176,7 @@ right as it is" confirms what is left.
 | Pump | Head curve (shut-off, duty, run-out), efficiency, speed, inertia (Thorley estimate offered), non-return valve, pump group (several equal pumps as one element; all or some can trip), variable-speed drive holding a pressure or a flow, four-quadrant behaviour (generic or Suter data), motor start (direct on line, star–delta or soft starter, with a torque–speed curve) |
 | Valve | Diameter, loss, opening, characteristic (gate, globe, ball, butterfly, needle or manufacturer curve), check valve; control types PRV, PSV, FCV; pressure-breaker and general-purpose valves |
 | Turbine | Rated head and flow, efficiency, speed, inertia (load rejection and acceptance), speed governor, runner characteristic (Francis, Kaplan, Pelton or a table: flow and efficiency change with speed) |
-| Protection devices | Air vessel (shape, bladder, dip tube, inlet bypass), air valves (double, three-stage anti-slam, vacuum breaker, release-only, manufacturer curves), surge tank (plain, variable area or differential with riser and ports), feed tank, anticipator valve (low and high set points, when it may open again), relief valve (opening and closing time, closing pressure, back pressure), blow-off, burst disc |
+| Protection devices | Air vessel (shape, bladder, dip tube, inlet bypass), air valves (double, three-stage anti-slam, vacuum breaker, release-only, manufacturer curves), surge tank (plain, variable area or differential with riser and ports), feed tank, anticipator valve (low and high set points, closing by time or by the pressure, when it may open again), relief valve (opening and closing time, closing pressure, back pressure), blow-off, burst disc |
 
 ## 4. Surge analysis
 
