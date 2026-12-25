@@ -70,7 +70,7 @@ const run = async () => {
   // without the stated duty head the estimate fits the design flow
   const { net: net2 } = await buildFromBasis({ ...b, dutyHead: undefined }, 'x');
   const ver2 = await verifyModel(net2, { ...b, dutyHead: undefined });
-  t('with the estimated duty the flow and class check, and the high point above the tank level (140 > 134 m) is flagged', ver2[0].ok && ver2[2].ok && !ver2[1].ok && ver2[1].detail.includes('CH2600'), ver2.map((x) => `${x.ok ? '✓' : '✗'} ${x.detail}`).join(' | '));
+  t('with the estimated duty the flow and class check, and the high point above the tank level (140 > 134 m) is flagged', ver2.some((x) => /design flow|L\/s in the model/.test(x.detail) && x.ok) && ver2.some((x) => /class/.test(x.detail) && x.ok) && ver2.some((x) => !x.ok && /CH ?2600|part full/.test(x.detail)) && net2.nodes.some((n) => n.partFull && Math.abs(n.elev - 140) < 0.01), ver2.map((x) => `${x.ok ? '✓' : '✗'} ${x.detail}`).join(' | '));
   const st = solveSteady(net2);
   t('steady state solves', st.heads.size > 0);
 

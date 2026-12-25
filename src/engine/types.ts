@@ -225,6 +225,8 @@ export interface NetNode extends Guessed {
   /** Tank filled from the top: elevation of the inlet, m. The pipe discharges freely there, above the water, so no water
    *  can come back from the tank; when the flow stops, air follows the water down the pipe. */
   topInlet?: number;
+  /** The pressure main ends here, at a high point: the water runs on to `outlet` part full, over `length` m that are not in the model. */
+  partFull?: { outlet: string; length: number };
   /** Tanks and standpipes: the water surface moves during the surge with what flows in and out, between the bottom and the
    *  overflow. Without it the level is held (right for large tanks). */
   surface?: { /** Internal diameter, m. */ diameter: number; /** Lowest and highest water level, m. */ bottom: number; top: number; /** Water that keeps coming in from elsewhere (a wet well), m³/s. */ inflow?: number };

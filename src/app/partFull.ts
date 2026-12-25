@@ -17,7 +17,7 @@ export function endAtHighPoint(net: Network): HighEnd | null {
     const beyond = new Set<string>(), gone = new Set([away[0].id]), queue = [away[0].from === n.id ? away[0].to : away[0].from]; let back = false, length = away[0].length, outlet = '';
     while (queue.length) { const id = queue.pop()!; if (beyond.has(id)) continue; if (id === n.id) { back = true; break; } beyond.add(id); const x = by.get(id)!; if (x.kind === 'reservoir') { outlet = id; if (x.head! > n.elev) back = true; continue; } if (x.demand || x.vessel || x.tank) back = true; if ([...net.pumps, ...net.valves].some((e) => e.from === id || e.to === id)) back = true; for (const q of net.pipes) if (!gone.has(q.id) && (q.from === id || q.to === id)) { gone.add(q.id); length += q.length; queue.push(q.from === id ? q.to : q.from); } }
     if (back || !outlet) continue;
-    const level = +(n.elev + Math.max(...into.map((q) => q.diameter))).toFixed(3), m: Network = { ...net, nodes: net.nodes.filter((x) => !beyond.has(x.id)).map((x) => (x.id === n.id ? { ...x, kind: 'reservoir' as const, head: level, topInlet: level, airValve: undefined, demand: undefined } : x)), pipes: net.pipes.filter((q) => !gone.has(q.id)) };
+    const level = +(n.elev + Math.max(...into.map((q) => q.diameter))).toFixed(3), m: Network = { ...net, nodes: net.nodes.filter((x) => !beyond.has(x.id)).map((x) => (x.id === n.id ? { ...x, kind: 'reservoir' as const, head: level, topInlet: level, partFull: { outlet, length: Math.round(length) }, airValve: undefined, demand: undefined } : x)), pipes: net.pipes.filter((q) => !gone.has(q.id)) };
     const again = endAtHighPoint(m); return again ? { ...again, length: again.length + length, outlet } : { net: m, at: n.id, p, level, outlet, length };
   }
   return null;

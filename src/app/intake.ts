@@ -721,6 +721,7 @@ export interface VerifyItem { what: string; ok: boolean; detail: string }
 export async function verifyModel(net: Network, b: BuildBasis): Promise<VerifyItem[]> {
   const { solveSteady } = await import('../engine/steady');
   const out: VerifyItem[] = [];
+  for (const n of net.nodes) if (n.partFull) out.push({ what: 'The main runs full to its end', ok: false, detail: `it does not: beyond ${n.id} (${n.elev.toFixed(1)} m) the water falls to ${n.partFull.outlet} part full, over ${n.partFull.length} m that carry no surge; the pumps lift to the high point` });
   let st;
   try { st = solveSteady(net); } catch (e) { return [{ what: 'Steady state', ok: false, detail: (e as Error).message }]; }
   const q = (b.kind === 'pumped' ? net.pumps.reduce((a, p) => a + (st.flows.get(p.id) ?? 0), 0) : Math.abs(st.flows.get(net.pipes[0]?.id) ?? 0)) * 1000;
