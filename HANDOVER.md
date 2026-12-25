@@ -12,7 +12,7 @@ hostname). Never mix the two.
 
 - Repository: `github.com/mohamed-abokhatwa/SurgeSpace` (branch `main`)
 - Owner / commit identity: `git -c user.email=mohamed.abokhatwa@hotmail.com -c user.name="Mohamed"`
-- Version: **3.1.0** (tag `v3.1.0`, Dec 2026); 3.0.0 on `main` (tag `v3.0.0`, 12 Nov 2026; MSIX builds are `<major>.<minor>.<run>.0`). The 3.0 Store package is
+- Version: **3.2.0** (tag `v3.2.0`, 25 Dec 2026: two calculations, protection compared, import receipt, KYPipe and AutoCAD 2007 files; screenshots in `store/images/v32`, MSIX from Desktop builds); 3.1.0 (tag `v3.1.0`, Dec 2026); 3.0.0 on `main` (tag `v3.0.0`, 12 Nov 2026; MSIX builds are `<major>.<minor>.<run>.0`). The 3.0 Store package is
   **SurgeSpace_3.0.12.0.msix** (Desktop builds run 12, on the `store-builds` branch). Listing text and screenshots for 3.0:
   `store/microsoft-store-listing.md`, `store/images/v3/` (made by `scripts/store-shots.mjs`). Last version in the Store before
   it: 2.0.11.0.
