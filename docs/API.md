@@ -197,7 +197,7 @@ Change run settings: run_length (automatic: at least duration_s, until nothing m
 | `longest_run_s` | number |  | Longest run the program may choose, s |
 | `accuracy` | string (auto, quick, standard, high, exact, custom) |  | Accuracy level |
 | `accuracy_target_m` | number |  | Accepted change of the extremes when the time step is halved, m |
-| `friction` | string (DW, HW) |  | Friction method |
+| `friction` | string (DW, HW, MN) |  | Friction method: Darcy–Weisbach, Hazen–Williams or Manning. Roughness is changed to the value of the same loss |
 | `min_pressure_m` | number |  | Lowest allowed pressure, m |
 | `pressure_margin_m` | number |  | Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit |
 | `max_pressure_m` | number |  | Highest allowed pressure, m |

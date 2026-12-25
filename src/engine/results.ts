@@ -106,7 +106,7 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
   if (dry.p < HV - HB) out.push({ level: 'fail', title: 'The line cannot be full before the event', detail: `The level lines put ${dry.pipe} at ${fmt(dry.s)} m at ${fmt(dry.p)} m before the event, below full vacuum (${fmt(HV - HB)} m): the water column breaks there and the line stands partly empty. The pressures of this run do not apply; look at the filling instead (Operate, Fill and drain).`, where: { pipe: dry.pipe, s: dry.s } });
   // a duty beyond the last point of the head curve is extrapolated: the flow, and so the surge, may be wrong
   for (const p of net.pumps) {
-    const q = Math.abs(r.steady.flows[p.id] ?? 0), qEnd = Math.max(0, ...(p.curve ?? []).map((c) => c[0]));
+    const q = Math.abs(r.steady.flows[p.id] ?? 0) / (r.steady.running?.[p.id] ?? p.group?.units ?? 1), qEnd = Math.max(0, ...(p.curve ?? []).map((c) => c[0]));
     if (!p.vsd && (p.curve?.length ?? 0) > 1 && q > qEnd * 1.03)
       out.push({ level: 'warn', title: `Pump ${p.id} runs beyond its head curve`, detail: `It delivers ${(q * 1000).toFixed(0)} L/s before the event, but its curve ends at ${(qEnd * 1000).toFixed(0)} L/s, so the flow is a guess. Enter the real pump curve, or check the water levels and pipe sizes.`, where: { node: p.to } });
   }

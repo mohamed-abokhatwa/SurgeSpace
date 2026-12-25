@@ -2,7 +2,7 @@
 //  • a pipe with a check valve becomes a check valve (an extra valve link) followed by the pipe;
 //  • a pump with its own control valve becomes the pump, a joint and the valve, driven together;
 //  • pumps that start in the transient are off in the steady state.
-import { allEvents, type Network, type TransientEvent } from './types';
+import { allEvents, type Network, type Pump, type TransientEvent } from './types';
 
 export const cvNodeId = (pipeId: string, from: string) => `${from}~${pipeId}`;
 export const cvValveId = (pipeId: string) => `${pipeId}-CV`;
@@ -51,4 +51,34 @@ export function prepareNetwork(net0: Network): Network {
   });
   const pumps = net.pumps.map((p) => (starting.includes(p.id) && p.on ? { ...p, on: false } : p));
   return { ...net, nodes, pipes, valves, pumps };
+}
+
+// ── pump groups ──
+/** Equal pumps that run together are exactly one pump with m times the flow, the inertia and the power at the same head and speed. */
+export function asOnePump(p: Pump, m: number): Pump {
+  if (m === 1) return { ...p, group: undefined };
+  const c = p.checkSpec, wide = Math.sqrt(m);
+  return { ...p, group: undefined, curve: p.curve.map(([q, h]) => [q * m, h] as [number, number]), ...(p.bepFlow ? { bepFlow: p.bepFlow * m } : {}), inertia: p.inertia * m, ...(p.power ? { power: p.power * m } : {}),
+    ...(c?.diameter ? { checkSpec: { ...c, diameter: c.diameter * wide } } : {}), ...(p.motor?.ratedTorque ? { motor: { ...p.motor, ratedTorque: p.motor.ratedTorque * m } } : {}) };
+}
+export const groupUnits = (p: Pump) => Math.max(1, Math.round(p.group?.units ?? 1));
+/** Pumps of a group that run before the event, when nothing says how many the set point needs. */
+export const groupRunning = (p: Pump) => Math.min(groupUnits(p), Math.max(1, Math.round(p.group?.running ?? groupUnits(p))));
+/** Name of the pumps of a group that go on running when only some of them trip. */
+export const restId = (id: string) => `${id} (others)`;
+
+/** The pump groups of a network as the pumps the engines work with. Where an operation takes only some of the running pumps, they become
+ *  two: those it acts on keep the name, the others go on under `restId`. */
+export function groupsAsOne<S extends { flows: Map<string, number>; running?: Map<string, number>; speeds?: Map<string, number> }>(net: Network, st: S): { net: Network; steady: S } {
+  if (!net.pumps.some((p) => p.group)) return { net, steady: st };
+  const flows = new Map(st.flows), speeds = st.speeds && new Map(st.speeds), pumps: Pump[] = [];
+  for (const p of net.pumps) {
+    if (!p.group) { pumps.push(p); continue; }
+    const m = st.running?.get(p.id) ?? groupRunning(p), some = allEvents(net).filter((e) => e.kind === 'pumpTrip' && e.targets.includes(p.id)).map((e) => e.units).find((k) => k !== undefined && k > 0), k = Math.min(m, Math.max(1, Math.round(some ?? m)));
+    pumps.push(asOnePump(p, k)); if (k === m) continue;
+    const id = restId(p.id), q = flows.get(p.id) ?? 0; pumps.push({ ...asOnePump(p, m - k), id, ...(p.vsd?.setFlow ? { vsd: { ...p.vsd, setFlow: (p.vsd.setFlow * (m - k)) / m } } : {}) });
+    if (p.vsd?.setFlow) pumps[pumps.length - 2] = { ...pumps[pumps.length - 2], vsd: { ...p.vsd, setFlow: (p.vsd.setFlow * k) / m } };
+    flows.set(p.id, (q * k) / m); flows.set(id, (q * (m - k)) / m); if (speeds?.has(p.id)) speeds.set(id, speeds.get(p.id)!);
+  }
+  return { net: { ...net, pumps }, steady: { ...st, flows, ...(speeds ? { speeds } : {}), running: st.running ?? new Map(net.pumps.filter((p) => p.group).map((p) => [p.id, groupRunning(p)])) } };
 }

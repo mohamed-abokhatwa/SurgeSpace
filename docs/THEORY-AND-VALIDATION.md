@@ -1,7 +1,7 @@
 # SurgeSpace theory and validation
 
 ## 1. Steady state
-Global gradient algorithm (Todini–Pilati), as EPANET: Darcy–Weisbach (Swamee–Jain / laminar) or Hazen–Williams
+Global gradient algorithm (Todini–Pilati), as EPANET: Darcy–Weisbach (Swamee–Jain / laminar), Manning (f = 8g n²/(D/4)^⅓) or Hazen–Williams
 friction, minor losses, pump curves as EPANET interprets them (one point, three points, multi-point), control valves
 (PRV, PSV, FCV) by status iteration, pressure-breaker and general-purpose valves, non-return valves, variable-speed
 pumps whose speed is found (secant) to meet a pressure set point.
@@ -30,6 +30,11 @@ discharging C·p^γ at every step.
   A relief valve lifts with the pressure, no faster than its opening and closing strokes, and keeps its lift down to its
   closing pressure; lift and pressure are found together in each step. An anticipator also opens above its high set
   point at any moment. Pressure reducers and sustainers pass no water backwards.
+- Pump groups: m equal pumps that run together are one pump with m times the flow, inertia and power at the same head. With
+  a drive, the steady state uses as few pumps as can hold the set point within their curves, all at one speed. Where only some of
+  them trip, those and the others are two such pumps.
+- Typed start: heads and flows entered by hand are kept; each pipe's friction, each valve's loss, each pump's curve and
+  the demand of each point are fitted to them (`src/engine/typed.ts`), so nothing moves before the event.
 - Differential (Johnson) surge tanks: the riser follows the pipe head (with its connection loss); the chamber fills
   and empties through the ports (orifice law, implicit chamber level over the step); the riser overflows into the
   chamber. Both engines.

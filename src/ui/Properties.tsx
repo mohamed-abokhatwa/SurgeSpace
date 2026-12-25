@@ -17,6 +17,7 @@ import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from '../app/ca
 import { ElIcon } from './Icons';
 import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
+import { FRICTION, materialRough } from '../app/friction';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
@@ -292,7 +293,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
   if (e) for (let i = 0; i < e.s.length; i++) { maxP = Math.max(maxP, e.hMax[i] - e.z[i]); minP = Math.min(minP, e.hMin[i] - e.z[i]); }
   const q = result?.steady.flows[p.id];
   const rigid = result?.rigidPipes.includes(p.id);
-  const dw = net.settings.friction === 'DW';
+  const fr = net.settings.friction;
   return (
     <div className="props">
       <Hero kind="pipe" id={p.id} sub={`Pipe · ${p.from} → ${p.to}${p.material ? ` · ${p.material}` : ''}`} chips={[
@@ -323,14 +324,14 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         <label className="field"><span>Material</span>
           <select value={p.material ?? ''} onChange={(e) => {
             const m = PIPE_MATERIALS.find((x) => x.name === e.target.value);
-            set({ material: e.target.value || undefined, ...(m ? { roughness: dw ? m.roughness : m.hwC } : {}) });
+            set({ material: e.target.value || undefined, ...(m ? { roughness: materialRough(m, fr) } : {}) });
           }}>
             <option value="">Not set</option>
             {PIPE_MATERIALS.map((m) => <option key={m.id}>{m.name}</option>)}
           </select>
         </label>
         <div className="grid2" style={{ marginTop: 8 }}>
-          <label className="field"><span>{dw ? 'Roughness ε' : 'Hazen–Williams C'}{dw ? <em className="unit"> mm</em> : null}</span><input type="number" step="any" value={p.roughness} onChange={(e) => set({ roughness: num(e.target.value) || 0 })} /></label>
+          <label className="field"><span>{FRICTION[fr].rough}</span><input type="number" step="any" value={p.roughness} onChange={(e) => set({ roughness: num(e.target.value) || 0 })} /></label>
           <label className="field"><span>Wall thickness <em className="unit">mm</em></span><input type="number" step="any" value={p.wall ?? ''} placeholder={mat ? (typicalWall(mat, p.diameter) * 1000).toFixed(1) : 'optional'} onChange={(e) => set({ wall: num(e.target.value) || undefined })} /></label>
           <QNum label="Wave speed" q="wavespeed" assumed={isAssumed(p, 'material')} value={p.wavespeed} digits={1} onChange={(v) => v !== undefined && set({ wavespeed: v })} />
           <QNum label="Pressure class" q="pressureHead" value={p.pressureClass} digits={1} placeholder="optional" onChange={(v) => set({ pressureClass: v })} />
@@ -418,12 +419,24 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         <QNum label="Pump + motor inertia" q="inertia" assumed={isAssumed(p, 'inertia')} value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />
         <p className="hint">Thorley estimate for this duty: <b>{fmtQ(est, 'inertia', 2, units)}</b> · <button className="linkbtn" onClick={() => set({ inertia: +est.toFixed(2) })}>use it</button></p>
       </Group>
-      <Group title="Variable-speed drive" open={!!p.vsd} right={p.vsd ? <span className="pill good">holds {p.vsd.setPressure} m</span> : undefined}>
-        <label className="row small"><input type="checkbox" checked={!!p.vsd} onChange={(e) => set({ vsd: e.target.checked ? { node: p.to, setPressure: 30 } : undefined })} /> Speed controlled to hold a pressure</label>
+      <Group title={tr('Pump group')} open={!!p.group} right={isAssumed(p, 'group') ? <span className="pill warn">{tr('assumed')}</span> : p.group ? <span className="pill good">{p.group.units} ×</span> : undefined}>
+        <label className="row small"><input type="checkbox" checked={!!p.group} onChange={(e) => set({ group: e.target.checked ? { units: 3 } : undefined })} /> {tr('This element stands for several equal pumps in parallel')}</label>
+        {p.group && (
+          <div className="grid2" style={{ marginTop: 6 }}>
+            <label className="field"><span>{tr('Pumps, without stand-by')}</span><input type="number" min={1} max={50} step={1} value={p.group.units} onChange={(e) => { const u = Math.max(1, Math.min(50, Math.round(num(e.target.value) || 1))); set({ group: { ...p.group!, units: u, ...(p.group!.running ? { running: Math.min(u, p.group!.running) } : {}) } }); }} /></label>
+            <label className="field"><span>{tr('Running before the event')}</span><select value={p.group.running ?? ''} onChange={(e) => set({ group: { ...p.group!, running: e.target.value ? Number(e.target.value) : undefined } })}><option value="">{p.vsd ? tr('As many as the set point needs') : tr('All')}</option>{Array.from({ length: p.group.units }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
+          </div>
+        )}
+        {p.group && <p className="hint">{tr('Curve, inertia, power and check valve are those of one pump.')}{result?.steady.running?.[p.id] ? ` ${tr('Running in the last run')}: ${result.steady.running[p.id]}.` : ''} {tr('An operation can stop all of them or only some (Operations).')}</p>}
+      </Group>
+      <Group title="Variable-speed drive" open={!!p.vsd} right={p.vsd ? <span className="pill good">holds {p.vsd.setFlow ? fmtQ(p.vsd.setFlow, 'flow', 1, units) : `${p.vsd.setPressure} m`}</span> : undefined}>
+        <label className="row small"><input type="checkbox" checked={!!p.vsd} onChange={(e) => set({ vsd: e.target.checked ? { node: p.to, setPressure: 30 } : undefined })} /> Speed controlled to hold a pressure or a flow</label>
+        {p.vsd && <label className="field" style={{ marginTop: 6 }}><span>{tr('What it holds')}</span><select value={p.vsd.setFlow ? 'flow' : 'pressure'} onChange={(e) => set({ vsd: { ...p.vsd!, setFlow: e.target.value === 'flow' ? +(qr * (p.group?.units ?? 1)).toFixed(5) : undefined } })}><option value="pressure">{tr('The pressure at a node')}</option><option value="flow">{tr('The flow through it')}</option></select></label>}
         {p.vsd && (
           <div className="grid2" style={{ marginTop: 6 }}>
+            {p.vsd.setFlow ? <QNum label="Set flow" q="flow" value={p.vsd.setFlow} onChange={(v) => v && set({ vsd: { ...p.vsd!, setFlow: v } })} /> : <>
             <label className="field"><span>Controlled node</span><select value={p.vsd.node} onChange={(e) => set({ vsd: { ...p.vsd!, node: e.target.value } })}>{net.nodes.map((n) => <option key={n.id}>{n.id}</option>)}</select></label>
-            <QNum label="Set pressure" q="pressureHead" value={p.vsd.setPressure} onChange={(v) => v !== undefined && set({ vsd: { ...p.vsd!, setPressure: v } })} />
+            <QNum label="Set pressure" q="pressureHead" value={p.vsd.setPressure} onChange={(v) => v !== undefined && set({ vsd: { ...p.vsd!, setPressure: v } })} /></>}
             <label className="field"><span>Gain <em className="unit">speed per m</em></span><input type="number" step="0.005" value={p.vsd.kp ?? 0.02} onChange={(e) => set({ vsd: { ...p.vsd!, kp: num(e.target.value) } })} /></label>
             <label className="field"><span>Integral time <em className="unit">s</em></span><input type="number" value={p.vsd.ti ?? 5} onChange={(e) => set({ vsd: { ...p.vsd!, ti: num(e.target.value) || 5 } })} /></label>
             <label className="field"><span>Speed range <em className="unit">%</em></span><input value={`${Math.round((p.vsd.minSpeed ?? 0.3) * 100)}–${Math.round((p.vsd.maxSpeed ?? 1.05) * 100)}`} onChange={(e) => { const [a, b] = e.target.value.split(/[–-]/).map(Number); if (a > 0 && b > a) set({ vsd: { ...p.vsd!, minSpeed: a / 100, maxSpeed: b / 100 } }); }} /></label>
@@ -529,7 +542,7 @@ function MultiEdit({ net, setNet, selected, onSelect }: { net: Network; setNet: 
             <QNum label="Pressure class" q="pressureHead" value={same('pressureClass') as number | undefined} placeholder="various" onChange={(v) => v && setPipes({ pressureClass: v })} />
           </div>
           <label className="field" style={{ marginTop: 8 }}><span>Material</span>
-            <select value={(same('material') as string | undefined) ?? ''} onChange={(e) => { const m = PIPE_MATERIALS.find((x) => x.name === e.target.value); setPipes({ material: e.target.value || undefined, ...(m ? { roughness: net.settings.friction === 'DW' ? m.roughness : m.hwC } : {}) }); }}>
+            <select value={(same('material') as string | undefined) ?? ''} onChange={(e) => { const m = PIPE_MATERIALS.find((x) => x.name === e.target.value); setPipes({ material: e.target.value || undefined, ...(m ? { roughness: materialRough(m, net.settings.friction) } : {}) }); }}>
               <option value="">— various / not set —</option>
               {PIPE_MATERIALS.map((m) => <option key={m.id}>{m.name}</option>)}
             </select>

@@ -19,7 +19,7 @@ export function joinSeries(net: Network, minJoints = 40): Joined | null {
   for (const p of net.pumps) if (p.vsd) used.add(p.vsd.node);
   for (const e of allEvents(net)) e.targets.forEach((t) => used.add(t));
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));
-  const alike = (a: Pipe, b: Pipe) => a.diameter === b.diameter && a.roughness === b.roughness && Math.abs(a.wavespeed / b.wavespeed - 1) < 1e-3 && !a.closed && !b.closed && !a.viscoelastic && !b.viscoelastic && !a.checkValve && !b.checkValve && !used.has(a.id) && !used.has(b.id);
+  const alike = (a: Pipe, b: Pipe) => a.diameter === b.diameter && a.roughness === b.roughness && a.fScale === b.fScale && Math.abs(a.wavespeed / b.wavespeed - 1) < 1e-3 && !a.closed && !b.closed && !a.viscoelastic && !b.viscoelastic && !a.checkValve && !b.checkValve && !used.has(a.id) && !used.has(b.id);
   const joint = (id: string) => {
     const n = nodes.get(id), ps = at.get(id) ?? [];
     return !!n && n.kind === 'junction' && ps.length === 2 && ps[0] !== ps[1] && !used.has(id) && !n.vessel && !n.airValve && !n.relief && !n.tank && !n.sav && !n.outlet && !n.demand && !n.emitter && !n.pattern && alike(ps[0], ps[1]);

@@ -5,13 +5,14 @@ import type { NetNode, Network, Pipe, Pump, Valve } from '../engine/types';
 import { dutyIndex, estimateInertia, pumpRatedQ } from '../engine/hydraulics';
 import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from './catalogues';
 import type { ElRef } from './edit';
+import { materialRough } from './friction';
 
 type El = NetNode | Pipe | Pump | Valve;
 const LISTS = [['nodes', 'node'], ['pipes', 'pipe'], ['pumps', 'pump'], ['valves', 'valve']] as const;
 
 export const GUESS_LABEL: Record<string, string> = {
   head: 'Water level', elev: 'Level of the pipe', length: 'Length (from the drawing)', diameter: 'Diameter', material: 'Material and wave speed',
-  curve: 'Head curve', inertia: 'Inertia (estimated)',
+  curve: 'Head curve', inertia: 'Inertia (estimated)', airValve: 'Air valve size', sav: 'Anticipator valve (from the file)', relief: 'Relief valve (from the file)', outlet: 'Burst disc (from the file)', group: 'Pump group (from the file)', turbine: 'Turbine (from the file)', headSchedule: 'Changing head (from the file)', flowSchedule: 'Changing flow (from the file)',
 };
 
 export interface Assumption { ref: ElRef; key: string; label: string }
@@ -48,6 +49,8 @@ export function confirm(net: Network, pick: (a: Assumption) => boolean = () => t
 }
 
 const drop = <T extends El>(e: T, keys: string[]): T => { if (!e.guess?.some((k) => keys.includes(k))) return e; const g = e.guess.filter((k) => !keys.includes(k)); return { ...e, guess: g.length ? g : undefined }; };
+/** Values an edit has touched are the engineer's own from then on. */
+const dropChanged = <T extends El>(m: T, was: T, keys: string[]): T => drop(m, keys.filter((k) => (m as unknown as Record<string, unknown>)[k] !== (was as unknown as Record<string, unknown>)[k]));
 const has = (e: El, k: string) => !!e.guess?.includes(k);
 
 /** After an edit: a value the edit changed is no longer assumed, and the values that follow from it are kept in step
@@ -65,6 +68,7 @@ export function settle(prev: Network, next: Network): Network {
       if (!o || o === n || o.kind !== n.kind) return n;
       let m = n;
       if (n.elev !== o.elev) { m = drop(m, ['elev']); levels.set(n.id, n.elev); }
+      m = dropChanged(m, o, ['sav', 'relief', 'airValve', 'outlet', 'headSchedule', 'flowSchedule']);
       if (n.head !== o.head && n.kind === 'reservoir' && !(n.elev !== o.elev && has(o, 'head'))) m = drop(m, ['head']);
       if (n.kind === 'reservoir') {
         // only the water level is known: keep the bottom below it; only the bottom is known: keep water above it
@@ -83,7 +87,7 @@ export function settle(prev: Network, next: Network): Network {
   }
   // ── pipes ──
   if (next.pipes !== prev.pipes) {
-    const was = new Map(prev.pipes.map((p) => [p.id, p])), dw = next.settings.friction === 'DW';
+    const was = new Map(prev.pipes.map((p) => [p.id, p])), fr = next.settings.friction;
     let touched = false;
     const moved = next.nodes !== prev.nodes;
     const pipes = next.pipes.map((p) => {
@@ -93,7 +97,7 @@ export function settle(prev: Network, next: Network): Network {
       const auto = has(o, 'material') || Math.abs((catalogueWaveSpeed(prev, o) ?? NaN) - o.wavespeed) < 1.5;
       if (p.material !== o.material && p.material && p.wavespeed === o.wavespeed && auto) {
         const mat = PIPE_MATERIALS.find((x) => x.name === p.material);
-        m = { ...m, wavespeed: catalogueWaveSpeed(next, m) ?? m.wavespeed, ...(mat && p.roughness === o.roughness ? { roughness: dw ? mat.roughness : mat.hwC } : {}) };
+        m = { ...m, wavespeed: catalogueWaveSpeed(next, m) ?? m.wavespeed, ...(mat && p.roughness === o.roughness ? { roughness: materialRough(mat, fr) } : {}) };
       } else if ((p.diameter !== o.diameter || p.wall !== o.wall) && p.wavespeed === o.wavespeed && p.material && auto) m = { ...m, wavespeed: catalogueWaveSpeed(next, m) ?? m.wavespeed };
       if (p.material !== o.material || p.wavespeed !== o.wavespeed) m = drop(m, ['material']);
       if (p.diameter !== o.diameter) m = drop(m, ['diameter']);
@@ -111,6 +115,7 @@ export function settle(prev: Network, next: Network): Network {
       const o = was.get(p.id);
       if (!o || o === p) return p;
       let m = p;
+      m = dropChanged(m, o, ['group']);
       if (p.inertia !== o.inertia) m = drop(m, ['inertia']);
       if (p.curve !== o.curve || p.speed !== o.speed || p.efficiency !== o.efficiency) {
         if (p.curve !== o.curve) m = drop(m, ['curve']);
@@ -124,7 +129,7 @@ export function settle(prev: Network, next: Network): Network {
   if (next.valves !== prev.valves) {
     const was = new Map(prev.valves.map((v) => [v.id, v]));
     let touched = false;
-    const valves = next.valves.map((v) => { const o = was.get(v.id); if (!o || o === v || v.diameter === o.diameter || !has(v, 'diameter')) return v; touched = true; return drop(v, ['diameter']); });
+    const valves = next.valves.map((v) => { const o = was.get(v.id); if (!o || o === v) return v; const m = dropChanged(v, o, ['diameter', 'turbine']); if (m !== v) touched = true; return m; });
     if (touched) out = { ...out, valves };
   }
   return out;

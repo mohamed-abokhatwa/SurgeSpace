@@ -43,7 +43,6 @@ import { CasesPanel, addCase, syncActive } from './ui/Cases';
 import { surgeFromTime } from './app/cases';
 import { epsPipeColours, type EPSColour } from './ui/epsColours';
 import { clock, type EPSResult } from './engine/eps';
-import type { GeoJSON } from './app/exchange';
 import { applyDir, setLang, tr, useLang } from './app/i18n';
 import type { Design, OptVar } from './engine/optimise';
 import { Explorer } from './ui/Explorer';
@@ -818,7 +817,7 @@ export default function App() {
       'sep',
       { label: 'Import (EPANET, spreadsheet, long section, DXF)…', action: () => setDialog('import') },
       { label: 'Import receipt…', action: () => setDialog('receipt'), disabled: !net.receipt },
-      { label: 'Import GIS layer (GeoJSON)…', action: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.geojson,.json'; i.onchange = () => i.files?.[0]?.text().then(async (t) => { try { const g = JSON.parse(t) as GeoJSON; if (g.type !== 'FeatureCollection') throw new Error('Not a GeoJSON FeatureCollection.'); const { fromGeoJSON } = await import('./app/exchange'); const r = fromGeoJSON(g); load(r.network, [`${r.network.pipes.length} pipes and ${r.network.nodes.length} nodes from ${i.files![0].name}. Fields were matched by name (id, elevation, diameter, material…).`, ...r.notes]); } catch (e) { setToast([(e as Error).message]); } }); i.click(); } },
+      { label: 'Import GIS layers (shapefile, GeoJSON)…', action: () => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.onchange = () => { const fs = [...(i.files ?? [])]; if (fs.length) void (async () => { try { const { openGis } = await import('./app/gis'); const r = await openGis(await Promise.all(fs.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))); load(r.network, r.notes); } catch (e) { setToast([(e as Error).message]); } })(); }; i.accept = '.shp,.dbf,.prj,.cpg,.zip,.geojson,.json'; i.click(); } },
       { label: 'Export EPANET .inp', action: exportInp },
       { label: 'Export GIS (GeoJSON, with results)', action: () => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.') && void import('./app/exchange').then(({ toGeoJSON }) => download(`${safeName(net.name)}.geojson`, JSON.stringify(toGeoJSON(net, result, epsRes?.r ?? null)), 'application/geo+json')) },
       { label: 'Export CAD (DXF, with results)', action: () => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.') && void import('./app/exchange').then(({ toDXF }) => download(`${safeName(net.name)}.dxf`, toDXF(net, result, Math.max(1, Math.round(Math.max(...net.nodes.map((n) => Math.abs(n.x)), 100) / 300))), 'application/dxf')) },

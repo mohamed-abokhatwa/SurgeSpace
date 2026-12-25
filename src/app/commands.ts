@@ -21,6 +21,8 @@ import { deviceDefaults, nodeDevices, removeDevice, type ElementKind } from './e
 import { healthCheck } from './health';
 import { applyAirValvePlan, planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePlanOptions } from './airValvePlan';
 import { DEVICE_FIELDS, applyFields, elementsOf, parseCurve, readFields, type ElType } from './schema';
+import { FRICTION, changeFriction } from './friction';
+import type { Friction } from '../engine/types';
 
 export interface RunOutput { result: TransientResult; checks: Check[] }
 export interface CommandContext {
@@ -231,7 +233,7 @@ export const COMMANDS: Command[] = [
       for (let k = 1; k < ids.length; k++) {
         const L = Math.abs(pts[k].chainage_m - pts[k - 1].chainage_m) || 1;
         const id = uniqueId(net, 'P-');
-        net = { ...net, pipes: [...net.pipes, { id, from: ids[k - 1], to: ids[k], length: L, diameter: a.diameter_mm / 1000, roughness: a.roughness ?? (net.settings.friction === 'HW' ? 130 : 0.1), wavespeed: a.wavespeed_mps ?? 1000, pressureClass: a.pressure_class_m ?? 100, ...(a.material ? { material: a.material } : {}) }] };
+        net = { ...net, pipes: [...net.pipes, { id, from: ids[k - 1], to: ids[k], length: L, diameter: a.diameter_mm / 1000, roughness: a.roughness ?? FRICTION[net.settings.friction].typical, wavespeed: a.wavespeed_mps ?? 1000, pressureClass: a.pressure_class_m ?? 100, ...(a.material ? { material: a.material } : {}) }] };
         pipeIds.push(id);
       }
       ctx.apply(net, `AI: build line ${ids[0]}…${ids[ids.length - 1]}`);
@@ -379,9 +381,9 @@ export const COMMANDS: Command[] = [
   {
     name: 'set_run_settings', mutates: true,
     description: `Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, pressure_margin_m (kept above min_pressure_m when protection is designed), max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (${FLUIDS.map((f) => f.name).slice(0, 5).join(', ')}…), site_elevation_m.`,
-    params: obj({ duration_s: num('Shortest (automatic) or exact (fixed) simulation time, s'), run_length: str('How the length is chosen', ['automatic', 'fixed']), longest_run_s: num('Longest run the program may choose, s'), accuracy: str('Accuracy level', ['auto', 'quick', 'standard', 'high', 'exact', 'custom']), accuracy_target_m: num('Accepted change of the extremes when the time step is halved, m'), friction: str('Friction method', ['DW', 'HW']), min_pressure_m: num('Lowest allowed pressure, m'), pressure_margin_m: num('Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), surge_pressure_dependent_demand: bool('Demands follow pressure (orifice law) during the surge run'), gas_fraction: num('Free gas void fraction at atmospheric pressure (e.g. 1e-7)'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
+    params: obj({ duration_s: num('Shortest (automatic) or exact (fixed) simulation time, s'), run_length: str('How the length is chosen', ['automatic', 'fixed']), longest_run_s: num('Longest run the program may choose, s'), accuracy: str('Accuracy level', ['auto', 'quick', 'standard', 'high', 'exact', 'custom']), accuracy_target_m: num('Accepted change of the extremes when the time step is halved, m'), friction: str('Friction method: Darcy–Weisbach, Hazen–Williams or Manning. Roughness is changed to the value of the same loss', ['DW', 'HW', 'MN']), min_pressure_m: num('Lowest allowed pressure, m'), pressure_margin_m: num('Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), surge_pressure_dependent_demand: bool('Demands follow pressure (orifice law) during the surge run'), gas_fraction: num('Free gas void fraction at atmospheric pressure (e.g. 1e-7)'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
     run: async (ctx, a) => {
-      const net = ctx.getNet();
+      const net = a.friction && FRICTION[a.friction as Friction] ? changeFriction(ctx.getNet(), a.friction as Friction) : ctx.getNet();
       const s = { ...net.settings };
       if (a.engine) s.engine = a.engine;
       if (a.demand_model) s.demandModel = a.demand_model;
@@ -393,7 +395,6 @@ export const COMMANDS: Command[] = [
       if (a.longest_run_s !== undefined) s.maxDuration = Math.max(10, a.longest_run_s);
       if (a.accuracy) s.accuracy = a.accuracy;
       if (a.accuracy_target_m !== undefined) s.accuracyTarget = Math.max(0.05, a.accuracy_target_m);
-      if (a.friction) s.friction = a.friction;
       if (a.min_pressure_m !== undefined) s.minPressure = a.min_pressure_m;
       if (a.pressure_margin_m !== undefined) s.pressureMargin = Math.max(0, a.pressure_margin_m) || undefined;
       if (a.max_pressure_m !== undefined) s.maxPressure = a.max_pressure_m;

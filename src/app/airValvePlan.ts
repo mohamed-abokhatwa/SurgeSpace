@@ -13,6 +13,7 @@ import { HB, RHO, G, type AirValve, type Network, type Pipe } from '../engine/ty
 import { solveSteady, type SteadyResult } from '../engine/steady';
 import { runSettled, withDuration, type TransientResult } from '../engine/transient';
 import { splitPipe } from './edit';
+import { cOf } from './friction';
 
 export interface AirValvePlanItem {
   id: string;
@@ -84,7 +85,7 @@ function pipeProfile(net: Network, p: Pipe): Pt[] {
   const za = net.nodes.find((n) => n.id === p.from)!.elev, zb = net.nodes.find((n) => n.id === p.to)!.elev;
   return shape([{ s: 0, z: za }, ...(p.profile ?? []).filter((q) => q.s > 0 && q.s < p.length).sort((a, b) => a.s - b.s), { s: p.length, z: zb }], Math.max(0.5, p.diameter));
 }
-const hwC = (net: Network, p: Pipe) => (net.settings.friction === 'HW' ? p.roughness : 130);
+const hwC = cOf;
 
 export function planAirValves(net: Network, o: AirValvePlanOptions = {}, steadyIn?: SteadyResult): AirValvePlanItem[] {
   const spacing = o.spacing ?? 600, minRise = o.minRise ?? 0.3, dg = o.gradeChange ?? 0.01, vFill = o.fillVelocity ?? 0.3;

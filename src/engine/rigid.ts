@@ -5,7 +5,7 @@
 // Solved implicitly at each step (Newton on all heads, flows, pump speeds and device flows together).
 import { dippingTubeGas, interpTable, motorTorque, turbineFactors, valveArea } from './devices';
 import { fourQuadrant, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ } from './hydraulics';
-import { prepareNetwork } from './prepare';
+import { groupsAsOne, prepareNetwork } from './prepare';
 import { solveSteady, type SteadyResult } from './steady';
 import type { PipeEnvelope, RunOptions, TransientResult } from './transient';
 import { G, HB, HV, RHO, allEvents, applyFluid, area, fixedHead, type Network, type TransientEvent } from './types';
@@ -15,8 +15,8 @@ export const RIGID_MAX_UNKNOWNS = 40000;
 export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult {
   const t0 = performance.now();
   applyFluid(netIn.settings);
-  const steady: SteadyResult = opt.steady ?? solveSteady(netIn);
-  const net = prepareNetwork(netIn);
+  const steady0: SteadyResult = opt.steady ?? solveSteady(netIn);
+  const { net, steady } = groupsAsOne(prepareNetwork(netIn), steady0);
   const st = net.settings;
   const warnings: string[] = ['Rigid-column engine: water columns are incompressible; pressure waves (and the water hammer they cause) are not modelled.'];
   const nodes = net.nodes;

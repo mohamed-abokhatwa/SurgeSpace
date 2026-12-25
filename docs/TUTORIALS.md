@@ -38,7 +38,7 @@ Each tutorial starts from a built-in example (File → Open example) and takes 1
 > Read alongside: [the downstream end of a surge model](https://abokhatwa.com/boundary-conditions-reservoir-tank.html), [surge and SCADA](https://abokhatwa.com/transient-analysis-scada.html).
 
 ## 4. From GIS to a report, with the copilot
-1. File → **Import GIS layer (GeoJSON)** (or QGIS / ArcGIS plug-ins in `plugins/`). Fields such as diameter,
+1. File → **Import GIS layers (shapefile, GeoJSON)** (or QGIS / ArcGIS plug-ins in `plugins/`). Fields such as diameter,
    material and elevation are matched by name.
 2. View → **Map and terrain**: set the UTM zone, place a satellite map under the model, take junction elevations and
    pipe long sections from terrain (check against survey levels).

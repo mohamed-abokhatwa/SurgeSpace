@@ -15,6 +15,11 @@ import { About } from './About';
 import { QNum } from './Properties';
 import { runQuery } from '../app/query';
 import type { TransientResult } from '../engine/transient';
+import { FRICTION, changeFriction, materialRough } from '../app/friction';
+import type { Friction } from '../engine/types';
+import { fillStart, typedStart } from '../engine/typed';
+import { solveSteady } from '../engine/steady';
+import { tr } from '../app/i18n';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
@@ -61,13 +66,24 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
                   <option value="rigid">Rigid column (slow events, mass oscillation)</option>
                 </select>
               </label>
+              <label className="field"><span>{tr('The run starts from')}</span>
+                <select value={s.start ?? 'solved'} onChange={(e) => set({ start: e.target.value === 'typed' ? 'typed' : undefined })}>
+                  <option value="solved">{tr('The calculated steady state')}</option>
+                  <option value="typed">{tr('Typed heads and flows')}</option>
+                </select>
+              </label>
               <label className="field"><span>Friction formula</span>
-                <select value={s.friction} onChange={(e) => set({ friction: e.target.value as 'DW' | 'HW' })}>
-                  <option value="DW">Darcy–Weisbach (ε in mm)</option>
-                  <option value="HW">Hazen–Williams (C)</option>
+                <select value={s.friction} onChange={(e) => setNet((n) => changeFriction(n, e.target.value as Friction))}>
+                  {(Object.keys(FRICTION) as Friction[]).map((k) => <option key={k} value={k}>{FRICTION[k].name}</option>)}
                 </select>
               </label>
             </div>
+            {s.start === 'typed' && (() => { const k = typedStart(net); return (
+              <div style={{ marginTop: 10 }}>
+                <p className="hint">{tr('Type the head at every junction and the flow in every pipe in the data sheets (columns Start head and Start flow). They are taken as they are; friction, valve losses, pump curves and demands are fitted to them.')}</p>
+                <button className="btn small" onClick={() => setNet((n) => { try { const { heads, flows } = solveSteady({ ...n, settings: { ...n.settings, start: undefined } }); return fillStart(n, { heads: Object.fromEntries(heads), flows: Object.fromEntries(flows) }); } catch { return n; } }, 'Start from the steady state')}>{tr('Fill in the calculated steady state')}</button>
+                {k.problems.map((x) => <p key={x} className="hint bad">{x}</p>)}{k.notes.map((x) => <p key={x} className="hint">{x}</p>)}
+              </div>); })()}
             <label className="row small" style={{ marginTop: 12 }}><input type="checkbox" checked={s.unsteadyFriction} onChange={(e) => set({ unsteadyFriction: e.target.checked })} /> Unsteady friction (Brunone–Vítkovský with Vardy’s coefficient) — realistic wave damping</label>
             <label className="row small" style={{ marginTop: 6 }}><input type="checkbox" checked={s.pressureDependentDemand} onChange={(e) => set({ pressureDependentDemand: e.target.checked })} /> Pressure-dependent demands during the run (orifice law)</label>
             <div className="grid2" style={{ marginTop: 10 }}>
@@ -144,18 +160,18 @@ export function UnitsPane() {
   );
 }
 
-function DefaultsPane({ d, setD, friction }: { d: ElementDefaults; setD: (d: ElementDefaults) => void; friction: 'DW' | 'HW' }) {
+function DefaultsPane({ d, setD, friction }: { d: ElementDefaults; setD: (d: ElementDefaults) => void; friction: Friction }) {
   return (
     <>
       <p className="hint" style={{ marginTop: 0 }}>New pipes and junctions drawn on the canvas start with these values.</p>
       <div className="grid2">
         <QNum label="Pipe diameter" q="diameter" value={d.pipeDiameter} onChange={(v) => v && setD({ ...d, pipeDiameter: v })} />
-        <label className="field"><span>{friction === 'DW' ? 'Roughness ε (mm)' : 'Hazen–Williams C'}</span><input type="number" step="any" value={d.pipeRoughness} onChange={(e) => setD({ ...d, pipeRoughness: num(e.target.value) || 0 })} /></label>
+        <label className="field"><span>{FRICTION[friction].rough}</span><input type="number" step="any" value={d.pipeRoughness} onChange={(e) => setD({ ...d, pipeRoughness: num(e.target.value) || 0 })} /></label>
         <QNum label="Wave speed" q="wavespeed" value={d.wavespeed} onChange={(v) => v && setD({ ...d, wavespeed: v })} />
         <QNum label="Pressure class" q="pressureHead" value={d.pressureClass} onChange={(v) => v && setD({ ...d, pressureClass: v })} />
         <QNum label="Junction elevation (when nothing is near)" q="elevation" value={d.elevation} onChange={(v) => setD({ ...d, elevation: v ?? 0 })} />
         <label className="field"><span>Material</span>
-          <select value={d.material ?? ''} onChange={(e) => { const m = PIPE_MATERIALS.find((x) => x.name === e.target.value); setD({ ...d, material: e.target.value || undefined, ...(m ? { pipeRoughness: friction === 'DW' ? m.roughness : m.hwC } : {}) }); }}>
+          <select value={d.material ?? ''} onChange={(e) => { const m = PIPE_MATERIALS.find((x) => x.name === e.target.value); setD({ ...d, material: e.target.value || undefined, ...(m ? { pipeRoughness: materialRough(m, friction) } : {}) }); }}>
             <option value="">Not set</option>{PIPE_MATERIALS.map((m) => <option key={m.id}>{m.name}</option>)}
           </select>
         </label>

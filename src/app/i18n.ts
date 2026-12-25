@@ -19,7 +19,7 @@ const AR: Record<string, string> = {
   // menus
   File: 'ملف', Edit: 'تحرير', View: 'عرض', Model: 'النموذج', Analysis: 'التحليل', Results: 'النتائج', Tools: 'أدوات', AI: 'الذكاء الاصطناعي', Help: 'مساعدة',
   'New model': 'نموذج جديد', 'Open project…': 'فتح مشروع…', 'Open example': 'فتح مثال', 'Recover autosaved model': 'استعادة النسخة المحفوظة تلقائيًا', 'Save project': 'حفظ المشروع',
-  'Import (EPANET, spreadsheet, long section, DXF)…': 'استيراد (EPANET، جدول، قطاع طولي، DXF)…', 'Import GIS layer (GeoJSON)…': 'استيراد طبقة GIS (GeoJSON)…',
+  'Import (EPANET, spreadsheet, long section, DXF)…': 'استيراد (EPANET، جدول، قطاع طولي، DXF)…', 'Import GIS layers (shapefile, GeoJSON)…': 'استيراد طبقة GIS (GeoJSON)…',
   'Export EPANET .inp': 'تصدير EPANET .inp', 'Export GIS (GeoJSON, with results)': 'تصدير GIS (GeoJSON مع النتائج)', 'Export CAD (DXF, with results)': 'تصدير CAD (DXF مع النتائج)',
   'Export envelopes .csv': 'تصدير الأغلفة .csv', 'Export results workbook (Excel .xlsx)': 'تصدير مصنف النتائج (Excel)', 'Project details…': 'بيانات المشروع…', 'Detailed report…': 'التقرير التفصيلي…',
   Undo: 'تراجع', Redo: 'إعادة', 'Select all': 'تحديد الكل', 'Clear selection': 'إلغاء التحديد', 'Duplicate nodes': 'تكرار العقد', Delete: 'حذف', 'Find element…': 'بحث عن عنصر…',

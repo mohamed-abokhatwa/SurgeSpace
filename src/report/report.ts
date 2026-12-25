@@ -13,6 +13,8 @@ import { mdToHtml } from '../ai/markdown';
 import { toArabic } from './arabic';
 import { causeText } from '../app/diagnose';
 import { assumptions } from '../app/guess';
+import { FRICTION } from '../app/friction';
+import { typedStart } from '../engine/typed';
 
 export interface ReportOptions {
   version: string;
@@ -279,7 +281,8 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   @media print { body { padding: 0; } .title { min-height: 230mm; } .brand { margin-bottom: 60mm; } .noprint { display: none; } }
   `;
   const settingsRows = [
-    ['Friction', st.friction === 'DW' ? 'Darcy–Weisbach (roughness ε, mm)' : 'Hazen–Williams (C)'],
+    ['Friction', FRICTION[st.friction].name],
+    ...(st.start === 'typed' ? [['Start of the run', `Typed heads and flows. ${typedStart(net).notes.join(' ')}`]] : []),
     ['Unsteady friction', st.unsteadyFriction ? 'On (Brunone–Vítkovský, Vardy shear-decay coefficient)' : 'Off (quasi-steady)'],
     ['Column separation', `Discrete gas cavity model, free gas fraction ${st.gasFraction}`],
     ['Time step', `${f(r.dt, 5)} s, ${r.steps.toLocaleString()} steps, ${r.reaches.toLocaleString()} computing reaches`],
@@ -293,7 +296,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
     ['Units', `${U.system}: length ${uL}, diameter ${uD}, flow ${uQ}, pressure ${uP}, head ${uH}`],
   ];
   const checkRows = [...checks].sort((a, b) => ({ fail: 0, warn: 1, info: 2, pass: 3 })[a.level] - ({ fail: 0, warn: 1, info: 2, pass: 3 })[b.level]);
-  const pumpRows = net.pumps.map((p) => [p.id, p.from, p.to, p.curve.map(([q, h]) => `${f(q * 1000, 1)} L/s @ ${f(h, 1)} m`).join('; '), `${Math.round(p.efficiency * 100)} %`, p.speed, f(p.inertia, 2), p.checkValve ? cvText(p.checkSpec) : 'none', p.on ? 'running' : 'off', f((r.steady.flows[p.id] ?? 0) * 1000, 1)]);
+  const pumpRows = net.pumps.map((p) => [p.group ? `${p.id} (${p.group.units} equal pumps${r.steady.running?.[p.id] ? `, ${r.steady.running[p.id]} running` : ''}${p.vsd ? `; speed holds ${p.vsd.setFlow ? `${f(p.vsd.setFlow * 1000, 1)} L/s` : `${f(p.vsd.setPressure, 1)} m at ${p.vsd.node}`}` : ''})` : p.id, p.from, p.to, p.curve.map(([q, h]) => `${f(q * 1000, 1)} L/s @ ${f(h, 1)} m`).join('; '), `${Math.round(p.efficiency * 100)} %`, p.speed, f(p.inertia, 2), p.checkValve ? cvText(p.checkSpec) : 'none', p.on ? 'running' : 'off', f((r.steady.flows[p.id] ?? 0) * 1000, 1)]);
   const valveRows = net.valves.map((v) => [v.id, v.from, v.to, f(v.diameter * 1000, 0), v.k0, `${v.opening} (${f(valveArea(v, v.opening) * 100, 1)} % area)`, v.law ?? 'area', v.check ? cvText(v.checkSpec) : '–', v.control ? `${v.control.type} ${v.control.type === 'FCV' ? `${f(v.control.set * 1000, 1)} L/s` : `${f(v.control.set, 1)} m`}${v.control.active ? `, active (τ ${v.control.responseTime ?? 3} s)` : ', locked'}` : '–', f((r.steady.flows[v.id] ?? 0) * 1000, 1)]);
   const resDev: (string | number)[][] = [];
   for (const [id, v] of Object.entries(r.vessels)) resDev.push([id, 'Air vessel', `gas ${f(v.minGas, 2)}–${f(v.maxGas, 2)} m³ (start ${f(v.initialGas, 2)}); lowest water ${f(v.volume - v.maxGas, 2)} m³${v.emptied ? '; EMPTIED' : ''}`]);
@@ -350,7 +353,7 @@ ${table(['Setting', 'Value'], settingsRows, { cls: 'kv' })}
 
 <!--IN--><h2>3. Input data</h2>
 <h3>3.1 Pipes</h3>
-${table(['Pipe', 'From', 'To', `Length (${uL})`, `ID (${uD})`, st.friction === 'DW' ? 'ε (mm)' : 'C', `a (${uV})`, 'Minor K', `Class (${uP})`, 'Check valve'], net.pipes.map((p) => [p.id, p.from, p.to, Lx(p.length, 1), Dx(p.diameter, 1), p.roughness, Vx(p.wavespeed, 0), p.minorLoss ?? 0, p.pressureClass ? Px(p.pressureClass, 0) : `${Px(DEFAULT_CLASS, 0)}*`, p.checkValve ? cvText(p.checkValve) : (p.closed ? 'closed' : '–')]))}
+${table(['Pipe', 'From', 'To', `Length (${uL})`, `ID (${uD})`, FRICTION[st.friction].short, `a (${uV})`, 'Minor K', `Class (${uP})`, 'Check valve'], net.pipes.map((p) => [p.id, p.from, p.to, Lx(p.length, 1), Dx(p.diameter, 1), p.roughness, Vx(p.wavespeed, 0), p.minorLoss ?? 0, p.pressureClass ? Px(p.pressureClass, 0) : `${Px(DEFAULT_CLASS, 0)}*`, p.checkValve ? cvText(p.checkValve) : (p.closed ? 'closed' : '–')]))}
 <h3>3.2 Nodes</h3>
 ${table(['Node', 'Type', `Level (${uH})`, `Demand (${uQ})`, `Water level (${uH})`], net.nodes.map((n) => [n.id, n.kind === 'reservoir' ? (n.headSchedule ? 'varying-level source' : 'source') : 'junction', Hx(n.elev, 2), n.kind === 'junction' ? Qx(n.demand ?? 0, 2) : '–', n.kind === 'reservoir' ? Hx(n.head ?? n.elev, 2) : '–']))}
 ${pumpRows.length ? `<h3>3.3 Pumps</h3>${table(['Pump', 'Suction', 'Discharge', 'Head curve', 'Eff.', 'rpm', 'I (kg·m²)', 'Check valve', 'Status', 'Steady Q (L/s)'], pumpRows)}` : ''}

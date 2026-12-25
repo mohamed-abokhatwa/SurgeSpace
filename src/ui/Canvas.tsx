@@ -541,6 +541,7 @@ export function Canvas({
     }
 
     // pumps
+    const nameOf = (p: Network['pumps'][number]) => (p.group && p.group.units > 1 ? `${p.id} ×${p.group.units}` : p.id);
     const r0 = Math.max(8, Math.min(15, baseW * 3.2)), pumpById = new Map(net.pumps.map((p) => [p.id, p]));
     const hung: { x: number; y: number; tx: number; ty: number; alpha: number; isS: boolean; n: number }[] = [], boxes: [number, number, number, number][] = []; // what labels must keep clear of
     for (const g of pumpGroups) {
@@ -863,10 +864,10 @@ export function Canvas({
         if (txt) pill(txt, mx + 6, my - 6, sel('pipe', p.id) ? theme.sel : theme.faint, sel('pipe', p.id));
       }
       if (showIds && fresh) {
-        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (!a || !b || !pumpGroups.find((g) => g.ids[0] === pu.id)) continue; if (pu.submersible) tag(pu.id, X(a.x), Y(a.y), Math.max(18, r0 * 1.7), theme.muted); else tag(pu.id, (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.6)) + 3, theme.muted); }
+        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (!a || !b || !pumpGroups.find((g) => g.ids[0] === pu.id)) continue; if (pu.submersible) tag(nameOf(pu), X(a.x), Y(a.y), Math.max(18, r0 * 1.7), theme.muted); else tag(nameOf(pu), (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.6)) + 3, theme.muted); }
         for (const v of net.valves) { const a = geo.pos.get(v.from), b = geo.pos.get(v.to); if (a && b) tag(v.id, (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.4)), theme.muted); }
       } else if (showIds) {
-        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (a && b && pumpGroups.find((g) => g.ids[0] === pu.id)) pill(pu.id, (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 14, theme.muted); }
+        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (a && b && pumpGroups.find((g) => g.ids[0] === pu.id)) pill(nameOf(pu), (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 14, theme.muted); }
         for (const v of net.valves) { const a = geo.pos.get(v.from), b = geo.pos.get(v.to); if (a && b) pill(v.id, (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 12, theme.muted); }
       }
     }

@@ -425,11 +425,11 @@ export function studyBranch(given: Network, scenarios: Scenario[], base: Scenari
   // 3 · more inertia (flywheel) on the pumps: slows the run-down
   if (branch === 'inertia') {
     // flywheels are practical up to a few times the pump inertia (motor starting time and bearings limit them)
-    const { flows, heads } = solveSteady(govNet);
+    const { flows, heads, running } = solveSteady(govNet);
     for (const f of [2, 3, 5]) {
       const w = flywheels(net, net, new Set(stations.flatMap((s) => s.pumps)), f, rates);
       // a wheel the motor cannot start is no option
-      const m = stations.flatMap((s) => s.running).map((id) => { const p = net.pumps.find((x) => x.id === id)!, q = Math.abs(flows.get(id) ?? 0), dh = Math.abs((heads.get(p.to) ?? 0) - (heads.get(p.from) ?? 0)), kW = (9.81 * q * dh * 1.1) / Math.max(0.4, p.efficiency || 0.75); return { J: p.inertia * f, kW, max: motorInertia(kW, p.speed) }; }).sort((a, b) => b.J / b.max - a.J / a.max)[0];
+      const m = stations.flatMap((s) => s.running).map((id) => { const p = net.pumps.find((x) => x.id === id)!, q = Math.abs(flows.get(id) ?? 0) / (running?.get(id) ?? 1), dh = Math.abs((heads.get(p.to) ?? 0) - (heads.get(p.from) ?? 0)), kW = (9.81 * q * dh * 1.1) / Math.max(0.4, p.efficiency || 0.75); return { J: p.inertia * f, kW, max: motorInertia(kW, p.speed) }; }).sort((a, b) => b.J / b.max - a.J / a.max)[0];
       if (m && m.J > m.max) { say(`Flywheels (${f}× inertia): ${m.J.toFixed(1)} kg·m² is more than a standard ${m.kW.toFixed(0)} kW motor can start (${m.max.toFixed(1)} kg·m², IEC 60034-12); not taken.`); break; }
       push(`inertia-${f}`, `Flywheels (${f}× inertia)`, `Flywheels raise the rotating inertia ${f} times, so the pumps run down more slowly.${m ? ` Each set then has ${m.J.toFixed(1)} kg·m²; a standard cage motor of about ${m.kW.toFixed(0)} kW starts up to ${m.max.toFixed(1)} kg·m² (IEC 60034-12).` : ''} Have the motor supplier confirm the starting time.`, w.net, w.items);
       if (options[options.length - 1].pass) break;

@@ -18,6 +18,8 @@ export interface Scenario {
   events: TransientEvent[];
   /** Pumps running in the steady state (undefined = as modelled). */
   pumpsOn?: string[];
+  /** Pump groups of which only one pump runs. */
+  single?: string[];
   /** Pipes shut in this case (the branches to the tanks not served). */
   shut?: string[];
   duration: number;
@@ -143,7 +145,7 @@ export function deliveryEnds(net: Network): { tank: string; shut: string[] }[] {
 export function notOperable(net: Network, sc: Scenario, beyond = 1.1): string | null {
   const m = scenarioNet(net, sc);
   let s: ReturnType<typeof solveSteady>; try { s = solveSteady(m); } catch { return null; }
-  for (const p of m.pumps) if (p.on && p.curve.length > 1) { const q = s.flows.get(p.id) ?? 0, end = p.curve[p.curve.length - 1][0]; if (q > beyond * end) return `${p.id}${m.pumps.filter((x) => x.on).length > 1 ? '' : ' alone'} would have to pass ${(q * 3600).toFixed(0)} m³/h, beyond the end of its curve (${(end * 3600).toFixed(0)} m³/h)`; }
+  for (const p of m.pumps) if (p.on && p.curve.length > 1) { const q = (s.flows.get(p.id) ?? 0) / (s.running?.get(p.id) ?? 1), end = p.curve[p.curve.length - 1][0]; if (q > beyond * end) return `${p.id}${m.pumps.filter((x) => x.on).length > 1 ? '' : ' alone'} would have to pass ${(q * 3600).toFixed(0)} m³/h, beyond the end of its curve (${(end * 3600).toFixed(0)} m³/h)`; }
   const low = steadyLowest(m); if (low.p < Math.max(net.settings.minPressure, -9) - 1 && steadyLowest(net).p >= net.settings.minPressure) return `the line would already stand at ${low.p.toFixed(1)} m (${low.at}) before anything happens`;
   return null;
 }
@@ -187,11 +189,11 @@ function allScenarios(net: Network): Scenario[] {
       out.push({ id: `pf-all-${k}`, name: `Power failure, all running pumps${sfx}`, governing: k === 0,
         why: 'All pumps stop at once and run down on their inertia: the largest flow change, usually the governing case for the protection.' + (drain ? ` ${drainText(drain)}` : ''),
         events: [{ kind: 'pumpTrip', targets: st.running, start: 1, pumpMode: 'trip' }], duration: dur });
-      if (st.running.length > 1) {
+      if (st.running.length > 1 || (net.pumps.find((p) => p.id === st.running[0])?.group?.units ?? 1) > 1) {
         const one = st.running[0];
         out.push({ id: `pf-one-${k}`, name: `Power failure, one pump running${sfx}`,
           why: 'With a single pump the flow is lower but the pump runs down faster on its own inertia; check valves close earlier.',
-          events: [{ kind: 'pumpTrip', targets: [one], start: 1, pumpMode: 'trip' }], pumpsOn: [...net.pumps.filter((p) => !st.pumps.includes(p.id) && p.on).map((p) => p.id), one], duration: dur });
+          events: [{ kind: 'pumpTrip', targets: [one], start: 1, pumpMode: 'trip' }], pumpsOn: [...net.pumps.filter((p) => !st.pumps.includes(p.id) && p.on).map((p) => p.id), one], single: [one], duration: dur });
       }
       // a main with several tanks is often run to one of them at a time: another flow, another head, another grade line
       const ends = k === 0 ? deliveryEnds(net) : [];
@@ -254,7 +256,7 @@ export function scenarioNet(whole: Network, sc: Scenario): Network {
     ...net,
     event: first ?? { kind: 'none', targets: [], start: 1 },
     extraEvents: rest.length ? rest : undefined,
-    pumps: sc.pumpsOn ? net.pumps.map((p) => ({ ...p, on: sc.pumpsOn!.includes(p.id) })) : net.pumps,
+    pumps: net.pumps.map((p) => (sc.pumpsOn || sc.single?.includes(p.id) ? { ...p, on: sc.pumpsOn ? sc.pumpsOn.includes(p.id) : p.on, ...(p.group && sc.single?.includes(p.id) ? { group: { ...p.group, running: 1 } } : {}) } : p)),
     settings: { ...net.settings, duration: sc.duration },
   };
 }

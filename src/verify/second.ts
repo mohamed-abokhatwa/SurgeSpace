@@ -3,13 +3,14 @@
 // of the Godunov type). Nodes, pumps, valves and devices are written again here from their equations, and nothing is taken from
 // the engine but the physical constants and the steady state, which is checked before it is used. An error in one of the two
 // programs therefore shows as a difference between them.
-import { G, HB, HV, NU, RHO, applyFluid, type Network, type NetNode, type Pipe, type CheckValveSpec, type Pump, type TransientEvent, type Valve } from '../engine/types';
-import { partPumps } from '../engine/prepare';
+import { G, HB, HV, NU, RHO, applyFluid, type Friction, type Network, type NetNode, type Pipe, type CheckValveSpec, type Pump, type TransientEvent, type Valve } from '../engine/types';
+import { groupsAsOne, partPumps } from '../engine/prepare';
 import { shutsAtOnce } from '../engine/devices';
+import { startNet } from '../engine/typed';
 
 const PI4 = Math.PI / 4, AIR = 287.1 * 293.15; // R·T of air at 20 °C, J/kg
 
-export interface SecondInput { heads: Map<string, number>; flows: Map<string, number>; openings?: Map<string, number>; speeds?: Map<string, number>; outflow?: Map<string, number>; emitterFlow?: Map<string, number> }
+export interface SecondInput { heads: Map<string, number>; flows: Map<string, number>; openings?: Map<string, number>; speeds?: Map<string, number>; running?: Map<string, number>; outflow?: Map<string, number>; emitterFlow?: Map<string, number> }
 export interface SecondResult {
   dt: number; steps: number; ms: number;
   nodeMax: Record<string, number>; nodeMin: Record<string, number>;
@@ -46,10 +47,11 @@ export function notCovered(net: Network): string[] {
 const line = (tab: [number, number][], x: number) => { let i = 1; if (x <= tab[0][0]) return tab[0][1]; while (i < tab.length && tab[i][0] < x) i++; if (i >= tab.length) return tab[tab.length - 1][1]; const [a, b] = tab[i - 1], [c, d] = tab[i]; return c > a ? b + ((d - b) * (x - a)) / (c - a) : d; };
 const byX = (t: [number, number][]) => [...t].sort((p, q) => p[0] - q[0]) as [number, number][];
 
-/** Darcy factor: laminar, Colebrook–White, and a straight join between them; or the factor that gives the Hazen–Williams loss. */
-function factor(q: number, d: number, rough: number, hw: boolean, last: number): number {
+/** Darcy factor: laminar, Colebrook–White, and a straight join between them; or the factor that gives the Hazen–Williams or Manning loss. */
+function factor(q: number, d: number, rough: number, by: Friction, last: number): number {
+  if (by === 'MN') return (10.29358 * rough * rough * 2 * G * PI4 * PI4) / Math.cbrt(d);
   const Q = Math.max(Math.abs(q), 1e-7), A = PI4 * d * d;
-  if (hw) return (10.67 * Q ** -0.148 * 2 * G * A * A) / (rough ** 1.852 * d ** 3.87);
+  if (by === 'HW') return (10.67 * Q ** -0.148 * 2 * G * A * A) / (rough ** 1.852 * d ** 3.87);
   const re = (Q / A) * (d / NU), e = rough / 1000 / (3.7 * d);
   const col = (r: number) => { let x = 1 / Math.sqrt(last > 0 ? last : 0.02); for (let k = 0; k < (last > 0 ? 2 : 12); k++) x = -2 * Math.log10(e + (2.51 * x) / r); return 1 / (x * x); };
   if (re < 2000) return 64 / Math.max(re, 1); if (re > 4000) return col(re);
@@ -151,8 +153,8 @@ function partValves(net: Network, st: SecondInput): { net: Network; st: SecondIn
 }
 
 export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number }): SecondResult | null {
-  const t00 = Date.now(), { net: net0, st } = partValves(partPumps(netIn), stIn); applyFluid(net0.settings);
-  const hw = net0.settings.friction === 'HW', set = net0.settings, evs = [net0.event, ...(net0.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
+  const t00 = Date.now(), one = groupsAsOne(partPumps(startNet(netIn)), stIn), { net: net0, st } = partValves(one.net, one.steady); applyFluid(net0.settings);
+  const fr = net0.settings.friction, fac = (q: number, p: Pipe) => (p.fScale ?? 1) * factor(q, p.diameter, p.roughness, fr, 0), set = net0.settings, evs = [net0.event, ...(net0.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
   const nodes = net0.nodes, at = new Map(nodes.map((n, i) => [n.id, i])), live = net0.pipes.filter((p) => !p.closed), dt = opt.dt, vap = HV - HB;
   const H0 = nodes.map((n) => st.heads.get(n.id)!);
 
@@ -182,12 +184,12 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   for (let s0 = 0; s0 < nodes.length; s0++) { if (rest.has(s0)) continue; rest.set(s0, 0); const line_ = [s0]; for (let h = 0; h < line_.length; h++) { const i = line_[h]; for (const p of around[i]) { if (count.has(p.id)) continue; const j = at.get(p.from) === i ? at.get(p.to)! : at.get(p.from)!, want_ = p.length / (p.wavespeed * dt) + (p.length / (p.wavespeed * dt) < 12 ? rest.get(i)! : 0), N = Math.max(0, Math.round(want_)); count.set(p.id, N); if (!rest.has(j)) { rest.set(j, Math.max(-0.5, Math.min(0.5, want_ - N))); line_.push(j); } } } }
   for (const p of live) {
     const A = PI4 * p.diameter ** 2, i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0, N = count.get(p.id)!;
-    const f0 = factor(q, p.diameter, p.roughness, hw, 0), rm = (p.minorLoss ?? 0) / (2 * G * A * A), own = ((f0 * p.length) / (2 * G * p.diameter * A * A) + rm) * q * Math.abs(q), true_ = H0[i] - H0[j];
+    const f0 = fac(q, p), rm = (p.minorLoss ?? 0) / (2 * G * A * A), own = ((f0 * p.length) / (2 * G * p.diameter * A * A) + rm) * q * Math.abs(q), true_ = H0[i] - H0[j];
     gapAt(p.id, own - true_);
     const cal = Math.abs(own) > 1e-6 ? Math.min(1.5, Math.max(0.67, true_ / own)) : 1;
     if (N < 1) {
       const I = p.length / (G * A), C = (G * A * p.length) / p.wavespeed ** 2 / 2, l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
-      l.flow = (dh) => { const r = (cal * factor(l.Q, p.diameter, p.roughness, hw, 0) * p.length) / (2 * G * p.diameter * A * A) + cal * rm, a = I / dt, b = dh + a * l.Q, x = (Math.sign(b) * 2 * Math.abs(b)) / (a + Math.sqrt(a * a + 4 * r * Math.abs(b))); return x; };
+      l.flow = (dh) => { const r = (cal * fac(l.Q, p) * p.length) / (2 * G * p.diameter * A * A) + cal * rm, a = I / dt, b = dh + a * l.Q, x = (Math.sign(b) * 2 * Math.abs(b)) / (a + Math.sqrt(a * a + 4 * r * Math.abs(b))); return x; };
       add(l); comp[i] += C; comp[j] += C; continue;
     }
     const dx = p.length / N, B = p.wavespeed / (G * A), prof = byX([[0, nodes[i].elev], ...(p.profile ?? []).filter((v) => v.s > 0 && v.s < p.length).map((v) => [v.s, v.z] as [number, number]), [p.length, nodes[j].elev]]);
@@ -374,7 +376,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     // then the pipes: what passes every face, and what is left in every volume
     for (const w of wave) {
       const { Q, H, y, z, N, B, gain, r, k, p } = w, A = PI4 * p.diameter ** 2, inv = 1 / (2 * B);
-      { const c = (w.cal * p.length) / N / (2 * G * p.diameter * A * A), m = (w.cal * (p.minorLoss ?? 0)) / (2 * G * A * A) / N, F = w.f; for (let c0 = 0; c0 < N; c0++) { const q = Math.abs(Q[c0]); if (Math.abs(q - F[c0]) < 0.04 * F[c0]) continue; F[c0] = q; r[c0] = c * factor(q, p.diameter, p.roughness, hw, 0) + m; } }
+      { const c = (w.cal * p.length) / N / (2 * G * p.diameter * A * A), m = (w.cal * (p.minorLoss ?? 0)) / (2 * G * A * A) / N, F = w.f; for (let c0 = 0; c0 < N; c0++) { const q = Math.abs(Q[c0]); if (Math.abs(q - F[c0]) < 0.04 * F[c0]) continue; F[c0] = q; r[c0] = c * fac(q, p) + m; } }
       let hL = headNow[w.i], qL = Q[0] + (hL - H[0]) / B; w.q0 = qL;
       for (let c = 0; c < N; c++) {
         const q = Q[c], last = c === N - 1, hR = last ? headNow[w.j] : 0.5 * (H[c] + H[c + 1]) + 0.5 * B * (q - Q[c + 1]), qR = last ? q + (H[c] - hR) / B : 0.5 * (q + Q[c + 1]) + (H[c] - H[c + 1]) * inv, qm = 0.5 * (qL + qR);

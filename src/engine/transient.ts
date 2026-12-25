@@ -17,7 +17,8 @@ import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pump
 import { solveSteady, type SteadyResult } from './steady';
 import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
 import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, reliefLift, savStep, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
-import { prepareNetwork } from './prepare';
+import { groupsAsOne, prepareNetwork } from './prepare';
+import { startNet } from './typed';
 import { joinSeries, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
 import { SettleWatch, type WatchReport, type WatchStore } from './watch';
@@ -87,7 +88,7 @@ export interface TransientResult {
   /** Tanks filled from the top: air drawn back into the pipe end when the flow stopped, m³. */
   inlets?: Record<string, { maxAir: number }>;
   slams: { kind: 'checkValve' | 'airValve'; id: string; node: string; t: number; velocity: number; joukowsky: number; rise: number; peak: number; peakPressure: number }[];
-  steady: { heads: Record<string, number>; flows: Record<string, number> };
+  steady: { heads: Record<string, number>; flows: Record<string, number>; /** Pumps running in each pump group. */ running?: Record<string, number> };
   /** What pressures made happen during the run: operations started by one, closures paused by one (stroke 1 = open). */
   acted?: { kind: 'started' | 'paused'; targets: string[]; time: number; node: string; pressure: number; stroke?: number }[];
   warnings: string[];
@@ -324,11 +325,12 @@ interface CvState {
 }
 
 type Element =
-  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number } }
+  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number; /** Flow to hold instead of the pressure, m³/s. */ flow?: number } }
   | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; need?: number; cv?: CvState; kq: number }
   | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; need?: undefined; inert: number; pipe: number };
 
-export function runTransient(net: Network, opt: RunOptions = {}): TransientResult {
+export function runTransient(net0: Network, opt: RunOptions = {}): TransientResult {
+  const net = startNet(net0);
   if (net.settings.engine === 'rigid') return runRigid(net, opt);
   if (net.settings.accuracy === 'exact' && !opt.exact) opt = { ...opt, exact: true };
   // surveyed lines often come as hundreds of short pipes in series: calculated as the long pipes they are
@@ -348,7 +350,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   applyFluid(net.settings);
   net = prepareNetwork(net);
   const st = net.settings;
-  const steady = opt.steady ?? solveSteady(net);
+  const steady0 = opt.steady ?? solveSteady(net);
+  let steady: SteadyResult; ({ net, steady } = groupsAsOne(net, steady0));
   // constant-power pumps have no physical curve: use EPANET's one-point curve through the steady duty
   if (net.pumps.some((p) => p.power)) {
     net = { ...net, pumps: net.pumps.map((p) => {
@@ -608,7 +611,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const pumpGroups = new Map<string, number[]>();
   net.pumps.forEach((p, k) => {
     const trip = pumpEv.has(p.id);
-    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
+    const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, p.vsd ?? null, p.fourQuadrant ?? null, p.suter ?? null, p.motor ?? null, steady.speeds?.get(p.id) ?? 1, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
     pumpGroups.set(key, [...(pumpGroups.get(key) ?? []), k]);
     if (trip && !p.on) warnings.push(`Pump ${p.id} is set to trip but is not running.`);
   });
@@ -626,7 +629,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       a, b: b / m, c: c / (m * m), ta: tq.ta, tb: tq.tb / m, tc: tq.tc / (m * m),
       ...(p.fourQuadrant ? { fq: fourQuadrant(p) } : {}),
       ...(p.motor ? { motor: { Tr: tq.ta + tq.tb * pumpRatedQ(p) + tq.tc * pumpRatedQ(p) ** 2, t0: 0, on: false, T0: 0 } } : {}),
-      ...(p.vsd && p.vsd.active !== false && nIdx.has(p.vsd.node) ? { vsd: { node: nIdx.get(p.vsd.node)!, z: nodes[nIdx.get(p.vsd.node)!].elev, set: p.vsd.setPressure, kp: p.vsd.kp ?? 0.02, ti: Math.max(p.vsd.ti ?? 5, 1e-3), min: p.vsd.minSpeed ?? 0.3, max: p.vsd.maxSpeed ?? 1.05, rate: 1 / Math.max(p.vsd.rampTime ?? 10, 1e-3), I: 0, s0 } } : {}),
+      ...(p.vsd && p.vsd.active !== false && nIdx.has(p.vsd.node) ? { vsd: { node: nIdx.get(p.vsd.node)!, z: nodes[nIdx.get(p.vsd.node)!].elev, set: p.vsd.setFlow ? Math.max(pumpCurve(p).h(pumpRatedQ(p)), 1) : p.vsd.setPressure, ...(p.vsd.setFlow ? { flow: p.vsd.setFlow } : {}), kp: p.vsd.kp ?? 0.02, ti: Math.max(p.vsd.ti ?? 5, 1e-3), min: p.vsd.minSpeed ?? 0.3, max: p.vsd.maxSpeed ?? 1.05, rate: 1 / Math.max(p.vsd.rampTime ?? 10, 1e-3), I: 0, s0 } } : {}),
     };
     e.T = pTorque(e, e.alpha, e.Q);
     if (e.cv && e.closed) e.cv.state = 'closed';
@@ -1477,7 +1480,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       } else if (e.kind === 'pump' && e.vsd && e.on && !e.tripped && !(ev && t >= ev.start)) {
         // variable-speed drive: PI control of the pressure at its node, speed-rate limited
         const v = e.vsd;
-        const err = v.set - (Hprev[v.node] - v.z);
+        const err = v.flow ? ((v.flow - e.Q) / v.flow) * v.set : v.set - (Hprev[v.node] - v.z); // a flow is held by its relative error, on the scale of the pump head
         v.I += err * dt;
         const target = Math.min(Math.max(v.s0 + v.kp * (err + v.I / v.ti), v.min), v.max);
         const step = Math.max(-v.rate * dt, Math.min(v.rate * dt, target - e.alphaSet));
@@ -1944,7 +1947,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     checkValves: cvOut,
     outlets: outletOut,
     slams, ...(acted.length ? { acted } : {}),
-    steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries(steady.flows) },
+    steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries([...steady.flows, ...steady0.flows]), ...(steady.running?.size ? { running: Object.fromEntries(steady.running) } : {}) },
     warnings,
     runtimeMs: performance.now() - t0,
     settle: { swingOpen: swingOpen(), airLeaving: ((d: number) => (d < 0 && drainsAfterStop(net).length ? 0 : Math.abs(d)))(air90 - airv.reduce((sum, a) => sum + (a ? a.V : 0), 0)), tLastExtreme, tLastDevice, airLeft: airv.reduce((sum, a) => sum + (a ? a.V : 0), 0), maxAir: airv.reduce((m, a) => Math.max(m, a ? a.maxAir : 0), 0), duration: tEnd , ...(watch ? { watch: watch.report(tEnd, stopped) } : {}) },

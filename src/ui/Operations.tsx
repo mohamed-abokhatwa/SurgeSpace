@@ -59,6 +59,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
       <div className="grid2" style={{ marginTop: 8 }}>
         <label className="field"><span>Starts at <em className="unit">s</em></span><input type="number" step="0.1" value={ev.start} onChange={(e) => set({ start: num(e.target.value) || 0 })} /></label>
         {isPump && (ev.pumpMode === 'ramp' || ev.pumpMode === 'start') && <label className="field"><span>Ramp time <em className="unit">s</em></span><input type="number" step="0.5" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
+        {isPump && (() => { const g = net.pumps.filter((p) => p.group && p.group.units > 1 && ev.targets.includes(p.id)), top = Math.max(0, ...g.map((p) => p.group!.running ?? p.group!.units)); return g.length > 0 && ev.pumpMode !== 'start' && <label className="field"><span>{tr('Pumps of the group')}</span><select value={ev.units ?? ''} onChange={(e) => set({ units: e.target.value ? Number(e.target.value) : undefined })}><option value="">{tr('All that run')}</option>{Array.from({ length: top - 1 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>; })()}
         {!isPump && (
           <label className="field"><span>Movement</span>
             <select value={ev.curve ? 'curve' : 'stroke'} onChange={(e) => set({ curve: e.target.value === 'curve' ? [[0, ev.kind === 'valveClose' ? 1 : 0], [(ev.duration ?? 5) / 2, 0.2], [ev.duration ?? 5, ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)]] : undefined })}>

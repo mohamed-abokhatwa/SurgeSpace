@@ -3,7 +3,8 @@
 import { pipeR, pumpCurve, pumpRatedQ, valveKv } from './hydraulics';
 import { G, applyFluid, area, fixedHead, type Network } from './types';
 import { controlArea, valveArea } from './devices';
-import { prepareNetwork } from './prepare';
+import { startNet } from './typed';
+import { asOnePump, groupRunning, groupUnits, prepareNetwork } from './prepare';
 
 export interface SteadyResult {
   heads: Map<string, number>;
@@ -17,6 +18,8 @@ export interface SteadyResult {
   controlStatus?: Map<string, 'active' | 'open' | 'closed'>;
   /** Relative speed of variable-speed pumps that hold a pressure (1 for the others). */
   speeds?: Map<string, number>;
+  /** Pumps running in each pump group. */
+  running?: Map<string, number>;
   /** Water leaving each junction: the demand delivered (pressure-driven model) plus emitter flow, m³/s. Only for
    *  nodes where it differs from the set demand. */
   outflow?: Map<string, number>;
@@ -35,13 +38,33 @@ interface Link {
 /** Pump curve at a relative speed (affinity laws). */
 export const atSpeed = <P extends Network['pumps'][number]>(p: P, s: number): P => (s === 1 ? p : { ...p, curve: p.curve.map(([q, h]) => [q * s, h * s * s] as [number, number]), power: p.power ? p.power * s ** 3 : undefined });
 
-export function solveSteady(netIn: Network): SteadyResult {
+export function solveSteady(net0: Network): SteadyResult {
+  const netIn = startNet(net0);
+  const groups = netIn.pumps.filter((p) => p.group); if (!groups.length) return solveSpeeds(netIn);
+  // with a drive that holds a set point, as few pumps run as can hold it without going beyond the end of their curve
+  const free = groups.filter((p) => p.on && p.vsd && p.group!.running === undefined), m = new Map(groups.map((p) => [p.id, free.includes(p) ? 1 : groupRunning(p)]));
+  const at = () => solveSpeeds({ ...netIn, pumps: netIn.pumps.map((p) => (p.group ? asOnePump(p, m.get(p.id)!) : p)) });
+  let r = at();
+  for (let k = 0; k < 40; k++) {
+    const more = free.filter((p) => { if (m.get(p.id)! >= groupUnits(p)) return false; const s = r.speeds?.get(p.id) ?? 1, end = Math.max(...p.curve.map((c) => c[0])), q = (r.flows.get(p.id) ?? 0) / m.get(p.id)!; return (p.curve.length > 1 && q > end * s * (1 + 1e-6)) || heldBy(netIn, r, p) < -0.05; });
+    if (!more.length) break; for (const p of more) m.set(p.id, m.get(p.id)! + 1); r = at();
+  }
+  r.running = m; return r;
+}
+
+/** How far a variable-speed pump is above (+) or below (-) what it has to hold: m of pressure, or for a flow the same share of its head. */
+function heldBy(net: Network, r: SteadyResult, p: Network['pumps'][number]): number {
+  const v = p.vsd!; if (v.setFlow) return (((r.flows.get(p.id) ?? 0) - v.setFlow) / v.setFlow) * Math.max(pumpCurve(p).h(0), 1);
+  return (r.heads.get(v.node) ?? NaN) - (net.nodes.find((n) => n.id === v.node)?.elev ?? 0) - v.setPressure;
+}
+
+function solveSpeeds(netIn: Network): SteadyResult {
   const vsd = netIn.pumps.filter((p) => p.vsd && p.on);
   if (!vsd.length) return solveSteadyBase(netIn);
   // variable-speed pumps: find each speed that meets its pressure set point (secant, all pumps together)
   const sp = new Map(vsd.map((p) => [p.id, 1]));
   const solveAt = () => solveSteadyBase({ ...netIn, pumps: netIn.pumps.map((p) => (sp.has(p.id) ? atSpeed(p, sp.get(p.id)!) : p)) });
-  const errOf = (r: SteadyResult, p: Network['pumps'][number]) => (r.heads.get(p.vsd!.node) ?? NaN) - (netIn.nodes.find((n) => n.id === p.vsd!.node)?.elev ?? 0) - p.vsd!.setPressure;
+  const errOf = (r: SteadyResult, p: Network['pumps'][number]) => heldBy(netIn, r, p);
   let r = solveAt();
   const prev = new Map(vsd.map((p) => [p.id, { s: 1, e: errOf(r, p) }]));
   for (const p of vsd) sp.set(p.id, 0.95);
@@ -62,7 +85,7 @@ export function solveSteady(netIn: Network): SteadyResult {
   r = solveAt();
   for (const p of vsd) {
     const e = errOf(r, p);
-    if (Math.abs(e) > 0.05) r.warnings.push(`Variable-speed pump ${p.id} cannot hold ${p.vsd!.setPressure} m at ${p.vsd!.node} (${e > 0 ? 'too high even at its lowest speed' : 'too low even at its highest speed'}; speed ${(sp.get(p.id)! * 100).toFixed(0)} %).`);
+    if (Math.abs(e) > 0.05) r.warnings.push(`Variable-speed pump ${p.id} cannot hold ${p.vsd!.setFlow ? `${(p.vsd!.setFlow * 1000).toFixed(1)} L/s` : `${p.vsd!.setPressure} m at ${p.vsd!.node}`} (${e > 0 ? 'too high even at its lowest speed' : 'too low even at its highest speed'}; speed ${(sp.get(p.id)! * 100).toFixed(0)} %).`);
   }
   r.speeds = new Map(netIn.pumps.map((p) => [p.id, sp.get(p.id) ?? 1]));
   return r;

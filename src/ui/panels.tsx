@@ -10,6 +10,8 @@ import type { EventKind, Network, NetNode, Pipe, Pump, Valve } from '../engine/t
 import { Grid, num, type Col } from './Grid';
 import type { Selection } from './Canvas';
 import { fmt } from './util';
+import { FRICTION, changeFriction } from '../app/friction';
+import type { Friction } from '../engine/types';
 
 type SetNet = (f: (n: Network) => Network) => void;
 
@@ -182,9 +184,8 @@ export function SettingsPanel({ net, setNet }: { net: Network; setNet: SetNet })
     <div>
       <div className="label">Hydraulics</div>
       <label className="field"><span>Friction formula</span>
-        <select value={s.friction} onChange={(e) => set({ friction: e.target.value as 'DW' | 'HW' })}>
-          <option value="DW">Darcy–Weisbach (roughness ε in mm)</option>
-          <option value="HW">Hazen–Williams (roughness = C)</option>
+        <select value={s.friction} onChange={(e) => setNet((n) => changeFriction(n, e.target.value as Friction))}>
+          {(Object.keys(FRICTION) as Friction[]).map((k) => <option key={k} value={k}>{FRICTION[k].name}</option>)}
         </select>
       </label>
       <label className="row small" style={{ marginTop: 10 }}><input type="checkbox" checked={s.unsteadyFriction} onChange={(e) => set({ unsteadyFriction: e.target.checked })} /> Unsteady friction (Brunone–Vítkovský, Vardy coefficient): realistic wave damping</label>

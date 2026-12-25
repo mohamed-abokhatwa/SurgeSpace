@@ -1,5 +1,5 @@
 // Shared hydraulic relations: friction, pump curves, valve losses.
-import { G, NU, RHO, area, type Pipe, type Pump, type Valve } from './types';
+import { G, NU, RHO, area, type Friction, type Pipe, type Pump, type Valve } from './types';
 
 
 /** Darcy friction factor: laminar 64/Re, Swamee–Jain turbulent, blended through transition. */
@@ -22,12 +22,17 @@ export function hwF(q: number, d: number, c: number, length = 1): number {
   return (h * 2 * G * d * area(d) ** 2) / (length * qa * qa);
 }
 
-export function frictionF(p: Pipe, q: number, model: 'DW' | 'HW'): number {
-  return model === 'HW' ? hwF(q, p.diameter, p.roughness) : darcyF(q, p.diameter, p.roughness);
+/** Darcy f of a full pipe for Manning's n: the slope is n²V²/R^(4/3) with R = D/4, so f does not depend on the flow. */
+export function manningF(d: number, n: number): number {
+  return (8 * G * n * n) / (d / 4) ** (1 / 3);
+}
+
+export function frictionF(p: Pipe, q: number, model: Friction): number {
+  return (p.fScale ?? 1) * (model === 'MN' ? manningF(p.diameter, p.roughness) : model === 'HW' ? hwF(q, p.diameter, p.roughness) : darcyF(q, p.diameter, p.roughness));
 }
 
 /** Pipe head loss coefficient r in h = r·Q|Q| (friction + minor losses). */
-export function pipeR(p: Pipe, q: number, model: 'DW' | 'HW'): number {
+export function pipeR(p: Pipe, q: number, model: Friction): number {
   const A = area(p.diameter);
   const f = frictionF(p, q, model);
   return (f * p.length) / (2 * G * p.diameter * A * A) + (p.minorLoss ?? 0) / (2 * G * A * A);

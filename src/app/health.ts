@@ -6,6 +6,8 @@ import type { ElRef } from './edit';
 import { joinTank, pipeLengthFromDrawing } from './edit';
 import { assumptions } from './guess';
 import { endAtHighPoint, highEndText, type HighEnd } from './partFull';
+import { FRICTION } from './friction';
+import { typedStart } from '../engine/typed';
 
 /** A problem found in the model; `fix` (when given) is the usual correction, applied as one undo step. */
 export interface Issue { level: 'error' | 'warn' | 'info'; title: string; detail?: string; ref?: ElRef; fix?: { label: string; apply: (n: Network) => Network } }
@@ -70,12 +72,15 @@ export function healthCheck(net: Network): Issue[] {
     if (!(p.wavespeed > 0)) out.push({ level: 'error', title: `Pipe ${p.id}: wave speed must be above zero`, ref: r });
     else if (p.wavespeed < 150 || p.wavespeed > 1500) out.push({ level: 'warn', title: `Pipe ${p.id}: wave speed ${p.wavespeed} m/s is unusual`, detail: 'Typical: 250–450 m/s (PE), 300–500 (PVC), 900–1300 (iron, steel, concrete).', ref: r });
     if (net.settings.friction === 'DW' && p.roughness > 10) out.push({ level: 'warn', title: `Pipe ${p.id}: roughness ${p.roughness} mm looks like a Hazen–Williams C`, detail: 'The model uses Darcy–Weisbach (ε in mm). Change the friction method in Run Setup or the value.', ref: r, fix: { label: 'Use Hazen–Williams', apply: (m) => ({ ...m, settings: { ...m.settings, friction: 'HW' } }) } });
+    if (net.settings.friction === 'MN' && !FRICTION.MN.ok(p.roughness)) out.push({ level: 'warn', title: `Pipe ${p.id}: Manning n = ${p.roughness} is unusual`, detail: 'Typical: 0.009 (plastic) to 0.015 (old iron, rough concrete).', ref: r });
     if (net.settings.friction === 'HW' && p.roughness < 40) out.push({ level: 'warn', title: `Pipe ${p.id}: C = ${p.roughness} looks like a roughness in mm`, ref: r, fix: { label: 'Use Darcy–Weisbach', apply: (m) => ({ ...m, settings: { ...m.settings, friction: 'DW' } }) } });
     if (p.diameter > 5) out.push({ level: 'warn', title: `Pipe ${p.id}: diameter ${p.diameter} m — entered in mm?`, ref: r, fix: { label: `Set ${p.diameter / 1000} m`, apply: mapPipe(p.id, (x) => ({ ...x, diameter: x.diameter / 1000 })) } });
     const Ld = pipeLengthFromDrawing(net, p);
     if (Ld > 1 && (p.length / Ld > 5 || Ld / p.length > 5)) out.push({ level: 'info', title: `Pipe ${p.id}: length ${p.length.toFixed(0)} m differs a lot from the drawing (${Ld.toFixed(0)} m)`, detail: 'Fine for schematic drawings. Use Tools → Lengths from drawing if the drawing is to scale.', ref: r });
   }
+  if (net.settings.start === 'typed') { const k = typedStart(net); for (const x of k.problems) out.push({ level: 'error', title: 'The typed start cannot be used', detail: x }); for (const x of k.notes) out.push({ level: 'info', title: 'Typed start', detail: x }); }
   for (const p of net.pumps) {
+    if (p.group && p.controlValve) out.push({ level: 'warn', title: `Pump group ${p.id}: one control valve`, detail: 'The valve is taken as one valve for the flow of all its pumps. Enter the diameter that passes that flow, or draw the pumps one by one.', ref: { type: 'pump', id: p.id } });
     const r: ElRef = { type: 'pump', id: p.id };
     if (!p.curve?.length) out.push({ level: 'error', title: `Pump ${p.id} has no head curve`, ref: r });
     else if (p.curve.length >= 2 && p.curve.some((c, i) => i > 0 && c[1] > p.curve[i - 1][1] + 1e-9)) out.push({ level: 'warn', title: `Pump ${p.id}: head rises with flow somewhere on the curve`, ref: r });

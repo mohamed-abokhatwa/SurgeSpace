@@ -226,6 +226,8 @@ export interface NetNode extends Guessed {
   y: number;
   /** Ground / pipe-centreline elevation, m. */
   elev: number;
+  /** Typed start: head before the event, m (junctions; sources have their level). */
+  startHead?: number;
   /** Base demand, m³/s (junctions). */
   demand?: number;
   /** Emitter: flow to the atmosphere that follows the pressure, Q = C·p^γ (leakage, sprinklers, hydrants), C in
@@ -365,7 +367,7 @@ export interface Pipe extends Guessed {
   to: string;
   length: number; // m
   diameter: number; // m (internal)
-  /** Darcy–Weisbach absolute roughness ε in mm, or Hazen–Williams C when the network uses H-W. */
+  /** Darcy–Weisbach absolute roughness ε in mm, Hazen–Williams C or Manning n, as the friction formula of the network asks. */
   roughness: number;
   wavespeed: number; // m/s
   /** Sum of minor loss coefficients. */
@@ -387,6 +389,10 @@ export interface Pipe extends Guessed {
   /** Viscoelastic wall (PE, PVC): Kelvin–Voigt creep compliances J (1/GPa) with retardation times τ (s). The wave
    *  speed is then the instantaneous one. Needs the wall thickness. */
   viscoelastic?: { J: number[]; tau: number[] };
+  /** Friction multiplied by this (worked out from typed heads and flows; see engine/typed.ts). */
+  fScale?: number;
+  /** Typed start: flow before the event, m³/s, positive from `from` to `to`. */
+  startFlow?: number;
   /** Water quality: bulk (1/day) and wall (m/day) reaction coefficients for this pipe (default the global ones). */
   bulkCoeff?: number;
   wallCoeff?: number;
@@ -485,6 +491,8 @@ export interface Pump extends Guessed {
   /** Variable-speed drive holding a pressure: the steady speed is found to meet the set point, and during the
    *  surge run a PI controller keeps adjusting it (unless the pump trips). */
   vsd?: VSDControl;
+  /** This element stands for several equal pumps in parallel; curve, inertia and power are those of one pump. */
+  group?: PumpGroup;
   /** Motor for a pump start: the speed then follows the motor torque curve and the inertia instead of a set ramp. */
   motor?: MotorStart;
 }
@@ -517,11 +525,24 @@ export interface MotorStart {
   softRamp?: number;
 }
 
+/** Friction formula: Darcy–Weisbach (roughness in mm), Hazen–Williams (C) or Manning (n). */
+export type Friction = 'DW' | 'HW' | 'MN';
+
+/** Several equal pumps in parallel, drawn and entered as one: a lead pump and those that join it. */
+export interface PumpGroup {
+  /** Pumps that can run, the lead pump included (stand-by pumps are not counted). */
+  units: number;
+  /** Pumps that run before the event. Without it: all of them, or with a variable-speed drive as few as hold the set point. */
+  running?: number;
+}
+
 export interface VSDControl {
   /** Node whose pressure is controlled. */
   node: string;
   /** Pressure set point at that node, m of head. */
   setPressure: number;
+  /** Hold this flow through the pump (all pumps of a group together), m³/s, instead of the pressure. */
+  setFlow?: number;
   /** Proportional gain, speed fraction per m (default 0.02). */
   kp?: number;
   /** Integral time, s (default 5). */
@@ -626,6 +647,8 @@ export interface TransientEvent {
   /** 'speed' = the drive follows `curve` ([time from start s, speed / rated speed]); 'torque' = the drive gives the torque of
    *  `torque` and the speed follows from it, the pump and the inertia. */
   pumpMode?: 'trip' | 'ramp' | 'start' | 'speed' | 'torque';
+  /** Pump groups: how many of the running pumps the operation takes (default all of them). */
+  units?: number;
   /** Pump events 'torque': [time from start s, torque of the motor N·m]. */
   torque?: [number, number][];
   /** Valve events on turbines: load rejection (generator disconnects, gates close) or load acceptance (gates open). */
@@ -644,7 +667,7 @@ export interface HeadSchedule {
 }
 
 export interface Settings {
-  friction: 'DW' | 'HW';
+  friction: Friction;
   /** Simulation length, s. */
   duration: number;
   /** 'auto' (default): the run goes on, beyond `duration` if need be, until nothing that can still happen would change the
@@ -667,6 +690,9 @@ export interface Settings {
   /** Steady and extended-period demand model (EPANET 2.2): demand-driven (default) or pressure-driven, where a
    *  junction receives D·((p − pMin)/(pReq − pMin))^pExp between the two pressures. */
   demandModel?: 'DDA' | 'PDA';
+  /** The surge run starts from the steady state worked out here ('solved', default) or from the heads and flows typed in
+   *  (`startHead` of the nodes, `startFlow` of the pipes; see engine/typed.ts). */
+  start?: 'solved' | 'typed';
   pdaMin?: number;
   pdaReq?: number;
   pdaExp?: number;

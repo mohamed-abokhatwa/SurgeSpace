@@ -147,7 +147,7 @@ const extremes = (n: Network) => { const r = runTransient(n, { steady: solveStea
     { type: 'Feature' as const, geometry: { type: 'LineString', coordinates: [[200.2, 0.1, 9], [300, 50, 8]] }, properties: { FACILITYID: 'A2', DIAMETER: 150, MATERIAL: 'PVC' } },
   ] };
   const gi = fromGeoJSON(gis, undefined, 0.5);
-  t('GIS lines: ends snapped, 3-D profile kept, junctions created', gi.network.pipes.length === 2 && gi.network.nodes.length === 3 && gi.network.pipes[0].profile?.[0].z === 12 && gi.network.pipes[0].material === 'PVC' && Math.abs(gi.network.pipes[1].diameter - 0.15) < 1e-12, gi.notes.join(' '));
+  t('GIS lines: ends snapped, 3-D profile kept, junctions created', gi.network.pipes.length === 2 && gi.network.nodes.length === 3 && gi.network.pipes[0].profile?.[0].z === 12 && gi.network.pipes[0].material === 'PVC-U' && gi.network.pipes[0].wavespeed < 600 && Math.abs(gi.network.pipes[1].diameter - 0.15) < 1e-12, gi.notes.join(' '));
   const dxf = toDXF(net, r);
   const di = importDxf(dxf, { tol: 0.5, scale: 1, diameter: 0.3, wavespeed: 1000, layerFilter: 'SS_PIPES' });
   t('DXF export reads back as the same pipe network', di.pipes.length === net.pipes.length, `${di.pipes.length} pipes`);

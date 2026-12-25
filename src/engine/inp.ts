@@ -2,7 +2,7 @@
 // get sensible defaults the user reviews afterwards.
 import { valveArea } from './devices';
 import { estimateInertia } from './hydraulics';
-import { defaultSettings, type ControlRule, type RuleCondition, type EPSSettings, type Network, type NetNode, type Pipe, type Pump, type SimpleControl, type TimePattern, type Valve } from './types';
+import { defaultSettings, type ControlRule, type RuleCondition, type EPSSettings, type Friction, type Network, type NetNode, type Pipe, type Pump, type SimpleControl, type TimePattern, type Valve } from './types';
 
 /** EPANET time text ("24:00", "1:30:00", "0:05", "6", "5 MIN", "12 AM") → seconds. */
 export function inpTime(parts: string[]): number {
@@ -51,9 +51,8 @@ export function parseInp(text: string, name = 'Imported network'): InpImport {
   const lf = us ? 0.3048 : 1; // length / elevation / head
   const df = us ? 0.0254 : 0.001; // diameter
   const hl = (opts.get('HEADLOSS') ?? 'H-W').replace(/\s/g, '');
-  const friction: 'DW' | 'HW' = hl.startsWith('D') ? 'DW' : 'HW';
-  if (hl.startsWith('C')) notes.push('Chezy-Manning roughness was converted approximately to Hazen-Williams C = 1 / n × 0.0123; check it.');
-  const roughConv = (r: number) => (friction === 'DW' ? (us ? r * 0.3048 : r) : hl.startsWith('C') ? Math.round(0.0123 / Math.max(r, 1e-4) * 100) / 100 : r);
+  const friction: Friction = hl.startsWith('D') ? 'DW' : hl.startsWith('C') ? 'MN' : 'HW';
+  const roughConv = (r: number) => (friction === 'DW' ? (us ? r * 0.3048 : r) : r);
   // EPANET D-W roughness: millifeet (US) or mm (SI) → mm
   const dwRough = (r: number) => (us ? r * 0.3048 : r);
 
@@ -333,7 +332,7 @@ export function toInp(net: Network): string {
     }
   }
   const qopt = !e || e.quality === 'none' ? 'None' : e.quality === 'age' ? 'Age' : e.quality === 'trace' ? `Trace ${e.traceNode ?? ''}` : `${e.chemical ?? 'Chlorine'} mg/L`;
-  L.push('', '[OPTIONS]', 'Units  LPS', `Headloss  ${net.settings.friction === 'DW' ? 'D-W' : 'H-W'}`, `Quality  ${qopt}`, ...(e?.defaultPattern ? [`Pattern  ${e.defaultPattern}`] : []),
+  L.push('', '[OPTIONS]', 'Units  LPS', `Headloss  ${{ DW: 'D-W', HW: 'H-W', MN: 'C-M' }[net.settings.friction]}`, `Quality  ${qopt}`, ...(e?.defaultPattern ? [`Pattern  ${e.defaultPattern}`] : []),
     ...(net.settings.emitterExp !== undefined && net.settings.emitterExp !== 0.5 ? [`Emitter Exponent  ${net.settings.emitterExp}`] : []),
     ...(net.settings.demandModel === 'PDA' ? ['Demand Model  PDA', `Minimum Pressure  ${net.settings.pdaMin ?? 0}`, `Required Pressure  ${net.settings.pdaReq ?? 0.1}`, `Pressure Exponent  ${net.settings.pdaExp ?? 0.5}`] : []),
     '', '[COORDINATES]');

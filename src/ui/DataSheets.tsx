@@ -10,6 +10,7 @@ import { PIPE_MATERIALS } from '../app/catalogues';
 import type { ElRef } from '../app/edit';
 import { download } from './util';
 import { FIELDS, applyFields, type ElType, type FieldDef } from '../app/schema';
+import { FRICTION } from '../app/friction';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 type V = number | string | boolean | undefined;
@@ -46,7 +47,7 @@ function sheets(): Sheet<any>[] { // eslint-disable-line @typescript-eslint/no-e
   const junctions: Sheet<NetNode> = {
     key: 'junctions', label: 'Junctions', id: (r) => r.id, ref: (r) => ({ type: 'node', id: r.id }), write: writeNodes,
     rows: (n) => n.nodes.filter((x) => x.kind === 'junction'),
-    cols: () => [...nodeBase, { key: 'demand', label: 'Demand', q: 'flow', get: (r) => r.demand ?? 0, set: (r, v) => ({ ...r, demand: num(v) || 0 }) },
+    cols: (n) => [...nodeBase, ...(n.settings.start === 'typed' ? [{ key: 'start', label: 'Start head', q: 'head', get: (r: NetNode) => r.startHead, set: (r: NetNode, v: string) => ({ ...r, startHead: v.trim() === '' ? undefined : num(v) }) } as Col<NetNode>] : []), { key: 'demand', label: 'Demand', q: 'flow', get: (r) => r.demand ?? 0, set: (r, v) => ({ ...r, demand: num(v) || 0 }) },
       { key: 'dev', label: 'Devices', get: (r) => [r.vessel && 'vessel', r.airValve && 'air valve', r.tank && (r.tank.oneWay ? 'feed tank' : 'standpipe'), r.sav && 'anticipator', r.relief && 'relief', r.outlet && (r.outlet.trigger === 'pressure' ? 'burst disc' : 'blow-off')].filter(Boolean).join(', '), type: 'text' }],
   };
   const sources: Sheet<NetNode> = {
@@ -65,8 +66,9 @@ function sheets(): Sheet<any>[] { // eslint-disable-line @typescript-eslint/no-e
       { key: 'to', label: 'To', get: (r) => r.to, type: 'text' },
       { key: 'length', label: 'Length', q: 'length', get: (r) => r.length, set: (r, v) => ({ ...r, length: num(v) }), digits: 2 },
       { key: 'diameter', label: 'Diameter', q: 'diameter', get: (r) => r.diameter, set: (r, v) => ({ ...r, diameter: num(v) }), digits: 1 },
+      ...(n.settings.start === 'typed' ? [{ key: 'start', label: 'Start flow', q: 'flow', get: (r: Pipe) => r.startFlow, set: (r: Pipe, v: string) => ({ ...r, startFlow: v.trim() === '' ? undefined : num(v) }) } as Col<Pipe>] : []),
       { key: 'material', label: 'Material', get: (r) => r.material ?? '', set: (r, v) => ({ ...r, material: v || undefined }), type: 'select', options: ['', ...PIPE_MATERIALS.map((m) => m.name)] },
-      { key: 'roughness', label: n.settings.friction === 'DW' ? 'ε (mm)' : 'H-W C', get: (r) => r.roughness, set: (r, v) => ({ ...r, roughness: num(v) }) },
+      { key: 'roughness', label: FRICTION[n.settings.friction].short, get: (r) => r.roughness, set: (r, v) => ({ ...r, roughness: num(v) }) },
       { key: 'wavespeed', label: 'Wave speed', q: 'wavespeed', get: (r) => r.wavespeed, set: (r, v) => ({ ...r, wavespeed: num(v) }), digits: 1 },
       { key: 'class', label: 'Class', q: 'pressureHead', get: (r) => r.pressureClass, set: (r, v) => ({ ...r, pressureClass: num(v) || undefined }), digits: 1 },
       { key: 'k', label: 'ΣK', get: (r) => r.minorLoss ?? 0, set: (r, v) => ({ ...r, minorLoss: num(v) || 0 }) },
@@ -89,6 +91,7 @@ function sheets(): Sheet<any>[] { // eslint-disable-line @typescript-eslint/no-e
       { key: 'speed', label: 'rpm', get: (r) => r.speed, set: (r, v) => ({ ...r, speed: num(v) }) },
       { key: 'inertia', label: 'Inertia', q: 'inertia', get: (r) => r.inertia, set: (r, v) => ({ ...r, inertia: num(v) }) },
       { key: 'nrv', label: 'NRV', get: (r) => r.checkValve, set: (r, v) => ({ ...r, checkValve: v === '1' }), type: 'bool' },
+      { key: 'units', label: 'Pumps in group', get: (r) => r.group?.units, set: (r, v) => ({ ...r, group: num(v) > 1 ? { ...r.group, units: Math.round(num(v)) } : undefined }) },
       { key: 'on', label: 'Running', get: (r) => r.on, set: (r, v) => ({ ...r, on: v === '1' }), type: 'bool' },
     ],
   };

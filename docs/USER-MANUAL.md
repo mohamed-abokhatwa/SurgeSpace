@@ -152,7 +152,8 @@ right as it is" confirms what is left.
   raising the bottom past the water carries the water up with it, and the Health Check stops a run otherwise.
 - **Import:** File → Import (EPANET .inp with tanks, patterns, controls and rules; a Bentley model database,
   `name.wtg.sqlite`, with pipes, wave speeds, pumps, air valves, tanks and surge vessels; spreadsheets of nodes and
-  pipes; a long section; DWG or DXF), File → Import GIS layer (GeoJSON from QGIS, ArcGIS or any GIS — field names are matched).
+  pipes; a long section; DWG or DXF), File → Import GIS layers (shapefiles, all files of the layers together or in a zip, or GeoJSON; field names are matched, pipes are
+  parted where others join them, and what the files do not say is marked as assumed).
 - **From a description:** ask the Copilot, for example "Build a 5 km DN600 rising main from the sump at 95 m to a tank
   at 147 m with a high point of 146 m at 2.6 km, two pumps 250 L/s at 74 m". Attach a PDF data sheet or drawing to
   have its values read.
@@ -171,7 +172,7 @@ right as it is" confirms what is left.
 | Reservoir / tank | Water level; optionally a head schedule (tide, upstream station) or, for daily operation, a storage tank (levels, diameter) |
 | Junction | Elevation, demand (with a pattern for daily operation), emitter (leakage, sprinkler, hydrant: Q = C·p^γ), protection devices |
 | Pipe | Length, internal diameter, roughness (ε or C), wave speed (calculator in Tools → Catalogues), pressure class, long section, non-return valve, viscoelastic creep (PE/PVC) |
-| Pump | Head curve (shut-off, duty, run-out), efficiency, speed, inertia (Thorley estimate offered), non-return valve, variable-speed drive holding a pressure, four-quadrant behaviour (generic or Suter data), motor start (direct on line, star–delta or soft starter, with a torque–speed curve) |
+| Pump | Head curve (shut-off, duty, run-out), efficiency, speed, inertia (Thorley estimate offered), non-return valve, pump group (several equal pumps as one element; all or some can trip), variable-speed drive holding a pressure or a flow, four-quadrant behaviour (generic or Suter data), motor start (direct on line, star–delta or soft starter, with a torque–speed curve) |
 | Valve | Diameter, loss, opening, characteristic (gate, globe, ball, butterfly, needle or manufacturer curve), check valve; control types PRV, PSV, FCV; pressure-breaker and general-purpose valves |
 | Turbine | Rated head and flow, efficiency, speed, inertia (load rejection and acceptance), speed governor, runner characteristic (Francis, Kaplan, Pelton or a table: flow and efficiency change with speed) |
 | Protection devices | Air vessel (shape, bladder, dip tube, inlet bypass), air valves (double, three-stage anti-slam, vacuum breaker, release-only, manufacturer curves), surge tank (plain, variable area or differential with riser and ports), feed tank, anticipator valve (low and high set points, when it may open again), relief valve (opening and closing time, closing pressure, back pressure), blow-off, burst disc |
