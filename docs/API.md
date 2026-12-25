@@ -143,7 +143,7 @@ Put a protection device on a junction: vessel, dippingTubeTank, airValve, standp
 
 ## set_device
 
-Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, tank_diameter_m, bottom_level_m, air_inlet_mm, air_outlet_mm, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm. anticipator: low_set_m, diameter_mm, open_s, hold_s, close_s. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
+Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, tank_diameter_m, bottom_level_m, air_inlet_mm, air_outlet_mm, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm, open_s, close_s, close_head_m, back_head_m, full_open_at_m. anticipator: low_set_m, diameter_mm, open_s, hold_s, close_s, high_set_m, again. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -180,7 +180,7 @@ Rename an element; every reference to it follows.
 
 ## set_operations
 
-Replace the run's operations (what happens during the surge run). Kinds: pump_trip, pump_stop_ramp, pump_start, valve_close, valve_open, turbine_rejection, turbine_acceptance. Each element follows the first operation that lists it. Valve operations: duration_s = stroke time, final_opening 0–1, exponent 1 linear / 2 slow end, or curve [[t_s, stroke], …].
+Replace the run's operations (what happens during the surge run). Kinds: pump_trip, pump_stop_ramp, pump_start, pump_speed_law, pump_torque_law, valve_close, valve_open, turbine_rejection, turbine_acceptance. Several operations of the same pump or valve follow each other in time: stop, then start again. Valve operations: duration_s = stroke time, final_opening 0–1, exponent 1 linear / 2 slow end, or curve [[t_s, stroke], …].
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -188,7 +188,7 @@ Replace the run's operations (what happens during the surge run). Kinds: pump_tr
 
 ## set_run_settings
 
-Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
+Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, pressure_margin_m (kept above min_pressure_m when protection is designed), max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -199,6 +199,7 @@ Change run settings: run_length (automatic: at least duration_s, until nothing m
 | `accuracy_target_m` | number |  | Accepted change of the extremes when the time step is halved, m |
 | `friction` | string (DW, HW) |  | Friction method |
 | `min_pressure_m` | number |  | Lowest allowed pressure, m |
+| `pressure_margin_m` | number |  | Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit |
 | `max_pressure_m` | number |  | Highest allowed pressure, m |
 | `unsteady_friction` | boolean |  | Unsteady friction |
 | `surge_pressure_dependent_demand` | boolean |  | Demands follow pressure (orifice law) during the surge run |

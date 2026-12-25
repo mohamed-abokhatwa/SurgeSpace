@@ -144,6 +144,14 @@ export interface ReliefValve {
   cd?: number;
   /** Overpressure above the set head (m) at which the valve is fully open (default 10 % of the set head). */
   accumulation?: number;
+  /** Time of a full stroke, opening and closing, s (default 0: the lift follows the pressure at once, as no real valve does). */
+  openTime?: number;
+  closeTime?: number;
+  /** Closing pressure head, m, below the set head: once open, the valve keeps its lift until the pressure falls to it (default:
+   *  the lift goes back as it came). With a valve diameter. */
+  closeHead?: number;
+  /** Pressure head behind the valve, m (default 0: into the open air). With a valve diameter. */
+  backHead?: number;
 }
 
 /** Open surge tank (standpipe) or one-way (feed) tank, open to the atmosphere. */
@@ -185,8 +193,8 @@ export interface DifferentialTank {
   portCd?: number;
 }
 
-/** Surge anticipation valve: opens when the pressure falls below the low set point (or rises above the high one),
- *  stays open, then closes slowly, discharging to atmosphere. */
+/** Surge anticipation valve: opens when the pressure falls below the low set point, stays open, then closes slowly, discharging
+ *  to atmosphere. Above the high set point (if there is one) it opens at any moment, also while it is closing. */
 export interface SurgeAnticipationValve {
   /** Valve diameter, m. */
   diameter: number;
@@ -194,8 +202,11 @@ export interface SurgeAnticipationValve {
   cd?: number;
   /** Pressure head (m) below which the valve starts to open (pump-trip down-surge). */
   lowSet: number;
-  /** Pressure head (m) above which the valve also opens (optional). */
+  /** Pressure head (m) above which the valve also opens, for as long as the pressure stays above (optional). */
   highSet?: number;
+  /** When low pressure may open it again: as soon as it has closed (default), once the pressure has also come back above the low set
+   *  point, or never. */
+  again?: 'closed' | 'recovered' | 'never';
   /** Opening time, s. */
   openTime: number;
   /** Time held fully open, s. */

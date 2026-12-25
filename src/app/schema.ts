@@ -146,6 +146,11 @@ export const DEVICE_FIELDS: Record<string, { key: string; unit?: string; help: s
   relief: [
     { key: 'set_head_m', unit: 'm', help: 'Opening pressure head.', get: (x) => x.relief?.setHead, set: (x, v) => ({ ...x, relief: { ...x.relief!, setHead: +v } }) },
     { key: 'diameter_mm', unit: 'mm', help: 'Valve diameter.', get: (x) => (x.relief?.diameter ?? 0) * 1000, set: (x, v) => ({ ...x, relief: { ...x.relief!, diameter: +v / 1000 } }) },
+    { key: 'open_s', unit: 's', help: 'Time of a full opening stroke (0 = follows the pressure at once, which no real valve does).', get: (x) => x.relief?.openTime, set: (x, v) => ({ ...x, relief: { ...x.relief!, openTime: +v || undefined } }) },
+    { key: 'close_s', unit: 's', help: 'Time of a full closing stroke.', get: (x) => x.relief?.closeTime, set: (x, v) => ({ ...x, relief: { ...x.relief!, closeTime: +v || undefined } }) },
+    { key: 'close_head_m', unit: 'm', help: 'Closing pressure head, below the opening one (0 = same way back).', get: (x) => x.relief?.closeHead, set: (x, v) => ({ ...x, relief: { ...x.relief!, closeHead: +v || undefined } }) },
+    { key: 'back_head_m', unit: 'm', help: 'Pressure head behind the valve (0 = open air).', get: (x) => x.relief?.backHead, set: (x, v) => ({ ...x, relief: { ...x.relief!, backHead: +v || undefined } }) },
+    { key: 'full_open_at_m', unit: 'm', help: 'Pressure above the opening pressure at which it is fully open (default 10 %).', get: (x) => x.relief?.accumulation, set: (x, v) => ({ ...x, relief: { ...x.relief!, accumulation: +v || undefined } }) },
   ],
   sav: [
     { key: 'low_set_m', unit: 'm', help: 'Opens when the pressure falls below this head.', get: (x) => x.sav?.lowSet, set: (x, v) => ({ ...x, sav: { ...x.sav!, lowSet: +v } }) },
@@ -153,6 +158,8 @@ export const DEVICE_FIELDS: Record<string, { key: string; unit?: string; help: s
     { key: 'open_s', unit: 's', help: 'Opening time.', get: (x) => x.sav?.openTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, openTime: +v } }) },
     { key: 'hold_s', unit: 's', help: 'Time held open.', get: (x) => x.sav?.holdTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, holdTime: +v } }) },
     { key: 'close_s', unit: 's', help: 'Closing time.', get: (x) => x.sav?.closeTime, set: (x, v) => ({ ...x, sav: { ...x.sav!, closeTime: +v } }) },
+    { key: 'high_set_m', unit: 'm', help: 'Also opens above this head, for as long as it lasts (0 = no).', get: (x) => x.sav?.highSet, set: (x, v) => ({ ...x, sav: { ...x.sav!, highSet: +v || undefined } }) },
+    { key: 'again', help: 'closed | recovered | never: when low pressure may open it again: as soon as it has closed, once the pressure has also recovered, or never.', get: (x) => x.sav?.again ?? 'closed', set: (x, v) => ({ ...x, sav: { ...x.sav!, again: v as 'closed' | 'recovered' | 'never' } }) },
   ],
   outlet: [
     { key: 'diameter_mm', unit: 'mm', help: 'Opening diameter.', get: (x) => (x.outlet ? x.outlet.diameter * 1000 : undefined), set: (x, v) => ({ ...x, outlet: { ...x.outlet!, diameter: +v / 1000 } }) },

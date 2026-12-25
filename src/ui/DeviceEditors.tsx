@@ -191,8 +191,13 @@ function ReliefEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
           <Num label="Valve Ø (mm)" value={r.diameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ diameter: Math.max(x ?? 0.05, 0.005) })} />
           <Num label="Cd" value={r.cd ?? 0.7} step={0.05} onChange={(x) => set({ cd: Math.min(Math.max(x ?? 0.7, 0.1), 1) })} />
           <Num label="Full open at +m" value={r.accumulation} optional onChange={(x) => set({ accumulation: x })} />
+          <Num label="Closes at (m)" value={r.closeHead} optional onChange={(x) => set({ closeHead: x })} />
+          <Num label="Back pressure (m)" value={r.backHead} optional onChange={(x) => set({ backHead: x })} />
         </>
       ) : <Num label="Flow at +10 m (L/s)" value={r.capacity} scale={1000} digits={1} onChange={(x) => set({ capacity: Math.max(x ?? 0, 0) })} />}
+      <Num label="Opening time (s)" value={r.openTime} optional onChange={(x) => set({ openTime: x && x > 0 ? x : undefined })} />
+      <Num label="Closing time (s)" value={r.closeTime} optional onChange={(x) => set({ closeTime: x && x > 0 ? x : undefined })} />
+      {!r.openTime && <p className="muted dev-note" style={{ gridColumn: '1 / -1' }}>Without an opening time the valve follows the pressure at once. A real valve is slower, and the peak is then higher: take the time from the maker.</p>}
     </div>
   );
 }
@@ -253,8 +258,15 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <Num label="Opening time (s)" value={s.openTime} onChange={(x) => set({ openTime: Math.max(x ?? 1, 0.01) })} />
         <Num label="Held open (s)" value={s.holdTime} onChange={(x) => set({ holdTime: Math.max(x ?? 0, 0) })} />
         <Num label="Closing time (s)" value={s.closeTime} onChange={(x) => set({ closeTime: Math.max(x ?? 10, 0.01) })} />
+        <label className="field" style={{ gridColumn: '1 / -1' }}><span>May open again</span>
+          <select value={s.again ?? 'closed'} onChange={(e) => set({ again: e.target.value === 'closed' ? undefined : (e.target.value as SurgeAnticipationValve['again']) })}>
+            <option value="closed">As soon as it has closed</option>
+            <option value="recovered">When the pressure has recovered</option>
+            <option value="never">Never</option>
+          </select>
+        </label>
       </div>
-      <p className="muted dev-note">Opens when the pressure first drops below the low set point (the down-surge after a pump trip), so it is already open when the up-surge returns; then closes slowly. Discharges to air.</p>
+      <p className="muted dev-note">Opens when the pressure first drops below the low set point (the down-surge after a pump trip), so it is already open when the up-surge returns; then closes slowly. Above the high set point it opens at any moment, also while it is closing. Discharges to air.</p>
     </>
   );
 }
@@ -291,7 +303,7 @@ export function DeviceEditors({ n, setNode, result }: { n: NetNode; setNode: Set
         <SavEditor n={n} setNode={setNode} />
       </Section>
       <Section title="Pressure relief valve" on={!!n.relief} hint="Opens above its set pressure and discharges to air."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7 } }))}
+        onAdd={() => setNode(n.id, (x) => ({ ...x, relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7, openTime: 0.5, closeTime: 2 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, relief: undefined }))}>
         <ReliefEditor n={n} setNode={setNode} />
       </Section>

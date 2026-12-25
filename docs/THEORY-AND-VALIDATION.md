@@ -27,6 +27,9 @@ discharging C·p^γ at every step.
   than letting the zone creep up; neither passes reverse flow), check valves (ideal, delay, reverse velocity, dynamic characteristic), air vessels
   (polytropic gas, shape, bladder, dip tube, bypass), air valves (isentropic air flow, three-stage, curves), open
   and one-way tanks, anticipator, relief, outlets and burst discs, turbines (gate operation and speed).
+  A relief valve lifts with the pressure, no faster than its opening and closing strokes, and keeps its lift down to its
+  closing pressure; lift and pressure are found together in each step. An anticipator also opens above its high set
+  point at any moment. Pressure reducers and sustainers pass no water backwards.
 - Differential (Johnson) surge tanks: the riser follows the pipe head (with its connection loss); the chamber fills
   and empties through the ports (orifice law, implicit chamber level over the step); the riser overflows into the
   chamber. Both engines.

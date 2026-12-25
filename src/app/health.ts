@@ -112,6 +112,12 @@ export function healthCheck(net: Network): Issue[] {
     if (n.vessel?.diameter && n.vessel.shape !== 'sphere') { // a diameter typed as that of the connection makes a tank as tall as a mast, and its water column pulls the gas below vacuum
       const D = n.vessel.diameter, long = n.vessel.volume / ((Math.PI / 4) * D * D); if (long > 12 * D && long > 6) { const d = Math.ceil(Math.cbrt((4 * n.vessel.volume) / (Math.PI * 3)) * 20) / 20; out.push({ level: 'error', title: `Air vessel ${n.id}: with a diameter of ${D} m it would be ${long.toFixed(0)} m long`, detail: 'Enter the diameter of the tank body, not of its connection.', ref: r, fix: { label: `Diameter ${d} m`, apply: mapNode(n.id, (x) => ({ ...x, vessel: { ...x.vessel!, diameter: d } })) } }); }
     }
+    if (n.relief) {
+      const rv = n.relief;
+      if (!rv.openTime) out.push({ level: 'warn', title: `Relief valve ${n.id}: no opening time`, detail: 'It then follows the pressure at once, as no real valve does, and the peak comes out too low. Take the time of a full stroke from the maker; half a second is common for a pilot-operated valve.', ref: r, fix: { label: 'Open in 0.5 s, close in 2 s', apply: mapNode(n.id, (x) => ({ ...x, relief: { ...x.relief!, openTime: 0.5, closeTime: x.relief!.closeTime ?? 2 } })) } });
+      if (rv.closeHead !== undefined && rv.closeHead >= rv.setHead) out.push({ level: 'warn', title: `Relief valve ${n.id}: it must close below its opening pressure`, detail: 'The closing pressure is not used.', ref: r });
+    }
+    if (n.sav?.highSet && n.sav.highSet <= n.sav.lowSet) out.push({ level: 'error', title: `Anticipator valve ${n.id}: the high set point is not above the low one`, detail: 'It would never close.', ref: r });
     if (n.tank && n.tank.topElev <= n.tank.bottomElev) out.push({ level: 'error', title: `Tank ${n.id}: top must be above the bottom`, ref: r, fix: { label: 'Top 5 m above the bottom', apply: mapNode(n.id, (x) => ({ ...x, tank: { ...x.tank!, topElev: x.tank!.bottomElev + 5 } })) } });
   }
 

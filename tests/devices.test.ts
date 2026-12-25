@@ -6,7 +6,7 @@
 //  • One-way tank, surge anticipation valve, relief valve: flow laws checked at every stored frame.
 //  • Air valves: curve model equals orifice model, vacuum breaker, release-only, three-stage outflow limit and
 //    anti-slam effect, Treat as junction, mass balance.
-import { airValveModel, orificeCurve, orificeMassFlow, prechargeGas, reliefFlow, savOpening, vesselGeometry, waterDepthOf, waterVolumeAt, RAIR, TAIR } from '../src/engine/devices';
+import { airValveModel, orificeCurve, orificeMassFlow, prechargeGas, reliefFlow, savOpening, savStep, type SavState, vesselGeometry, waterDepthOf, waterVolumeAt, RAIR, TAIR } from '../src/engine/devices';
 import { runTransient, type TransientResult } from '../src/engine/transient';
 import { G, HB, RHO, area, defaultSettings, type Network, type NetNode, type Pump } from '../src/engine/types';
 
@@ -272,6 +272,22 @@ function pumpLine(dev: Partial<NetNode>, dur = 60): Network {
   t('relief valve: discharge = Cd·A·lift·√(2g·p) at every frame', worst < 1e-4 * o.maxFlow && o.maxFlow > 0.01, `max ${o.maxFlow.toFixed(3)} m³/s`);
   t('relief valve: limits the peak (bare peak above set + accumulation)', bare.nodeMax.N > set + 15 && r.nodeMax.N < set + 5 + 3, `${bare.nodeMax.N.toFixed(1)} → ${r.nodeMax.N.toFixed(1)} m`);
   t('relief valve: closed below the set pressure', reliefFlow(relief, set - 0.01) === 0 && reliefFlow({ setHead: 50, capacity: 0.1 }, 60) === 0.1);
+  // the same valve with strokes that take time, a lower closing pressure and a pressure behind it
+  const slow = { ...relief, openTime: 2, closeTime: 6 }, s = run(line({ relief: slow }, { dur: 20, H2: 95 }), 4000), so = s.reliefs.N, seat = { ...relief, closeHead: set - 4, backHead: 20 }, c = run(line({ relief: seat }, { dur: 20, H2: 95 }), 4000), co = c.reliefs.N;
+  let up = 0, down = 0; for (let k = 1; k < so.opening.length; k++) { const v = (so.opening[k] - so.opening[k - 1]) / (s.times[k] - s.times[k - 1]); up = Math.max(up, v); down = Math.min(down, v); }
+  t('relief valve: moves no faster than its strokes', up < 0.5 * 1.02 && down > -(1 / 6) * 1.02 && up > 0.05, `${up.toFixed(3)} and ${down.toFixed(3)} a second`);
+  t('relief valve: a slow one lets the peak grow', s.nodeMax.N > r.nodeMax.N + 0.5, `${r.nodeMax.N.toFixed(1)} → ${s.nodeMax.N.toFixed(1)} m`);
+  let kept = 0, early = 0; for (let k = 1; k < co.opening.length; k++) { const p = c.nodeHead.N[k]; if (p < set && p > set - 3.9 && co.opening[k] > 0) kept++; if (co.opening[k] < co.opening[k - 1] - 1e-6 && Math.min(p, c.nodeHead.N[k - 1]) > set - 3.4) early++; }
+  t('relief valve: keeps its lift down to the closing pressure', kept > 0 && early === 0, `${kept} frames, ${early} too early`);
+  let off = 0; for (let k = 0; k < co.flow.length; k++) off = Math.max(off, Math.abs(co.flow[k] - 0.7 * area(0.3) * co.opening[k] * Math.sqrt(2 * G * Math.max(c.nodeHead.N[k] - 20, 0)))); t('relief valve: discharges against the pressure behind it', off < 1e-4 * co.maxFlow);
+}
+{
+  // anticipation valve by itself: pressure given, opening followed
+  const v = { diameter: 0.1, lowSet: 20, highSet: 80, openTime: 1, holdTime: 2, closeTime: 4 }, play = (p: (t: number) => number, x: object = {}) => { const s: SavState = { open: 0, since: -1, armed: true, high: false, opened: 0 }, o: number[] = []; for (let k = 0; k < 4000; k++) { o.push(s.open); savStep({ ...v, ...x }, s, p(k * 0.01), k * 0.01, 0.01); } return { o, s, at: (t: number) => o[Math.round(t * 100)] }; };
+  const a = play((x) => (x < 1 ? 50 : x < 1.5 ? 10 : 50)); let w = 0; for (let k = 0; k < 4000; k++) w = Math.max(w, Math.abs(a.o[k] - savOpening(v, k * 0.01 - 1)));
+  t('anticipation valve: follows its schedule after low pressure', w < 0.011 && a.s.opened === 1, `${w.toFixed(4)}`);
+  const h = play((x) => (x < 1 ? 50 : x < 1.5 ? 10 : x > 6 && x < 7 ? 90 : 50)); t('anticipation valve: high pressure opens it again while it closes', h.at(5.99) < 0.6 && h.at(6.6) > 0.99 && h.at(9) < 0.51 && h.at(12) === 0);
+  const low = (x: number) => (x < 1 ? 50 : x < 20 ? 10 : x < 22 ? 50 : 10); t('anticipation valve: opens again at once, after recovery, or never', play(low).s.opened > 2 && play(low, { again: 'recovered' }).s.opened === 2 && play(low, { again: 'never' }).s.opened === 1, [play(low).s.opened, play(low, { again: 'recovered' }).s.opened, play(low, { again: 'never' }).s.opened].join(', '));
 }
 
 // ── air valves on a high point: pump trip on a main over a hill ──

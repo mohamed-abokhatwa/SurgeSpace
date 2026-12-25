@@ -1,5 +1,5 @@
 // Surge protection device physics, kept free of the time loop so each relation can be tested on its own.
-import { G, HB, RHO, type AirValve, type CheckValveSpec, type MotorStart, type SurgeVessel, type TurbineCharacteristic } from './types';
+import { G, HB, RHO, type AirValve, type CheckValveSpec, type MotorStart, type ReliefValve, type SurgeAnticipationValve, type SurgeVessel, type TurbineCharacteristic } from './types';
 
 export const RAIR = 287.1; // J/(kg·K)
 export const TAIR = 293.15; // K
@@ -177,17 +177,36 @@ export function orificeCurve(cdA: number, inflow: boolean, dps = [0, 2, 5, 10, 2
 
 // ── relief valve ───────────────────────────────────────────────────────
 /** Relief valve discharge (m³/s) at pressure head p (m). */
-export function reliefFlow(r: { setHead: number; capacity: number; diameter?: number; cd?: number; accumulation?: number }, p: number): number {
-  if (p <= r.setHead) return 0;
-  if (r.diameter && r.diameter > 0) {
-    const acc = r.accumulation && r.accumulation > 0 ? r.accumulation : Math.max(0.1 * r.setHead, 0.5);
-    const lift = Math.min(1, (p - r.setHead) / acc);
-    return (r.cd ?? 0.7) * area(r.diameter) * lift * Math.sqrt(2 * G * p);
-  }
-  return r.capacity * Math.sqrt((p - r.setHead) / 10);
+export function reliefFlow(r: ReliefValve, p: number, lift = reliefLift(r, p)): number {
+  if (lift <= 0) return 0;
+  if (r.diameter && r.diameter > 0) return (r.cd ?? 0.7) * area(r.diameter) * lift * Math.sqrt(2 * G * Math.max(p - (r.backHead ?? 0), 0));
+  return lift * r.capacity * Math.sqrt(Math.max(p - r.setHead, 0) / 10);
+}
+/** Lift (0-1) of a relief valve at pressure head p. With the lift it had, `was`, and the time gone by since, dt, it moves no faster
+ *  than its strokes allow and keeps its lift down to the closing pressure. The lift never falls as p rises, so the pressure
+ *  and the lift of one time step can be found together, without hunting. */
+export function reliefLift(r: ReliefValve, p: number, was = 0, dt = Infinity): number {
+  const sized = !!r.diameter && r.diameter > 0, acc = r.accumulation && r.accumulation > 0 ? r.accumulation : Math.max(0.1 * r.setHead, 0.5);
+  let to = p <= r.setHead ? 0 : sized ? Math.min(1, (p - r.setHead) / acc) : 1;
+  if (sized && was > 0 && r.closeHead !== undefined && r.closeHead < r.setHead) { const seat = Math.min(0.5, 0.1 * acc); to = Math.max(to, was * Math.min(1, Math.max(0, (p - r.closeHead + seat) / seat))); }
+  return Math.min(was + (r.openTime ? dt / r.openTime : Infinity), Math.max(to, was - (r.closeTime ? dt / r.closeTime : Infinity)));
 }
 
 // ── surge anticipation valve ──────────────────────────────────────────
+/** What a surge anticipation valve remembers from one time step to the next. */
+export interface SavState { open: number; /** When low pressure opened it, or -1. */ since: number; /** Low pressure may open it. */ armed: boolean; high: boolean; opened: number }
+/** Moves the valve on over the step that ends at t + dt, after the pressure head p at time t. */
+export function savStep(v: SurgeAnticipationValve, s: SavState, p: number, t: number, dt: number): void {
+  const to = Math.max(v.openTime, 1e-6), tc = Math.max(v.closeTime, 1e-6), stay = to + Math.max(v.holdTime, 0), high = (v.highSet ?? 0) > 0 && p > v.highSet!;
+  if (s.since >= 0 && t - s.since >= stay && s.open <= 1e-9) s.since = -1; // shut again
+  if (s.since < 0 && !s.armed && s.open <= 1e-9 && v.again !== 'never' && (v.again !== 'recovered' || p >= v.lowSet)) s.armed = true;
+  if (s.since < 0 && s.armed && p < v.lowSet) { s.since = t; s.armed = false; s.opened++; }
+  if (high && !s.high && s.open <= 1e-9 && s.since < 0) s.opened++;
+  s.high = high;
+  // the part of the step in which it still opens, then the part in which it closes
+  const up = high ? dt : s.since >= 0 ? Math.min(dt, Math.max(0, s.since + stay - t)) : 0;
+  s.open = Math.max(0, Math.min(1, s.open + up / to) - (dt - up) / tc);
+}
 /** Opening fraction (0–1) of a surge anticipation valve, t seconds after it was triggered. */
 export function savOpening(s: { openTime: number; holdTime: number; closeTime: number }, t: number): number {
   if (t < 0) return 0;

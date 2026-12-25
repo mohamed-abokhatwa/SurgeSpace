@@ -57,7 +57,7 @@ export function deviceDefaults(kind: ElementKind, node: NetNode, pipeD = 0.3): P
     case 'standpipe': return { tank: { diameter: round(D * 6, 0.5), bottomElev: node.elev, topElev: node.elev + 30, connDiameter: D, kIn: 1, kOut: 0.5 } };
     case 'feedTank': return { tank: { diameter: round(D * 8, 0.5), bottomElev: node.elev + 5, topElev: node.elev + 10, connDiameter: D, kIn: 1, kOut: 0.5, oneWay: true, initialLevel: node.elev + 9 } };
     case 'anticipator': return { sav: { diameter: round(D / 2, 0.025), lowSet: 10, openTime: 1, holdTime: 10, closeTime: 30, cd: 0.6 } };
-    case 'relief': return { relief: { setHead: 100, capacity: 0.05, diameter: round(D / 3, 0.025), cd: 0.7 } };
+    case 'relief': return { relief: { setHead: 100, capacity: 0.05, diameter: round(D / 3, 0.025), cd: 0.7, openTime: 0.5, closeTime: 2 } };
     case 'blowoff': return { outlet: { diameter: round(D / 3, 0.025), cd: 0.6, trigger: 'time', time: 1, openTime: 2 } };
     case 'burstDisc': return { outlet: { diameter: round(D / 2, 0.025), cd: 0.6, trigger: 'pressure', burstHead: 150 } };
     default: return {};

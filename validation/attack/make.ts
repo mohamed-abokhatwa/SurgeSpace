@@ -83,5 +83,14 @@ export function make(seed: number): Made {
       net.valves.push({ id: 'NRV', from: 'dp', to: 'd', diameter: d, k0: r3(0.5 + 2 * R2()), opening: 1, check: true, checkSpec: { mode: 'delay', delay: 0, closeTime: r3(0.2 + 2 * R2()) } }); tags.push('late check valve at the pump');
     }
   }
+  { // relief and anticipation valves that take their time, close lower than they open, stand against a pressure or open again (own random numbers)
+    const R3 = rng(seed ^ 0x1f83d9ab), v = (a: number, b: number) => a + (b - a) * R3(), all = !!process.env.RELIEF;
+    if (all && !nodes.some((q) => q.relief)) { const w = free(); if (w) { w.relief = { setHead: r3(press(w) * v(1.02, 1.3) + 1), capacity: 0, diameter: r3(d * v(0.15, 0.5)) }; tags.push('relief valve'); } }
+    if (all && !nodes.some((q) => q.sav)) { const w = free(); if (w) { w.sav = { diameter: r3(d * v(0.1, 0.35)), lowSet: r3(Math.max(1, ((pumped ? end : src - hf) - w.elev) * v(0.3, 0.8))), openTime: r3(v(0.2, 4)), holdTime: r3(v(0, 10)), closeTime: r3(v(3, 40)) }; tags.push('surge anticipation'); } }
+    for (const q of nodes) {
+      if (q.relief && (all || R3() < 0.7)) { const o = q.relief; o.openTime = r3(v(0.05, 2)); o.closeTime = r3(v(0.1, 10)); if (R3() < 0.5) o.closeHead = r3(o.setHead * v(0.8, 0.97)); if (R3() < 0.3) o.backHead = r3(o.setHead * v(0.05, 0.4)); tags.push('slow relief'); }
+      if (q.sav && (all || R3() < 0.5)) { if (R3() < 0.6) q.sav.highSet = r3(press(q) * v(1.1, 1.5) + 2); q.sav.again = (['closed', 'recovered', 'never'] as const)[Math.floor(v(0, 3))]; }
+    }
+  }
   return { net, tags };
 }

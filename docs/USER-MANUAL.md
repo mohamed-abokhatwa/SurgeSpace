@@ -174,7 +174,7 @@ right as it is" confirms what is left.
 | Pump | Head curve (shut-off, duty, run-out), efficiency, speed, inertia (Thorley estimate offered), non-return valve, variable-speed drive holding a pressure, four-quadrant behaviour (generic or Suter data), motor start (direct on line, star–delta or soft starter, with a torque–speed curve) |
 | Valve | Diameter, loss, opening, characteristic (gate, globe, ball, butterfly, needle or manufacturer curve), check valve; control types PRV, PSV, FCV; pressure-breaker and general-purpose valves |
 | Turbine | Rated head and flow, efficiency, speed, inertia (load rejection and acceptance), speed governor, runner characteristic (Francis, Kaplan, Pelton or a table: flow and efficiency change with speed) |
-| Protection devices | Air vessel (shape, bladder, dip tube, inlet bypass), air valves (double, three-stage anti-slam, vacuum breaker, release-only, manufacturer curves), surge tank (plain, variable area or differential with riser and ports), feed tank, anticipator valve, relief valve, blow-off, burst disc |
+| Protection devices | Air vessel (shape, bladder, dip tube, inlet bypass), air valves (double, three-stage anti-slam, vacuum breaker, release-only, manufacturer curves), surge tank (plain, variable area or differential with riser and ports), feed tank, anticipator valve (low and high set points, when it may open again), relief valve (opening and closing time, closing pressure, back pressure), blow-off, burst disc |
 
 ## 4. Surge analysis
 

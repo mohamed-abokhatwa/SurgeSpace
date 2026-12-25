@@ -137,10 +137,15 @@ which it solves in another way. With cavities on in both, the two calculations o
 but for one violent collapse (390 / 354 m).
 
 The same is done with R-THYM (`rthym_moc`, open source, MIT licence, `validation/data/rthym-models.json`): random mains with branches and loops
-and an air vessel, a surge tank, a surge anticipation valve, or a pump tripped or ramped down through all four quadrants with the same pump
-table. Every point of the kept models agrees within one per cent of the swing. Not kept, with the reason: relief valves (that program opens them
-over a set time and is unstable when they open at once; here they open at once), models in which the anticipation valve opens a second time (it
-waits for the pressure to recover first), and pressure-sustaining valves (there they pass reverse flow). Its turbine and air valve were not compared.
+and one of ten devices: air vessel, surge tank, anticipation valve, relief valve with its strokes, double and anti-slam air valve,
+pressure-reducing and -sustaining valve, turbine that loses its load while its gates close, and a pump tripped or ramped down through all four
+quadrants with the same pump table. Every point of the kept models agrees within 1.5 per cent of the swing; most within half a per cent.
+What the comparison taught: a relief valve without opening time gives peaks that are too low (it now has strokes, a closing pressure and a
+pressure behind it); a pressure-reducing or -sustaining valve let some water back while it closed (put right); pump data given with another angle
+convention was taken in silence (now recognised or questioned). Set aside: that program's relief valve is unstable when it opens at once and
+approaches the result here as its time step falls; its anticipation valve waits for the pressure to recover before it opens again (here a
+choice); its turbine started out of balance, because the start of the pipes beside a turbine was not worked out as beside a valve, and was
+corrected in the copy used.
 
 ## 11. A measured collapse (`tests/laboratory.test.ts`)
 
