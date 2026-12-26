@@ -1,6 +1,6 @@
 import { thin } from '../app/thin';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { fmt } from './util';
+import { fmt, placeNames } from './util';
 
 export interface Series {
   name: string;
@@ -53,14 +53,13 @@ function ticks(lo: number, hi: number, n = 6) {
   const span = hi - lo || 1;
   const step0 = span / n;
   const mag = 10 ** Math.floor(Math.log10(step0));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) ?? mag * 10;
-  const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
-  return { out, step };
+  const steps = [0.5, 1, 2, 2.5, 5, 10].map((m) => m * mag), at = (step: number) => { const out: number[] = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out; };
+  let k = steps.findIndex((s) => s >= step0); if (k < 0) k = steps.length - 1; while (k > 0 && at(steps[k]).length < 2) k--; // one number is no scale
+  return { out: at(steps[k]), step: steps[k] };
 }
 
 export function Chart({
-  series, bands = [], markers = [], notes = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX, onPickX, pinX, legendTop, dot, tools, xRange, noLegend, bare, cursorX, zoomX, onZoom,
+  series, bands = [], markers = [], notes = [], xLabel, yLabel, vLine, height = 260, yUnit = 'm', xUnit = 'm', onHoverX, onPickX, pinX, legendTop, dot, tools, xRange, noLegend, bare, cursorX, zoomX, onZoom, lead,
 }: {
   notes?: Note[];
   /** Click on the plot: the x value there. */
@@ -69,6 +68,8 @@ export function Chart({
   pinX?: number;
   /** Legend above the plot (each entry shows or hides its curve); the height then includes it. */
   legendTop?: boolean;
+  /** What belongs to this chart (its route, say): on a line of its own over the legend, with the tools. */
+  lead?: ReactNode;
   noLegend?: boolean;
   /** Stacked charts share the time axis: only the last one writes it. */
   bare?: boolean;
@@ -113,7 +114,7 @@ export function Chart({
   bands = off.length ? bands.filter((q) => !off.includes(keyOf(q.name))) : bands;
   const wide = (v: number) => fmt(v, 0).length; // the scale needs the room its longest number takes
   const rough = [series, bands].length ? series.reduce((w0, s) => { if (s.noScale) return w0; let a = 0; for (let i = 0; i < s.y.length; i++) if (Number.isFinite(s.y[i])) a = Math.max(a, Math.abs(s.y[i])); return Math.max(w0, a); }, 0) : 0;
-  const m = { l: Math.max(60, 26 + 7.2 * (wide(-rough) + 1)), r: 16, t: notes.length ? 26 : bare ? 8 : 14, b: bare ? 10 : 40 };
+  const m = { l: Math.max(60, 26 + 7.2 * (wide(-rough) + 1)), r: 16, t: notes.length || (onPickX && pinX !== undefined) ? 26 : bare ? 8 : 14, b: bare ? 10 : 40 };
   const { x0, x1, y0, y1 } = useMemo(() => {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const win = zoom ?? xRange;
@@ -131,10 +132,10 @@ export function Chart({
     if (!Number.isFinite(x0)) return { x0: 0, x1: 1, y0: 0, y1: 1 };
     const pad = (y1 - y0) * 0.06 || 1;
     if (win) { x0 = win[0]; x1 = win[1]; }
-    return { x0, x1: x1 === x0 ? x0 + 1 : x1, y0: y0 - pad, y1: y1 + pad };
+    return { x0, x1: x1 === x0 ? x0 + 1 : x1, y0: y0 - (markers.length ? (y1 - y0) * 0.13 || 1 : pad), y1: y1 + pad }; // names of the points stand in a strip of their own under the lines
   }, [series, bands, zoom, xRange?.[0], xRange?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   const iw = Math.max(w - m.l - m.r, 50);
-  const headH = legendTop ? 30 : 0;
+  const headH = legendTop ? (lead ? 58 : 30) : 0;
   const svgH = height - headH;
   const ih = Math.max(svgH - m.t - m.b, 30);
   const X = (x: number) => m.l + ((x - x0) / (x1 - x0)) * iw;
@@ -176,11 +177,12 @@ export function Chart({
         {all.filter((q) => !q.hideInLegend && !q.scaleOnly).map((q) => entry(q.name, <svg width="18" height="8" aria-hidden="true"><line x1="0" x2="18" y1="4" y2="4" stroke={q.color} strokeWidth="2.4" strokeDasharray={q.dash} /></svg>))}
         {allBands.map((b) => entry(b.name, <i style={{ background: b.color }} />))}
       </div>
-      {tools}
+      {!lead && tools}
     </div>
   );
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%' }}>
+      {legendTop && lead && <div className="chart-lead">{lead}<span />{tools}</div>}
       {legendTop && legend}
       {zoom && <button type="button" className="btn small zoom-out" style={{ top: headH + 6 }} onClick={() => setZoom(null)}>Whole range</button>}
       <svg width={w} height={svgH} className="chart-svg" role="img" aria-label={`${yLabel} against ${xLabel}`}
@@ -207,13 +209,13 @@ export function Chart({
         {yt.out.map((v) => (
           <g key={`y${v}`}>
             <line x1={m.l} x2={m.l + iw} y1={Y(v)} y2={Y(v)} stroke="var(--line)" />
-            <text x={m.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="12" fill="var(--muted)">{fmt(v, yt.step < 1 ? 1 : 0)}</text>
+            <text x={m.l - 6} y={Y(v) + 4} textAnchor="end" fontSize="12" fill="var(--muted)">{fmt(v, yt.step < 0.1 ? 2 : yt.step < 1 || yt.step === 2.5 ? 1 : 0)}</text>
           </g>
         ))}
         {xt.out.map((v) => (
           <g key={`x${v}`}>
             <line x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ih} stroke="var(--line)" opacity="0.6" />
-            {!bare && <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 1 ? 1 : 0)}</text>}
+            {!bare && <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 0.1 ? 2 : xt.step < 1 || xt.step === 2.5 ? 1 : 0)}</text>}
           </g>
         ))}
         {!bare && <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>}
@@ -237,27 +239,26 @@ export function Chart({
             <path key={s.name} d={path(s.x, s.y)} fill="none" stroke={s.color} strokeWidth={s.width ?? 1.6} strokeDasharray={s.dash} strokeLinejoin="round" />
           ))}
           {(() => {
-            let lastX = -Infinity;
-            return markers.map((mk) => {
-              const px = X(mk.x);
-              const show = px - lastX > 46;
-              if (show) lastX = px;
+            const names = placeNames(markers.map((mk) => ({ x: X(mk.x), label: mk.label })), m.l, m.l + iw);
+            return markers.map((mk, k) => {
+              const px = X(mk.x), side = names.get(k);
               return (
                 <g key={`m${mk.label}${mk.x}`}>
                   <line x1={px} x2={px} y1={m.t} y2={m.t + ih} stroke="var(--faint)" strokeDasharray="2 4" />
-                  {show && <text x={px + 3} y={m.t + ih - 6} fontSize="11" fill="var(--muted)" stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{mk.label}</text>}
+                  {side && <text x={px + (side === 'end' ? -3 : 3)} y={m.t + ih - 6} textAnchor={side} fontSize="11" fill="var(--muted)" stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{mk.label}</text>}
                 </g>
               );
             });
           })()}
           {vLine !== undefined && Number.isFinite(vLine) && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
-          {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" />{onPickX && <g style={{ cursor: 'ew-resize' }}><rect x={X(pinX) - 8} y={m.t} width={16} height={ih} fill="transparent" /><rect x={X(pinX) - 9} y={m.t + ih - 19} width={18} height={15} rx={4} fill="var(--select)" /><path d={`M${X(pinX) - 2.5},${m.t + ih - 15} l-3.5,3.5 l3.5,3.5 M${X(pinX) + 2.5},${m.t + ih - 15} l3.5,3.5 l-3.5,3.5`} stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></g>}</g>}
-          {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
+          {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" />{onPickX && <g style={{ cursor: 'ew-resize' }}><rect x={X(pinX) - 8} y={m.t} width={16} height={ih} fill="transparent" /></g>}</g>}
+          {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - (Y(q.y[q.y.length - 1]) < m.t + 16 ? -13 : 5)} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
           {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
           {hx === null && cursorX != null && <line x1={X(cursorX)} x2={X(cursorX)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
           {hx !== null && <line x1={X(hx)} x2={X(hx)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
         </g>
+        {pinX !== undefined && onPickX && pinX >= x0 && pinX <= x1 && <g pointerEvents="none"><rect x={X(pinX) - 9} y={m.t - 14} width={18} height={14} rx={4} fill="var(--select)" /><path d={`M${X(pinX) - 2.5},${m.t - 10.5} l-3.5,3.5 l3.5,3.5 M${X(pinX) + 2.5},${m.t - 10.5} l3.5,3.5 l-3.5,3.5`} stroke="#fff" strokeWidth="1.6" fill="none" /></g>}
         {notes.filter((q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1).map((q) => {
           // the call-out sits above (or below) its point, inside the plot
           const tw = q.text.length * 6.5 + 14, cx = X(q.x), cy = Y(q.y);

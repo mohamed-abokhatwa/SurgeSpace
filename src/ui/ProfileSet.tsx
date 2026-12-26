@@ -41,7 +41,7 @@ export function ProfilePicker({ net, edit, route, picked, onOpen, label, head, f
   );
 }
 
-export function ProfileSet({ net, result, profiles, framePos, live, height, probe, onProbe, onOpen }: { net: Network; result: TransientResult; profiles: Profile[]; framePos: number; live: boolean; height: number; probe: PipePoint | null; onProbe: (p: PipePoint | null) => void; onOpen: (path: string[]) => void }) {
+export function ProfileSet({ lead, net, result, profiles, framePos, live, height, probe, onProbe, onOpen }: { lead?: ReactNode; net: Network; result: TransientResult; profiles: Profile[]; framePos: number; live: boolean; height: number; probe: PipePoint | null; onProbe: (p: PipePoint | null) => void; onOpen: (path: string[]) => void }) {
   const units = useUnits(), [over, setOver] = useState(() => { try { return localStorage.getItem('surgespace.profiles') === 'over'; } catch { return false; } }), [what, setWhat] = useState<'pressure' | 'head'>('pressure');
   const lay = (v: boolean) => { setOver(v); try { localStorage.setItem('surgespace.profiles', v ? 'over' : 'side'); } catch { /* this session only */ } };
   const all = net.profiles ?? [], hue = (p: Profile) => HUES[Math.max(0, all.findIndex((x) => x.name === p.name)) % HUES.length], q = (x: number, d = 1) => fmtQ(x, 'pressureHead', d, units);
@@ -53,7 +53,7 @@ export function ProfileSet({ net, result, profiles, framePos, live, height, prob
   const cols = Math.min(profiles.length, 3), rowH = Math.max(190, profiles.length <= cols ? height - 92 : (height - 150) / 2);
   return (
     <div className="ps">
-      <div className="ps-head"><div className="seg mini" role="group" aria-label={tr('Layout')}><button className={`seg-btn ${over ? '' : 'on'}`} onClick={() => lay(false)}>{tr('Side by side')}</button><button className={`seg-btn ${over ? 'on' : ''}`} onClick={() => lay(true)}>{tr('On one chart')}</button></div>
+      <div className="ps-head">{lead}<div className="seg mini" role="group" aria-label={tr('Layout')}><button className={`seg-btn ${over ? '' : 'on'}`} onClick={() => lay(false)}>{tr('Side by side')}</button><button className={`seg-btn ${over ? 'on' : ''}`} onClick={() => lay(true)}>{tr('On one chart')}</button></div>
         {over && <div className="seg mini" role="group" aria-label={tr('Show')}>{(['pressure', 'head'] as const).map((k) => <button key={k} className={`seg-btn ${what === k ? 'on' : ''}`} onClick={() => setWhat(k)}>{tr(k === 'head' ? 'Head' : 'Pressure')}</button>)}</div>}</div>
       {over ? <div className="ps-over"><div><Chart series={series} legendTop height={height - 40} xLabel={`${tr('Distance along each route')} (${ux.u})`} yLabel={`${tr(P ? 'Pressure' : 'Elevation / head')} (${uy.u})`} xUnit={ux.u} yUnit={uy.u} /></div>
         <table className="grid"><thead><tr><th>{tr('Profile')}</th><th>{tr('Length')}</th><th>{tr('Highest')}</th><th>{tr('Lowest')}</th></tr></thead><tbody>{data.map(({ p, x }) => <tr key={p.name}><td><button className="link" onClick={() => onOpen(p.path)}><i className="ps-dot" style={{ background: hue(p) }} />{p.name}</button></td>{x ? <><td className="mono">{fmtQ(x.length, 'length', 0, units)}</td><td className="mono">{q(x.highest)}</td><td className={`mono ${x.lowest < net.settings.minPressure ? 'bad' : ''}`}>{q(x.lowest)}</td></> : <td colSpan={3}>{tr('no route')}</td>}</tr>)}</tbody></table></div>

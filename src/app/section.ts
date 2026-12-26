@@ -2,7 +2,7 @@
 // changed in one place (drag, type or paste). Pure functions; the editor is ui/SectionEditor.tsx.
 import { inStations, parseStation } from './stations';
 import type { Network, Pipe } from '../engine/types';
-import { findPath } from '../ui/util';
+import { findPath, findRoute } from '../ui/util';
 
 export interface SecPoint {
   ch: number; z: number;
@@ -22,8 +22,8 @@ export interface Section {
 const left = (g: string[]) => { const q = g.filter((x) => x !== 'elev'); return q.length ? q : undefined; };
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-export function routeSection(net: Network, a: string, b: string): Section | null {
-  const path = findPath(net, a, b);
+export function routeSection(net: Network, a: string | string[], b = ''): Section | null {
+  const path = Array.isArray(a) ? findRoute(net, a) : findPath(net, a, b); if (Array.isArray(a)) a = a[0];
   if (!path?.length) return null;
   const out: Section = { points: [], links: [], pieces: [], L: 0 };
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));

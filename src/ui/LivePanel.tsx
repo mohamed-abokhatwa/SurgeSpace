@@ -39,7 +39,7 @@ export function LivePanel({ net, setNet, eps, onToast }: { net: Network; setNet:
   const cmp = hist && eps ? compareWithData(net, eps, hist, maps) : [];
   return (
     <div className="grid2" style={{ alignItems: 'start' }}>
-      <div className="sheet">
+      <div className="psheet">
         <div className="label">Live source</div>
         <div className="grid2">
           <label className="field"><span>Source</span><select value={src.kind} onChange={(e) => setSrc({ ...src, kind: e.target.value as LiveSource['kind'], url: e.target.value === 'bridge' ? 'ws://localhost:8765' : 'wss://' })}><option value="mqtt">MQTT broker</option><option value="bridge">Data bridge: OPC UA, Modbus</option></select></label>

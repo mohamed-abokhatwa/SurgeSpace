@@ -7,7 +7,7 @@ import { pressureColor } from './util';
 import { routeSamples } from '../app/routeSamples';
 import { unitOf, useUnits } from '../app/units';
 
-export function Waterfall({ net, result, a, b, framePos, height = 300 }: { net: Network; result: TransientResult; a: string; b: string; framePos: number; height?: number }) {
+export function Waterfall({ net, result, path, framePos, height = 300 }: { net: Network; result: TransientResult; path: string[]; framePos: number; height?: number }) {
   const units = useUnits();
   const wrap = useRef<HTMLDivElement>(null);
   const cvs = useRef<HTMLCanvasElement>(null);
@@ -22,7 +22,7 @@ export function Waterfall({ net, result, a, b, framePos, height = 300 }: { net: 
     return () => ro.disconnect();
   }, []);
   // samples along the route: chainage, elevation, and where to read the head in each frame
-  const route = useMemo(() => routeSamples(net, result, a, b), [net, result, a, b]);
+  const route = useMemo(() => routeSamples(net, result, path), [net, result, path]);
   useEffect(() => {
     const c = cvs.current;
     if (!c || !route) return;
@@ -96,7 +96,7 @@ export function Waterfall({ net, result, a, b, framePos, height = 300 }: { net: 
     ctx.save(); ctx.translate(X(route.L, (S - 1) / 2) + 18, Y(lo, (S - 1) / 2)); ctx.rotate(-Math.atan2(depthY, depthX)); ctx.fillText('time →', 0, 0); ctx.restore();
     ctx.save(); ctx.translate(14, m.t + depthY + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillStyle = text; ctx.fillText(`Pressure head (${fH.u})`, 0, 0); ctx.restore();
   }, [route, result, w, height, slices, framePos, units]);
-  if (!route) return <div className="empty">No route between {a} and {b}.</div>;
+  if (!route) return <div className="empty">No route between {path[0]} and {path[path.length - 1]}.</div>;
   return (
     <div ref={wrap} className="waterfall">
       <canvas ref={cvs} style={{ width: '100%', height, display: 'block' }} aria-label="Pressure along the route over time" />

@@ -1,3 +1,5 @@
+import { Modal } from './Modal';
+import { Ic } from './Icons';
 import { tr } from '../app/i18n';
 import { useState } from 'react';
 import { buildFromProfile, importDxf, importTables, parseTable } from '../engine/importers';
@@ -73,9 +75,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
   };
 
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal imp" role="dialog" aria-label={tr('Import a model')} onClick={(e) => e.stopPropagation()}>
-        <header><h2>{tr('Import a model')}</h2><button className="btn ghost" onClick={onClose} aria-label={tr('Close')}>×</button></header>
+    <Modal title="Import a model" onClose={onClose} cls="imp" icon={<Ic name="import" />}>
         <div className="imp-two">
         <nav aria-label={tr('Kind of file')}>{SOURCES.map(([k, name, what]) => <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k} onClick={() => { setTab(k); setErr(''); }}><b>{tr(name)}</b><small>{tr(what)}</small></button>)}</nav>
         <div className="imp-main">
@@ -183,7 +183,6 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
           </div>
         )}
         </div></div>
-      </div>
-    </div>
+    </Modal>
   );
 }

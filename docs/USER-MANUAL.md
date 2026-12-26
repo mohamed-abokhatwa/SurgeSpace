@@ -89,7 +89,7 @@ right as it is" confirms what is left.
   7. *Report*: written in the language of your description (Arabic right to left): summary, the system as
      described, sources, questions and assumptions, the model checks, the cases, the options compared, the
      recommendation with its results and robustness, and the detailed report of the governing case as an appendix.
-     Print it or save it as PDF, or download the Word edition.
+     Save it as PDF, print it, or save it as a Word document (charts as pictures, headings and page numbers in place).
   The result screen shows the recommendation, every case with and without it, the options compared, the
   assumptions and the checks. **Open the recommended model** opens it with every case as a scenario, to run,
   play and check yourself. The Autopilot proposes; the engineer decides. It needs SurgeSpace Pro or the evaluation.
@@ -281,7 +281,7 @@ the day colours the drawing hour by hour with the tank levels.
   for a stress program.
 - **Operate → Fill and drain:** how long filling takes, how high the air pressure climbs, how hard the water strikes when
   each air pocket closes, and the vacuum while draining. A slow, rigid-column calculation, not a surge run.
-- **Report:** the report itself, following the model, with print, Word and web page, and a page for the client that
+- **Report:** the report itself, following the model, with PDF, print, Word and web page, and a page for the client that
   plays the surge in any browser.
 
 ## 5. Daily operation (extended period) and water quality

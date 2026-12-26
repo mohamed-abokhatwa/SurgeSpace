@@ -1,5 +1,7 @@
 // Distance-time map: the whole surge in one picture. Across: the line, from end to end. Up: time. Each pressure wave is
 // a slanted band; where two meet, or a cavity collapses, the colour jumps.
+import type { ReactNode } from 'react';
+import { placeNames } from './util';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { at, routeSamples } from '../app/routeSamples';
 import { unitOf, useUnits } from '../app/units';
@@ -14,7 +16,7 @@ const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] 
 const ramp = (stops: [number, RGB][]) => (t: number) => { for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) return mix(stops[i - 1][1], stops[i][1], (t - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0])); return stops[stops.length - 1][1]; };
 const CHANGE = (dark: boolean) => ramp([[0, [23, 55, 148]], [0.25, [59, 130, 246]], [0.5, dark ? [22, 34, 53] : [247, 249, 252]], [0.75, [249, 146, 60]], [1, [176, 42, 16]]]);
 
-export function PressureMap({ net, result, a, b, framePos, fEnd, height, onPick }: { net: Network; result: TransientResult; a: string; b: string; framePos: number; fEnd: number; height: number; onPick?: (p: PipePoint, f: number) => void }) {
+export function PressureMap({ net, result, path, lead, framePos, fEnd, height, onPick }: { net: Network; result: TransientResult; path: string[]; lead?: ReactNode; framePos: number; fEnd: number; height: number; onPick?: (p: PipePoint, f: number) => void }) {
   const units = useUnits();
   const [view, setView] = useState<'map' | '3d'>('map');
   const [span, setSpan] = useState<'first' | 'all'>('first');
@@ -22,7 +24,7 @@ export function PressureMap({ net, result, a, b, framePos, fEnd, height, onPick 
   const [w, setW] = useState(700);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => { const el = wrap.current; if (!el) return; const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth); return () => ro.disconnect(); }, [view]);
-  const route = useMemo(() => routeSamples(net, result, a, b), [net, result, a, b]);
+  const route = useMemo(() => routeSamples(net, result, path), [net, result, path]);
   const T = result.times;
   // the first waves, close enough to follow: about six trips up and down the line after the event
   const f1 = useMemo(() => {
@@ -31,7 +33,7 @@ export function PressureMap({ net, result, a, b, framePos, fEnd, height, onPick 
     let f = 0; while (f < fEnd && T[f] < t1) f++;
     return Math.max(f, 2);
   }, [span, route, fEnd, net, T]);
-  const M = { l: 58, r: 96, t: 10, b: 38 }, H = Math.max(120, height - 34), iw = Math.max(w - M.l - M.r, 50), ih = H - M.t - M.b;
+  const M = { l: 58, r: 96, t: 10, b: 38 }, H = Math.max(120, height - (lead ? 68 : 34)), iw = Math.max(w - M.l - M.r, 50), ih = H - M.t - M.b;
   const lim = useMemo(() => {
     if (!route) return 1;
     const v: number[] = []; const df = Math.max(1, Math.floor(f1 / 160)), di = Math.max(1, Math.floor(route.ch.length / 60));
@@ -68,17 +70,17 @@ export function PressureMap({ net, result, a, b, framePos, fEnd, height, onPick 
   const fL = unitOf('length', units), fP = unitOf('pressureHead', units), tEnd = T[f1];
   const nice = (hi: number, n: number) => { const raw = hi / n, m = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 5, 10].map((q) => q * m).find((q) => q >= raw)!; return Array.from({ length: Math.floor(hi / s + 1e-6) + 1 }, (_, i) => i * s); };
   const bar = (
-    <div className="pm-bar">
+    <>{lead && <div className="chart-lead">{lead}</div>}<div className="pm-bar">
       <div className="seg mini"><button className={`seg-btn ${view === 'map' ? 'on' : ''}`} onClick={() => setView('map')}>{tr('Map')}</button><button className={`seg-btn ${view === '3d' ? 'on' : ''}`} onClick={() => setView('3d')}>3D</button></div>
       {view === 'map' && <div className="seg mini"><button className={`seg-btn ${span === 'first' ? 'on' : ''}`} onClick={() => setSpan('first')}>{tr('First waves')}</button><button className={`seg-btn ${span === 'all' ? 'on' : ''}`} onClick={() => setSpan('all')}>{tr('Whole surge')}</button></div>}
-      <span className="muted small">{view === 'map' ? tr('Colour: change of pressure from steady. Click a place for its history.') : tr('Pressure along the line at successive times')}</span>
-    </div>);
-  if (!route) return <div className="empty">{`No route between ${a} and ${b}.`}</div>;
-  if (view === '3d') return <div className="pm">{bar}<Waterfall net={net} result={result} a={a} b={b} framePos={framePos} height={Math.max(140, height - 66)} /></div>;
+      <span className="muted small">{view === 'map' ? tr('Change of pressure from steady') : tr('Pressure along the line at successive times')}</span>
+    </div></>);
+  if (!route) return <div className="empty">{`${tr('No route between')} ${path[0]} ${tr('and')} ${path[path.length - 1]}.`}</div>;
+  if (view === '3d') return <div className="pm">{bar}<Waterfall net={net} result={result} path={path} framePos={framePos} height={Math.max(140, height - (lead ? 100 : 66))} /></div>;
   const find = (e: { clientX: number; clientY: number; currentTarget: Element }) => { const r = e.currentTarget.getBoundingClientRect(), x = (e.clientX - r.left - M.l) / iw, y = 1 - (e.clientY - r.top - M.t) / ih; return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null; };
   const read = (p: { x: number; y: number }) => { let f = 0; const t = p.y * tEnd; while (f < f1 && T[f] < t) f++; const c = p.x * route.L; let i = 0; while (i < route.ch.length - 1 && route.ch[i] < c) i++; return { f, i, v: at(route, i, f), t, c }; };
   const h = hover && read(hover), tNow = T[Math.min(T.length - 1, Math.round(framePos))];
-  let last = -99;
+  const names = placeNames(route.marks.map((m) => ({ x: M.l + (m.ch / route.L) * iw, label: m.label })), M.l, M.l + iw);
   return (
     <div ref={wrap} className="pm">{bar}
       <div className="pm-pic" style={{ height: H }}>
@@ -86,7 +88,7 @@ export function PressureMap({ net, result, a, b, framePos, fEnd, height, onPick 
         <svg width={w} height={H} onPointerMove={(e) => setHover(find(e))} onPointerLeave={() => setHover(null)}
           onClick={(e) => { const p = find(e); if (!p || !onPick) return; const q = read(p), pc = route.pieces.find((x) => q.c <= x.c0 + x.L) ?? route.pieces[route.pieces.length - 1]; onPick({ pipe: pc.pipe, s: Math.max(0, Math.min(pc.L, pc.reversed ? pc.L - (q.c - pc.c0) : q.c - pc.c0)) }, q.f); }} role="img" aria-label={tr('Pressure over distance and time')}>
           <rect x={M.l} y={M.t} width={iw} height={ih} fill="none" stroke="var(--line-2)" />
-          {route.marks.length < 26 && route.marks.map((m, k) => { const x = M.l + (m.ch / route.L) * iw, show = x - last > 44 && x < M.l + iw - 30; if (show) last = x; return <g key={k}><line x1={x} x2={x} y1={M.t} y2={M.t + ih} stroke="var(--text)" opacity="0.16" strokeDasharray="2 4" />{show && <text x={x + 3} y={M.t + 13} className="pm-mk">{m.label}</text>}</g>; })}
+          {route.marks.length < 26 && route.marks.map((m, k) => { const x = M.l + (m.ch / route.L) * iw, side = names.get(k); return <g key={k}><line x1={x} x2={x} y1={M.t} y2={M.t + ih} stroke="var(--text)" opacity="0.16" strokeDasharray="2 4" />{side && <text x={x + (side === 'end' ? -3 : 3)} y={M.t + 13} textAnchor={side} className="pm-mk">{m.label}</text>}</g>; })}
           {nice(tEnd, Math.max(2, Math.floor(ih / 44))).map((t) => <text key={t} x={M.l - 8} y={M.t + ih - (t / tEnd) * ih + 4} textAnchor="end">{+t.toFixed(3)}</text>)}
           {nice(route.L * fL.f, Math.max(2, Math.floor(iw / 110))).map((v) => <text key={v} x={M.l + (v / fL.f / route.L) * iw} y={M.t + ih + 16} textAnchor="middle">{v.toLocaleString('en-US')}</text>)}
           <text x={M.l + iw / 2} y={H - 4} textAnchor="middle">{`${tr('Distance along the route')} (${fL.u})`}</text>

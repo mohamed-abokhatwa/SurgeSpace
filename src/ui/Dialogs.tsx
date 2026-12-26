@@ -2,7 +2,7 @@
 // Project details, Element Defaults and Help.
 import { LimitField, MarginField } from './LimitField';
 import { AccuracyTable, RunLength } from './AccuracyTable';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { Network, Settings } from '../engine/types';
 import { barometricHead } from '../engine/types';
 import { DEFAULT_FLUID, FLUIDS, PIPE_MATERIALS, typicalWall, RESTRAINTS, waveSpeed, type Restraint } from '../app/catalogues';
@@ -11,6 +11,7 @@ import { healthCheck, type Issue } from '../app/health';
 import type { ElRef, ElementDefaults } from '../app/edit';
 import { ELEMENTS } from '../app/elements';
 import { ElIcon, Ic } from './Icons';
+import { Modal } from './Modal';
 import { About } from './About';
 import { QNum } from './Properties';
 import { runQuery } from '../app/query';
@@ -19,27 +20,13 @@ import { FRICTION, changeFriction, materialRough } from '../app/friction';
 import type { Friction } from '../engine/types';
 import { fillStart, typedStart } from '../engine/typed';
 import { solveSteady } from '../engine/steady';
+import { keyText } from '../app/keys';
 import { tr } from '../app/i18n';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s));
 
-export function Modal({ title, onClose, children, wide, footer, icon }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode; icon?: ReactNode }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="modal-head">{icon}<b>{title}</b><button className="btn ghost small icon" onClick={onClose} aria-label="Close"><Ic name="close" size={16} /></button></div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-foot">{footer}</div>}
-      </div>
-    </div>
-  );
-}
+export { Modal };
 
 function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, string][]; value: T; onChange: (t: T) => void }) {
   return <div className="tabs inline">{tabs.map(([k, l]) => <button key={k} className={`tab ${value === k ? 'on' : ''}`} onClick={() => onChange(k)}>{l}</button>)}</div>;
@@ -54,7 +41,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
   return (
     <Modal title="Run Setup" onClose={onClose} wide icon={<Ic name="setup" />} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
       <Tabs tabs={[['run', 'Run'], ['liquid', 'Liquid & site'], ['accuracy', 'Accuracy'], ['checks', 'Design limits'], ['units', 'Units'], ['defaults', 'Element defaults']]} value={tab} onChange={setTab} />
-      <div className="modal-pane sheet">
+      <div className="modal-pane psheet">
         {tab === 'run' && (
           <>
             <RunLength s={s} set={set} result={result ?? null} />
@@ -237,26 +224,31 @@ export function CataloguesDialog({ net, onClose, onApplyWave }: { net: Network; 
   );
 }
 
+/** The same remark on many elements is one line that opens. */
+function groupIssues(l: Issue[]): Issue[][] { const m = new Map<string, Issue[]>(); for (const i of l) { const k = `${i.level}|${i.title.replace(/^(\w+) [^:]+: /, '$1: ').replace(/[\d.,]+/g, '#')}`; m.set(k, [...(m.get(k) ?? []), i]); } return [...m.values()]; }
+
 export function HealthDialog({ net, onClose, onGo, setNet }: { net: Network; onClose: () => void; onGo: (r: ElRef) => void; setNet?: SetNet }) {
   const issues: Issue[] = healthCheck(net);
   const count = (l: Issue['level']) => issues.filter((i) => i.level === l).length;
   const fixable = issues.filter((i) => i.fix);
-  return (
-    <Modal title="Model Health Check" onClose={onClose} wide icon={<Ic name="health" />} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
-      <div className="row" style={{ gap: 8, marginBottom: 10 }}>
-        <span className="pill bad">{count('error')} errors</span><span className="pill warn">{count('warn')} warnings</span><span className="pill">{count('info')} notes</span>
-        <div style={{ flex: 1 }} />
-        {setNet && fixable.length > 1 && <button className="btn small primary" onClick={() => setNet((n) => fixable.reduce((m, i) => i.fix!.apply(m), n), 'Fix all')} title="Apply every suggested fix (one undo step)">Fix all {fixable.length}</button>}
-      </div>
-      <div className="issues">
-        {issues.map((i, k) => (
+  const one = (i: Issue, k: string | number) => (
           <div key={k} className={`issue ${i.level}`}>
             <span className="dot" />
             <div style={{ flex: 1 }}><b>{i.title}</b>{i.detail && <div className="small muted">{i.detail}</div>}</div>
             {setNet && i.fix && <button className="btn small primary" onClick={() => setNet(i.fix!.apply, 'Fix')}>{i.fix.label}</button>}
             {i.ref && <button className="btn small" onClick={() => { onGo(i.ref!); onClose(); }}>Show</button>}
           </div>
-        ))}
+  );
+  return (
+    <Modal title="Model Health Check" onClose={onClose} wide icon={<Ic name="health" />} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
+      <div className="row" style={{ gap: 8, marginBottom: 10 }}>
+        {count('error') > 0 && <span className="pill bad">{count('error')} {tr('errors')}</span>}{count('warn') > 0 && <span className="pill warn">{count('warn')} {tr('warnings')}</span>}{count('info') > 0 && <span className="pill">{count('info')} {tr('notes')}</span>}
+        <div style={{ flex: 1 }} />
+        {setNet && fixable.length > 1 && <button className="btn small primary" onClick={() => setNet((n) => fixable.reduce((m, i) => i.fix!.apply(m), n), 'Fix all')} title="Apply every suggested fix (one undo step)">Fix all {fixable.length}</button>}
+      </div>
+      <div className="issues">
+        {groupIssues(issues).map((g, k) => g.length < 4 ? g.map((i, q) => one(i, `${k}-${q}`)) : (
+          <details key={k} className={`issue-g ${g[0].level}`}><summary><span className="dot" /><div><b>{g.length} × {g[0].title.replace(/^(\w+) [^:]+: /, '$1: ')}</b><div className="small muted">{g.slice(0, 6).map((i) => i.ref?.id).join(', ')}{g.length > 6 ? ` ${tr('and')} ${g.length - 6} ${tr('more')}` : ''}</div></div>{setNet && g[0].fix && <button className="btn small primary" onClick={(e) => { e.preventDefault(); setNet((n) => g.reduce((m, i) => (i.fix ? i.fix.apply(m) : m), n), 'Fix'); }}>{tr('Fix all')} {g.length}</button>}</summary>{g.map((i, q) => one(i, q))}</details>))}
       </div>
     </Modal>
   );
@@ -297,13 +289,13 @@ export function HelpDialog({ onClose, initial = 'guide', version }: { onClose: (
       <div className="modal-pane help">
         {tab === 'guide' && (
           <ol className="steps">
-            <li><b>Draw the network.</b> Pick <em>Pipe</em> in the ribbon and click from node to node (empty space makes a junction; Shift+click adds a bend). Sources, junctions and devices are placed with one click; click a pipe to insert a pump, valve or device on it. Or import an EPANET file, a spreadsheet, a long section or a DXF.</li>
-            <li><b>Enter the data.</b> Select an element to edit it in Properties, or edit many at once in <em>Tables</em>. Several pipes selected → bulk edit. The wave speed calculator is in Catalogues.</li>
+            <li><b>Draw the network.</b> Pick <em>Pipe</em> in the ribbon and click from node to node (empty space makes a junction; Shift+click adds a bend). Sources, junctions and devices are placed with one click; click a pipe to insert a pump, valve or device on it. Or import an EPANET file, a spreadsheet, a long section or a CAD drawing.</li>
+            <li><b>Enter the data.</b> Select an element to edit it in Properties, or edit many at once in <em>Data sheets</em>. Several pipes selected → bulk edit. The wave speed calculator is in Catalogues.</li>
             <li><b>Define the operations.</b> In <em>Operations</em>, add pump trips, controlled stops, start-ups and valve movements — as many as the scenario needs, each with its own timing.</li>
             <li><b>Check and run.</b> <em>Model Health Check</em> finds broken links and implausible values. Press <em>Run</em> (F5).</li>
             <li><b>Read the results.</b> Animate surges on the drawing, read envelopes on the long section, graph any element, review Design Checks and slams, and print the detailed report.</li>
-            <li><b>Compare options.</b> Save variants as <em>Cases</em> (with and without a vessel, different closure times…), run them all and compare side by side.</li>
-            <li><b>Size protection.</b> Analysis → Size air vessel / air valves finds the smallest devices that meet your limits.</li>
+            <li><b>Compare options.</b> Save variants as <em>Scenarios</em> (with and without a vessel, different closure times…), run them and compare side by side.</li>
+            <li><b>Size protection.</b> <em>Protect</em> designs and compares the options; Size an air vessel and Plan the air valves work on one device.</li>
           </ol>
         )}
         {tab === 'elements' && (
@@ -311,7 +303,7 @@ export function HelpDialog({ onClose, initial = 'guide', version }: { onClose: (
             {ELEMENTS.map((e) => <div key={e.kind} className="el-row"><ElIcon kind={e.kind} size={22} /><div><b>{e.name}</b>{e.key ? <kbd>{e.key}</kbd> : null}<div className="small muted">{e.description}</div></div></div>)}
           </div>
         )}
-        {tab === 'keys' && <table className="grid"><tbody>{SHORTCUTS.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody></table>}
+        {tab === 'keys' && <table className="grid"><tbody>{SHORTCUTS.map(([k, v]) => <tr key={k}><td><kbd>{keyText(k)}</kbd></td><td>{tr(v)}</td></tr>)}</tbody></table>}
         {tab === 'about' && <About version={version} />}
       </div>
     </Modal>

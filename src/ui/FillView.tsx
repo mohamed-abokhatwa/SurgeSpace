@@ -1,5 +1,6 @@
 // Fill and drain: putting the line in service and emptying it. The water moves along the long section with time; each
 // air pocket shows how high its pressure climbs and how hard the water strikes when it closes.
+import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { fillLineOf } from '../app/fillModel';
 import { drainSag, fillLine, lineShape, type FillResult } from '../engine/filling';
@@ -10,9 +11,9 @@ import { Chart, Fill } from './Chart';
 
 const dur = (t: number) => (t < 90 ? `${t.toFixed(0)} s` : t < 5400 ? `${(t / 60).toFixed(0)} min` : `${Math.floor(t / 3600)} h ${Math.round((t % 3600) / 60)} min`);
 
-export function FillView({ net, route }: { net: Network; route: [string, string] }) {
+export function FillView({ net, route, lead }: { lead?: ReactNode; net: Network; route: string[] }) {
   const units = useUnits();
-  const line = useMemo(() => fillLineOf(net, route[0], route[1]), [net, route]);
+  const line = useMemo(() => fillLineOf(net, route), [net, route]);
   const sh = useMemo(() => (line ? lineShape(line) : null), [line]);
   const [mode, setMode] = useState<'fill' | 'drain'>('fill');
   const A = line ? (Math.PI / 4) * line.bore[line.bore.length - 1].D ** 2 : 1, uQ = unitOf('flow', units);
@@ -38,6 +39,7 @@ export function FillView({ net, route }: { net: Network; route: [string, string]
     <div className="wi">
       <aside className="wi-side">
         <div><h3>{tr('Fill and drain')}</h3><p>{tr('For putting the line in service and emptying it. Slow filling lets the air out and keeps the impact small when an air pocket closes.')}</p></div>
+        {lead && <div className="field"><span>{tr('Route')}</span>{lead}</div>}
         <div className="seg"><button className={`seg-btn ${mode === 'fill' ? 'on' : ''}`} onClick={() => setMode('fill')}>{tr('Fill')}</button><button className={`seg-btn ${mode === 'drain' ? 'on' : ''}`} onClick={() => setMode('drain')}>{tr('Drain')}</button></div>
         {mode === 'fill' ? <>
           <label className="field"><span>{tr('Filling flow')} <em className="unit">{uQ.u}</em></span><input inputMode="decimal" value={q} placeholder={(v0 * A * uQ.f).toFixed(1)} onChange={(e) => setQ(e.target.value)} /></label>

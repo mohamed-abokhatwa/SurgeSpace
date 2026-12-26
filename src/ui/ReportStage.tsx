@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Check } from '../engine/analysis';
 import type { TransientResult } from '../engine/transient';
 import type { Network, ReportInfo } from '../engine/types';
-import { buildReport } from '../report/report';
-import { toWordDoc } from '../report/autopilotReport';
+import { buildReport, type ReportOptions } from '../report/report';
+import { ReportOut } from './ReportOut';
 import { clientPage } from '../report/clientPage';
 import { useUnits } from '../app/units';
 import { tr } from '../app/i18n';
@@ -12,8 +12,8 @@ import { call } from './client';
 import type { EPSResult } from '../engine/eps';
 import { download } from './util';
 
-export function ReportStage({ net, result, trust, checks, route, nodes, version, full, onSaveInfo, onDraftAI, onNeedPro }: {
-  net: Network; result: TransientResult; trust?: import('../verify/trust').Trust | null; checks: Check[]; route: [string, string]; nodes: string[]; version: string; full: boolean;
+export function ReportStage({ net, result, trust, unc, checks, route, nodes, version, full, onSaveInfo, onDraftAI, onNeedPro }: {
+  net: Network; result: TransientResult; trust?: import('../verify/trust').Trust | null; unc?: ReportOptions['unc']; checks: Check[]; route: string[]; nodes: string[]; version: string; full: boolean;
   onSaveInfo: (info: ReportInfo) => void; onDraftAI: () => void; onNeedPro: () => void;
 }) {
   const units = useUnits();
@@ -35,11 +35,11 @@ export function ReportStage({ net, result, trust, checks, route, nodes, version,
   useEffect(() => {
     const t = setTimeout(() => {
       const y = frame.current?.contentWindow?.scrollY ?? 0;
-      setHtml(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, trust, day, preview: !full }));
+      setHtml(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, trust, unc, day, preview: !full }));
       setTimeout(() => frame.current?.contentWindow?.scrollTo(0, y), 120);
     }, html ? 450 : 0);
     return () => clearTimeout(t);
-  }, [args, result, trust, day, checks, version, route, nodes.join(), units, lang, inc, full]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [args, result, trust, unc, day, checks, version, route, nodes.join(), units, lang, inc, full]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = (k: keyof ReportInfo, v: string) => { const n = { ...info, [k]: v || undefined }; setInfo(n); seen.current = n; onSaveInfo(n); };
   const field = (k: Exclude<keyof ReportInfo, 'narrativeByAI'>, label: string, rows = 0) => (
     <label className="field"><span>{tr(label)}</span>{rows ? <textarea rows={rows} value={info[k] ?? ''} onChange={(e) => save(k, e.target.value)} /> : <input value={info[k] ?? ''} onChange={(e) => save(k, e.target.value)} />}</label>);
@@ -49,9 +49,7 @@ export function ReportStage({ net, result, trust, checks, route, nodes, version,
     <div className="rst">
       <aside className="rst-side">
         <div className="rst-out">
-          <button className="btn primary" onClick={pro(() => frame.current?.contentWindow?.print())}>{tr('Print or save as PDF')}</button>
-          <button className="btn" onClick={pro(() => download(`${base}-report.doc`, toWordDoc(html), 'application/msword'))}>Word</button>
-          <button className="btn" onClick={pro(() => download(`${base}-report.html`, html, 'text/html'))}>{tr('Web page')}</button>
+          <ReportOut html={html} base={`${base}-report`} frame={frame} pro={pro} />
           {!full && <p className="rst-pro"><span className="pro-tag">Pro</span> {tr('The preview shows the first pages. Printing and saving need SurgeSpace Pro or the evaluation.')}</p>}
         </div>
         <div className="rst-share">

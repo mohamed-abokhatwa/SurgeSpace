@@ -17,7 +17,7 @@ const PHRASES: [string, string][] = [
   ['Item', 'البند'], ['Result', 'النتيجة'], ['Setting', 'الإعداد'], ['Value', 'القيمة'], ['Where', 'الموقع'], ['Device', 'الجهاز'], ['Data', 'البيانات'], ['Level', 'المستوى'], ['Check', 'الفحص'], ['Detail', 'التفاصيل'],
   ['Pipe', 'الأنبوب'], ['Node', 'العقدة'], ['Pump', 'المضخة'], ['Valve', 'المحبس'], ['From', 'من'], ['To', 'إلى'], ['Type', 'النوع'], ['Status', 'الحالة'],
   ['Suction', 'السحب'], ['Discharge', 'الطرد'], ['Head curve', 'منحنى الرفع'], ['Eff.', 'الكفاءة'], ['Check valve', 'محبس عدم الرجوع'], ['Control', 'التحكم'], ['Characteristic', 'الخاصية'], ['Stroke', 'الشوط'], ['K open', 'K مفتوح'], ['Minor K', 'K الفواقد الثانوية'],
-  ['Highest pressure', 'أعلى ضغط'], ['Lowest pressure', 'أدنى ضغط'], ['Column separation', 'انفصال عمود الماء'], ['Design checks', 'فحوصات التصميم'],
+  ['With uncertain inputs', 'مع مدخلات غير مؤكدة'], ['Highest pressure', 'أعلى ضغط'], ['Lowest pressure', 'أدنى ضغط'], ['Column separation', 'انفصال عمود الماء'], ['Design checks', 'فحوصات التصميم'],
   ['Simulation length', 'مدة المحاكاة'], ['Time step', 'خطوة الزمن'], ['Wave-speed adjustment', 'تعديل سرعة الموجة'], ['Friction', 'الاحتكاك'], ['Unsteady friction', 'الاحتكاك غير المستقر'],
   ['Liquid', 'السائل'], ['Units', 'الوحدات'], ['Demands', 'الاستهلاكات'], ['Verification', 'التحقق'], ['Verified', 'تم التحقق'], ['To be checked', 'يحتاج إلى مراجعة'], ['Outside what was tested', 'خارج ما تم اختباره'], ['Minimum pressure limit', 'حد الضغط الأدنى'],
   ['Largest force (kN)', 'أكبر قوة (كيلونيوتن)'], ['Steady (kN)', 'المستقرة (كيلونيوتن)'], ['Surge part (kN)', 'جزء الطرق (كيلونيوتن)'], ['at (s)', 'عند (ث)'],

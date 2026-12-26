@@ -1,6 +1,6 @@
 // Protect: every sensible kind of protection designed, tested against every standard case, costed and compared.
 // Pick a card to see it against the unprotected line; one click puts it in the model.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 import { ClosingTable } from './ClosingTable';
 import type { ProtectionOption, ProtectionStudy } from '../app/autopilot/protect';
@@ -19,14 +19,15 @@ const money = (x: number, cur: string) => (x >= 1e6 ? `${cur} ${(x / 1e6).toFixe
 
 const worst = (rs: ScenarioResult[]) => ({ min: Math.min(...rs.map((r) => r.minP)), max: Math.max(...rs.map((r) => r.maxP)), ratio: Math.max(...rs.map((r) => r.maxRatio)), fails: rs.filter((r) => !r.pass).length });
 
-export function ProtectView({ net, onLimit, onMargin, study, stale, running, route, rates, setRates, locked, onStart, onStop, onApply, onCase, manual }: {
+export function ProtectView({ hand, setHand, net, onLimit, onMargin, study, stale, running, route, rates, setRates, locked, onStart, onStop, onApply, onCase, manual }: { hand: 'vessel' | 'air' | null; setHand: (v: 'vessel' | 'air' | null) => void;
   net: Network; onLimit: (v: number) => void; onMargin: (v: number) => void; study: StudyState | null; stale: boolean; running: boolean; route: [string, string]; rates: Rates; setRates: (r: Rates) => void; locked: boolean;
   onStart: () => void; onStop: () => void; onApply: (o: ProtectionOption) => void; onCase: (o: ProtectionOption) => void; manual: ReactNode;
 }) {
   const units = useUnits();
   const [pick, setPick] = useState<string | null>(null);
   const [showRates, setShowRates] = useState(false);
-  const [byHand, setByHand] = useState(false);
+  const byHand = !!hand, setByHand = (f: (v: boolean) => boolean) => setHand(f(byHand) ? 'vessel' : null);
+  useEffect(() => { if (hand) setTimeout(() => document.getElementById(`size-${hand}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60); }, [hand]);
   const P = (x: number) => fmtQ(x, 'pressureHead', 1, units);
   const list = study?.done?.options ?? study?.options ?? [];
   const cur = list.find((o) => o.id === pick) ?? study?.done?.best ?? list[0] ?? null;
@@ -46,7 +47,7 @@ export function ProtectView({ net, onLimit, onMargin, study, stale, running, rou
         <div className="row" style={{ gap: 8 }}>
           <button className="btn primary big" onClick={onStart} disabled={!net.pipes.length || running}>{tr('Compare protection options')}</button>
           <button className="btn" onClick={() => setByHand((v) => !v)}>{tr('Size one device myself')}</button>
-          <button className="linkish small" onClick={() => setShowRates((v) => !v)}>{tr('Unit costs')}</button>
+          <button className="btn" aria-expanded={showRates} onClick={() => setShowRates((v) => !v)}>{tr('Unit costs')}</button>
         </div>
       </div>
       {showRates && <div className="pv-box"><RatesEditor rates={rates} setRates={setRates} /></div>}

@@ -49,10 +49,12 @@ export function steps(lo: number, hi: number, n: number, present?: number): numb
 }
 
 /** Where every check passes, in words: "from 34", "up to 12", "between 20 and 60"; null when nowhere or everywhere. */
-export function passRange(v: number[], pass: boolean[]): { from?: number; to?: number; all?: boolean } | null {
+export function passRange(v: number[], pass: boolean[]): { from?: number; to?: number; all?: boolean; more?: boolean } | null {
   if (!pass.some(Boolean)) return null;
   if (pass.every(Boolean)) return { all: true };
-  const a = pass.indexOf(true), b = pass.lastIndexOf(true);
-  if (pass.slice(a, b + 1).some((x) => !x)) return { from: v[a], to: v[b] };
-  return { ...(a > 0 ? { from: v[a] } : {}), ...(b < v.length - 1 ? { to: v[b] } : {}) };
+  // the longest stretch without a failure in it (the later one of equals); what passes elsewhere is said, not joined to it
+  let a = 0, b = -1;
+  for (let i = 0; i < pass.length; i++) if (pass[i]) { let j = i; while (j + 1 < pass.length && pass[j + 1]) j++; if (j - i >= b - a) { a = i; b = j; } i = j; }
+  const more = pass.some((x, i) => x && (i < a || i > b)) ? { more: true } : {};
+  return { ...(a > 0 ? { from: v[a] } : {}), ...(b < v.length - 1 ? { to: v[b] } : {}), ...more };
 }

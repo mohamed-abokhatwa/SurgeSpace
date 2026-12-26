@@ -9,7 +9,7 @@ export function NetThumb({ net, w = 220, h = 120, colour = 'var(--thumb-pipe)' }
   const pad = 12, sx = (w - 2 * pad) / Math.max(x1 - x0, 1e-9), sy = (h - 2 * pad) / Math.max(y1 - y0, 1e-9);
   const s = Math.min(sx, sy);
   const ox = (w - (x1 - x0) * s) / 2, oy = (h - (y1 - y0) * s) / 2;
-  const P = new Map(nodes.map((n) => [n.id, [ox + (n.x - x0) * s, oy + (n.y - y0) * s] as const]));
+  const P = new Map(nodes.map((n) => [n.id, [ox + (n.x - x0) * s, oy + (y1 - n.y) * s] as const] /* north up, as on the drawing */));
   const many = net.pipes.length > 400;
   const d = net.pipes.map((p) => { const a = P.get(p.from), b = P.get(p.to); return a && b ? `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}` : ''; }).join('');
   const links = [...net.pumps, ...net.valves];

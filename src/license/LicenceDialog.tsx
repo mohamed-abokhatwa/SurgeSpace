@@ -1,4 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
+import { Modal } from '../ui/Modal';
+import { Ic } from '../ui/Icons';
 import { dayToDate } from './core';
 import { activate, askMoreTime, checkIn, DEMO, demoIssue, getLicence, planLabel, removeLicence, requestLicence, sendFeedback, startTrial, subscribeLicence } from './licence';
 
@@ -7,17 +9,7 @@ export const useLicence = () => useSyncExternalStore(subscribeLicence, getLicenc
 const date = (d: number | null | undefined) => (d === null || d === undefined ? 'perpetual' : dayToDate(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
 type Msg = { ok: boolean; text: string } | null;
 
-/** Escape closes the window, as in every other window of the app. */
-function useEscape(onClose: () => void) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-}
-
 export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: () => void }) {
-  useEscape(onClose);
   const lic = useLicence();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,12 +26,7 @@ export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: (
   const licensed = lic.source === 'licence';
 
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Licence" style={{ width: 'min(700px, 100%)' }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h3 style={{ margin: 0 }}>SurgeSpace licence</h3>
-          <button className="btn ghost" onClick={onClose} aria-label="Close">×</button>
-        </div>
+    <Modal title="SurgeSpace licence" label="Licence" onClose={onClose} width={700} icon={<Ic name="shield" />}>
         {reason && <div className="hint" style={{ marginTop: 10, borderStyle: 'solid', borderColor: 'var(--accent)', color: 'var(--text)' }}>{reason}</div>}
 
         <div className="card" style={{ marginTop: 12, boxShadow: 'none' }}>
@@ -129,28 +116,22 @@ export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: (
             Preview build: the licence server runs inside this page. <button className="btn small" onClick={() => void demoIssue().then(setCode)}>Issue a demo licence code</button> (as you would on the admin page), then press Activate.
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 export function TellUsDialog({ where, onClose }: { where: string; onClose: () => void }) {
-  useEscape(onClose);
   const [f, setF] = useState({ message: '', detail: '', reply_to: '', level: 'info' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
   return (
-    <div className="modal-back" onClick={onClose}>
-      <form className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Tell us" style={{ width: 'min(520px, 100%)', display: 'grid', gap: 10 }}
-        onSubmit={async (e) => { e.preventDefault(); setBusy(true); const r = await sendFeedback({ ...f, where }); setBusy(false); setMsg({ ok: r.ok, text: r.message }); if (r.ok) setTimeout(onClose, 1400); }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><h3 style={{ margin: 0 }}>Tell us</h3><button type="button" className="btn ghost" onClick={onClose} aria-label="Close">×</button></div>
+    <Modal title="Tell us" onClose={onClose} width={520} cls="tell" icon={<Ic name="chat" />} onSubmit={async (e) => { e.preventDefault(); setBusy(true); const r = await sendFeedback({ ...f, where }); setBusy(false); setMsg({ ok: r.ok, text: r.message }); if (r.ok) setTimeout(onClose, 1400); }}>
         <span className="small muted">A question, an idea or a problem: it goes straight to Engineering Workspace.</span>
         <label className="field"><span>Type</span><select value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}><option value="info">Question or idea</option><option value="problem">Something went wrong</option></select></label>
         <label className="field"><span>In one line</span><input required maxLength={200} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></label>
         <label className="field"><span>Details (optional)</span><textarea rows={4} value={f.detail} onChange={(e) => setF({ ...f, detail: e.target.value })} style={{ fontFamily: 'var(--sans)' }} /></label>
         <label className="field"><span>Your email, for a reply (optional)</span><input type="email" value={f.reply_to} onChange={(e) => setF({ ...f, reply_to: e.target.value })} /></label>
         <div className="row"><button className="btn primary" disabled={busy} type="submit">Send</button>{msg && <span className="small" style={{ color: msg.ok ? 'var(--good)' : 'var(--bad)' }}>{msg.text}</span>}</div>
-      </form>
-    </div>
+    </Modal>
   );
 }

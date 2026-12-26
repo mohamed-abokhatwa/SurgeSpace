@@ -1,3 +1,5 @@
+import { fileName, isDesktop, saveFile, type FileData } from '../app/desktop';
+import { tr } from '../app/i18n';
 import { runNet } from '../engine/active';
 import type { Network } from '../engine/types';
 
@@ -140,14 +142,20 @@ export function defaultRoute(whole: Network): [string, string] {
   return [start, res && resD > 0.5 * farD ? res : far];
 }
 
-export function download(name: string, text: string, type = 'text/plain') {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+/** Gives the user a file: the Save window in the desktop app, a download in the browser. */
+export function download(name: string, data: FileData, type = 'text/plain') {
+  if (isDesktop()) {
+    void saveFile(name, data).then((p) => p && notify(`${tr('Saved')}: ${fileName(p)}`), (e) => notify(`${tr('The file could not be saved')}: ${e instanceof Error ? e.message : String(e)}`));
+    return;
+  }
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data as BlobPart], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+export const notify = (...lines: string[]) => { window.dispatchEvent(new CustomEvent('surgespace-toast', { detail: lines })); };
 
 export type RouteHit = { node?: string; link?: { type: 'pipe' | 'pump' | 'valve'; id: string } };
 /** The route made longer by what was clicked: a node, or a pipe with both its ends. Null when nothing joins them. */
@@ -161,3 +169,5 @@ export function extendRoute(net: Network, path: string[], hit: RouteHit): string
 
 /** Where on the route a node stands, as a point of a pipe. */
 export function pointAtNode(net: Network, id: string, prefer?: Set<string>): { pipe: string; s: number } | null { const ps = net.pipes.filter((p) => (p.from === id || p.to === id) && !p.closed), p = ps.find((x) => prefer?.has(x.id)) ?? ps[0]; return p ? { pipe: p.id, s: p.from === id ? 0 : p.length } : null; }
+
+export { placeNames } from '../app/placeNames';

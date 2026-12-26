@@ -1,3 +1,4 @@
+import { tr } from '../app/i18n';
 // Data Sheets: every element type and every result as a table — sort, filter, edit in place, paste blocks from
 // Excel, and export to CSV. Values are shown in the chosen units.
 import { useMemo, useState } from 'react';
@@ -203,9 +204,11 @@ const show = (v: V, q: Quantity | undefined, u: UnitPrefs, digits = 3): string =
   return v;
 };
 
-export function DataSheets({ net, setNet, result, onSelect, selected }: { net: Network; setNet: SetNet; result: TransientResult | null; onSelect: (r: ElRef[]) => void; selected: ElRef[] }) {
+const FULL: Record<string, string> = { pipes: 'allpipes', pumps: 'allpumps', valves: 'allvalves' };
+
+export function DataSheets({ net, setNet, result, onSelect, selected, first = 'pipes' }: { /** The table to open with. */ first?: string; net: Network; setNet: SetNet; result: TransientResult | null; onSelect: (r: ElRef[]) => void; selected: ElRef[] }) {
   const all = useMemo(() => sheets(), []);
-  const [key, setKey] = useState('pipes');
+  const [base, setBase] = useState(first), [full, setFull] = useState(false), key = full && FULL[base] ? FULL[base] : base;
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<{ col: string; dir: 1 | -1 } | null>(null);
   const units = useUnits();
@@ -249,8 +252,9 @@ export function DataSheets({ net, setNet, result, onSelect, selected }: { net: N
     <div className="sheets">
       <div className="sheets-bar">
         <div className="seg small">
-          {all.map((s) => <button key={s.key} className={`seg-btn ${key === s.key ? 'on' : ''} ${s.results ? 'res' : ''}`} onClick={() => { setKey(s.key); setSort(null); }}>{s.label} <span className="mono">{s.rows(net, result).length}</span></button>)}
+          {all.filter((s) => !Object.values(FULL).includes(s.key) && (s.results ? !!result : s.key === 'pipes' || s.key === base || s.rows(net, result).length > 0)).map((s) => <button key={s.key} className={`seg-btn ${base === s.key ? 'on' : ''} ${s.results ? 'res' : ''}`} onClick={() => { setBase(s.key); setSort(null); }}>{s.label} <span className="mono">{s.rows(net, result).length}</span></button>)}
         </div>
+        {FULL[base] && <label className="sheets-full"><input type="checkbox" checked={full} onChange={(e) => { setFull(e.target.checked); setSort(null); }} /> {tr('All fields')}</label>}<div style={{ flex: 1 }} />
         <input className="search small" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="btn small" onClick={csv} disabled={!rows.length}>Export CSV</button>
       </div>

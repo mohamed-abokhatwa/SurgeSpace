@@ -4,7 +4,7 @@
 import { runAutopilot, briefByRules, detectLanguage, conflicts, type AutopilotState, type Question } from '../src/app/autopilot/pipeline';
 import { standardScenarios } from '../src/app/autopilot/scenarios';
 import { designProtection } from '../src/app/autopilot/protect';
-import { autopilotReport, toWordDoc } from '../src/report/autopilotReport';
+import { autopilotReport } from '../src/report/autopilotReport';
 import type { Evidence, IntakeDoc } from '../src/app/intake';
 import { parseBrief } from '../src/ai/intakeAI';
 import { autopilotProject } from '../src/app/autopilot/project';
@@ -66,8 +66,6 @@ const html = final.report?.html ?? '';
 t('report in Arabic (the language of the description), right to left', final.report?.language === 'ar' && html.includes('dir="rtl"') && html.includes('الحماية الموصى بها') && html.includes('انقطاع الكهرباء'));
 t('report states it is for the engineer\'s review, not approved', html.includes('غير معتمدة'));
 t('report lists the questions, assumptions, cases, options and costs', html.includes('الأسئلة والافتراضات') && html.includes('مقارنة بدائل الحماية') && /USD/.test(html));
-const doc = toWordDoc(html);
-t('Word edition opens in print layout', doc.includes('urn:schemas-microsoft-com:office:word') && doc.includes('<w:View>Print</w:View>'));
 
 // stopping
 {

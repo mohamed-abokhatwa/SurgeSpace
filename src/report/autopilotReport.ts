@@ -103,6 +103,7 @@ export function autopilotReport(S: AutopilotState, o: { version: string; detaile
 
   const css = `
   @page { size: A4; margin: 14mm 12mm 16mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font: 10.5pt/1.5 Inter, "Segoe UI", ${ar ? '"IBM Plex Sans Arabic", "Noto Naskh Arabic", Arial,' : ''} system-ui, sans-serif; color: #1c1917; max-width: 980px; margin: 0 auto; padding: 18px; ${ar ? 'direction: rtl;' : ''} }
   h1 { font-size: 24pt; margin: 6px 0; } h2 { font-size: 13.5pt; margin: 24px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #e0620c; break-after: avoid; }
   .brand { color: #e0620c; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 9pt; }
@@ -153,11 +154,4 @@ ${st && studyQuality(st).length ? `<h3>${T('Checks of the calculation')}</h3>${t
 ${detailed ? `<section class="appendix"><h2>${T('Appendix: detailed report of the recommended design (governing case)')}</h2>${detailed}</section>` : ''}
 <p class="foot">SurgeSpace ${esc(o.version)} · Autopilot · ${date}</p>
 </body></html>`;
-}
-
-/** The same report as a Word document (Word opens HTML documents in print layout, right to left for Arabic). */
-export function toWordDoc(html: string): string {
-  return html
-    .replace(/<html([^>]*)>/, '<html$1 xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">')
-    .replace('<head>', '<head><meta name="ProgId" content="Word.Document"><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->');
 }

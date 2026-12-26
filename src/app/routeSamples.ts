@@ -2,12 +2,12 @@
 // and the page made for clients.
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
-import { findPath } from '../ui/util';
+import { findPath, findRoute } from '../ui/util';
 
 export interface RouteSamples { ch: number[]; z: number[]; src: { arr: Float32Array; ns: number; k: number }[]; L: number; marks: { ch: number; label: string }[]; pieces: { pipe: string; c0: number; L: number; reversed: boolean }[] }
 
-export function routeSamples(net: Network, result: TransientResult, a: string, b: string): RouteSamples | null {
-  const path = findPath(net, a, b);
+export function routeSamples(net: Network, result: TransientResult, a: string | string[], b = ''): RouteSamples | null {
+  const path = Array.isArray(a) ? findRoute(net, a) : findPath(net, a, b); if (Array.isArray(a)) a = a[0];
   if (!path) return null;
   const o: RouteSamples = { ch: [], z: [], src: [], L: 0, marks: [{ ch: 0, label: a }], pieces: [] };
   let c = 0;

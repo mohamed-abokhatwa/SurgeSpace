@@ -110,9 +110,9 @@ try {
   await p.waitForSelector('.ap-frame');
   const html = await p.locator('.ap-frame').evaluate((f) => f.srcdoc);
   t('report in Arabic, right to left, with the detailed appendix', html.includes('dir="rtl"') && html.includes('الحماية الموصى بها') && html.length > 20000, `${Math.round(html.length / 1000)} kB`);
-  const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Download Word' }).click()]);
-  const doc = readFileSync(await dl.path(), 'utf8');
-  t('Word edition downloads', dl.suggestedFilename().endsWith('.doc') && doc.includes('urn:schemas-microsoft-com:office:word'), dl.suggestedFilename());
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Word', exact: true }).click()]);
+  const doc = readFileSync(await dl.path(), 'latin1');
+  t('Word edition: a true .docx, right to left, with tables', dl.suggestedFilename().endsWith('.docx') && doc.startsWith('PK') && doc.includes('word/document.xml') && doc.includes('<w:bidi/>') && doc.includes('<w:tblHeader/>'), dl.suggestedFilename());
   if (shots) await p.screenshot({ path: `${shots}/autopilot-4-report.png` });
   await p.getByRole('tab', { name: 'What was done' }).click();
   t('the log of what was done and decided', await p.locator('.ap-line').count() > 10);

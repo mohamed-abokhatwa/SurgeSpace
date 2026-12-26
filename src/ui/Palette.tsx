@@ -1,4 +1,5 @@
 // Command palette (Ctrl+K): every menu command, every element and the copilot tasks, by typing part of the name.
+import { keyText } from '../app/keys';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Network } from '../engine/types';
 import type { ElRef } from '../app/edit';
@@ -69,7 +70,7 @@ export function Palette({ menus, net, onGo, onClose }: { menus: Menu[]; net: Net
               <span className={`pal-kind ${it.kind}`}>{it.kind === 'element' ? '◆' : '›'}</span>
               <span className="pal-label">{tr(it.label)}</span>
               <span className="pal-path">{it.path}</span>
-              {it.shortcut && <kbd>{it.shortcut}</kbd>}
+              {it.shortcut && <kbd>{keyText(it.shortcut)}</kbd>}
             </div>
           ))}
           {!shown.length && <div className="pal-empty muted small">{tr('Nothing matches. Try fewer letters.')}</div>}

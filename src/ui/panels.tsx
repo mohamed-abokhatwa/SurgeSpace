@@ -219,7 +219,7 @@ export function ProtectionPanel({ net, setNet, busy, onSizeVessel, onAirValves, 
   const [airEdit, setAirEdit] = useState<Record<string, { type: AirValveType; inD: number; outD: number; smallD: number }>>({});
   return (
     <div>
-      <div className="label">Automatic surge vessel sizing</div>
+      <div className="label" id="size-vessel">{tr('Size an air vessel')}</div>
       <p className="small muted" style={{ marginTop: 0 }}>Finds the smallest vessel that keeps every point above the minimum pressure ({net.settings.minPressure} m), within pipe class, without emptying. Tries several initial gas volumes and adds a 10 % margin.</p>
       <div className="row">
         <select className="cell" style={{ height: 32, border: '1px solid var(--line-2)', flex: 1 }} value={node} onChange={(e) => setNode(e.target.value)}>
@@ -246,7 +246,7 @@ export function ProtectionPanel({ net, setNet, busy, onSizeVessel, onAirValves, 
           )}
         </div>
       )}
-      <div className="label">Air valve sizing</div>
+      <div className="label" id="size-air">{tr('Plan the air valves')}</div>
       <p className="small muted" style={{ marginTop: 0 }}>Finds high points that fall below the limit and picks the smallest standard inflow size (DN50–DN300) that fixes each.</p>
       <button className="btn" disabled={busy} onClick={onAirValves}>Suggest air valves</button>
       {airSugg && (

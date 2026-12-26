@@ -26,7 +26,7 @@ export function StandardCases({ net, run, stale, running, off, setOff, onRun, on
         {running ? <span className="row" style={{ gap: 8 }}><span className="spinner" />{running}<button className="btn small" onClick={onStop}>{tr('Stop')}</button></span>
           : <button className="btn primary" disabled={!on.length} onClick={() => onRun(on)}>{`${tr('Run')} ${on.length} ${tr(on.length === 1 ? 'case' : 'cases')}`}</button>}
       </div>
-      <table className="grid sc-t"><thead><tr><th /><th>{tr('Case')}</th><th className="num">{tr('Lowest')}</th><th className="num">{tr('Highest')}</th><th className="num">{tr('Of pipe class')}</th><th className="num">{tr('Largest cavity')}</th><th>{tr('Result')}</th><th /></tr></thead><tbody>
+      <table className="grid sc-t"><thead><tr><th /><th>{tr('Case')}</th><th className="num">{tr('Lowest')}</th><th className="num">{tr('Highest')}</th><th className="num">{tr('Of pipe class')}</th><th className="num">{tr('Largest cavity')}</th><th className="sc-rh">{tr('Result')}</th><th /></tr></thead><tbody>
         {list.map((s) => { const r = res[s.id], ok1 = r && typeof r !== 'string' ? r : null; return (
           <tr key={s.id} className={off.has(s.id) ? 'off' : ''}>
             <td><input type="checkbox" checked={!off.has(s.id)} aria-label={s.name} onChange={() => { const n = new Set(off); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); setOff(n); }} /></td>

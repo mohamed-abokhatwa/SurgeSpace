@@ -1,3 +1,5 @@
+import { tr } from '../app/i18n';
+import type { ReactNode } from 'react';
 import { thin } from '../app/thin';
 import { unitOf, useUnits } from '../app/units';
 import { useMemo, useState } from 'react';
@@ -77,7 +79,7 @@ const nearPeak = (v: ArrayLike<number>, sign: 1 | -1): number[] => {
   return peak.map((m, i) => { let q = m; for (let k = Math.max(0, i - 3); k <= Math.min(v.length - 1, i + 3); k++) if (sign * peak[k] < sign * q) q = peak[k]; return q; });
 };
 
-export function ProfileView({ net, result, path, framePos, uEnv, showNow, height, overlay, probe, onProbe, pin, onPin }: { net: Network; result: TransientResult; path: string[]; framePos: number; uEnv?: PipeEnvelope[]; showNow: boolean; height?: number; overlay?: { name: string; envelopes: PipeEnvelope[] }[]; probe?: PipePoint | null; onProbe?: (p: PipePoint | null) => void; pin?: PipePoint | null; onPin?: (p: PipePoint) => void }) {
+export function ProfileView({ net, result, path, framePos, uEnv, showNow, height, overlay, probe, onProbe, pin, onPin, lead }: { lead?: ReactNode; net: Network; result: TransientResult; path: string[]; framePos: number; uEnv?: PipeEnvelope[]; showNow: boolean; height?: number; overlay?: { name: string; envelopes: PipeEnvelope[] }[]; probe?: PipePoint | null; onProbe?: (p: PipePoint | null) => void; pin?: PipePoint | null; onPin?: (p: PipePoint) => void }) {
   const [what, setWhat] = useState<'head' | 'pressure'>('head');
   const units = useUnits();
   const prof = useMemo(() => buildProfile(net, result, path, uEnv), [net, result, path.join('\n'), uEnv]);
@@ -203,8 +205,8 @@ export function ProfileView({ net, result, path, framePos, uEnv, showNow, height
     let iM = 0, im = 0;
     prof.z.forEach((z, i) => { if (prof.max[i] - z > prof.max[iM] - prof.z[iM]) iM = i; if (prof.min[i] - z < prof.min[im] - prof.z[im]) im = i; });
     const pM = prof.max[iM] - prof.z[iM], pm = prof.min[im] - prof.z[im];
-    notes.push({ x: prof.ch[iM] * fL, y: (prof.max[iM] - (P ? prof.z[iM] : 0)) * fH, text: `Highest ${fmtQ(pM, 'pressureHead', 1, units)}`, color: '#e11d48' });
-    notes.push({ x: prof.ch[im] * fL, y: (prof.min[im] - (P ? prof.z[im] : 0)) * fH, text: `Lowest ${fmtQ(pm, 'pressureHead', 1, units)}${atVapour(pm) ? ' · water boils' : ''}`, color: '#2563eb', below: true });
+    notes.push({ x: prof.ch[iM] * fL, y: (prof.max[iM] - (P ? prof.z[iM] : 0)) * fH, text: `${tr('Highest')} ${fmtQ(pM, 'pressureHead', 1, units)}`, color: '#e11d48' });
+    notes.push({ x: prof.ch[im] * fL, y: (prof.min[im] - (P ? prof.z[im] : 0)) * fH, text: `${tr('Lowest')} ${fmtQ(pm, 'pressureHead', 1, units)}${atVapour(pm) ? ` · ${tr('water boils')}` : ''}`, color: '#2563eb', below: true });
     const ic = prof.cav.reduce((m, v, i) => (v > prof.cav[m] ? i : m), 0);
     if (prof.cav[ic] > 0) notes.push({ x: prof.ch[ic] * fL, y: (P ? 0 : prof.z[ic]) * fH, text: `Vapour cavity ${(prof.cav[ic] * 1000).toFixed(prof.cav[ic] < 0.01 ? 1 : 0)} L`, color: '#dc2626' });
   }
@@ -214,7 +216,7 @@ export function ProfileView({ net, result, path, framePos, uEnv, showNow, height
     const c = x / fL, q = prof.pieces.find((r) => c >= r.c0 - 1e-6 && c <= r.c0 + r.L + 1e-6);
     return q ? { pipe: q.pipe, s: q.reversed ? q.L - (c - q.c0) : c - q.c0 } : null;
   };
-  return <Chart series={S} bands={B} markers={M} notes={notes} legendTop xLabel={`Distance along the route (${uL})`} yLabel={P ? `Pressure (${uH})` : `Elevation / head (${uH})`} yUnit={uH} xUnit={uL} height={height ?? 250} vLine={chOf(probe)} pinX={chOf(pin)}
+  return <Chart series={S} bands={B} markers={M} notes={notes} legendTop lead={lead} xLabel={`Distance along the route (${uL})`} yLabel={P ? `Pressure (${uH})` : `Elevation / head (${uH})`} yUnit={uH} xUnit={uL} height={height ?? 250} vLine={chOf(probe)} pinX={chOf(pin)}
     onHoverX={onProbe ? (x) => onProbe(x === null ? null : placeAt(x)) : undefined} onPickX={onPin ? (x) => { const q = placeAt(x); if (q) onPin(q); } : undefined}
     tools={<div className="seg mini" role="group" aria-label="Show">{(['head', 'pressure'] as const).map((k) => <button key={k} className={`seg-btn ${what === k ? 'on' : ''}`} onClick={() => setWhat(k)}>{k === 'head' ? 'Head' : 'Pressure'}</button>)}</div>} />;
 }

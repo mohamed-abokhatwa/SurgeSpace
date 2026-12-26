@@ -68,7 +68,7 @@ export async function buildFromWizard(s: WizardSpec): Promise<{ net: Network; no
   const line = { diameter_mm: s.diameterMm, wavespeed_mps: a, roughness: m.roughness, pressure_class_m: s.pressureClassM ?? 160, material: m.name };
   if (s.kind === 'pumped') {
     // sump → pumps → discharge node at the start of the main; tank at the end
-    await run('add_node', { id: 'SUMP', kind: 'reservoir', x: -60, y: s.startLevel, elevation_m: Math.min(s.startLevel - 3, s.profile[0][1]), water_level_m: s.startLevel });
+    await run('add_node', { id: 'SUMP', kind: 'reservoir', x: -Math.max(60, 0.06 * s.profile[s.profile.length - 1][0]), y: s.startLevel, elevation_m: Math.min(s.startLevel - 3, s.profile[0][1]), water_level_m: s.startLevel });
     await run('build_line', { points: pts, ...line, end_water_level_m: s.endLevel, x0: 0, y0: 0 });
     const n = Math.max(1, Math.round(s.pumps ?? 1));
     const H = wizardDutyHead(s);

@@ -1,4 +1,5 @@
 // The receipt of an import: what was read, what the program put in, what it left out. What can change the answer waits for a yes.
+import { Modal } from './Modal';
 import { PN_CLASSES } from '../app/catalogues';
 import { tr } from '../app/i18n';
 import { asksClass, confirmReceipt, giveClass, openReceipt, type ReceiptGroup, type ReceiptItem } from '../app/receipt';
@@ -16,9 +17,7 @@ export function ReceiptDialog({ net, setNet, setClass, onClose }: { net: Network
     <div><span>{tr(i.text)}</span>{i.detail && <bdi dir="ltr" className="small muted">{i.detail}</bdi>}
       {asksClass(i) && <label className="rc-ask"><b>{tr('Class of the pipes')}</b><select value={i.none ? 'none' : i.ok ? PN_CLASSES.find((c) => Math.abs(c * 10.197 - (net.pipes[0]?.pressureClass ?? 0)) < 0.5 * c) ?? '' : ''} onChange={(e) => e.target.value && setClass((n) => giveClass(n, e.target.value === 'none' ? null : +(Number(e.target.value) * 10.197).toFixed(1)), 'Pressure class')}><option value="">{tr('Choose…')}</option>{PN_CLASSES.map((c) => <option key={c} value={c}>{`PN ${c}`}</option>)}<option value="none">{tr('Not known: judge without it')}</option></select></label>}</div></li>;
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal card receipt" role="dialog" aria-modal="true" aria-label={tr('Import receipt')} onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><h2 style={{ margin: 0, fontSize: 18 }}>{tr('Import receipt')}</h2><button className="btn ghost" onClick={onClose} aria-label={tr('Close')}>×</button></div>
+    <Modal title="Import receipt" onClose={onClose} cls="card receipt">
         <p className="small muted" style={{ marginTop: 4 }}><bdi dir="ltr">{r.file}</bdi> · {open ? `${open} ${tr(open === 1 ? 'item can change the answer and waits for you' : 'items can change the answer and wait for you')}` : tr('everything is confirmed')}</p>
         <div className="rc-body">{(['left', 'assumed', 'read'] as const).map((g) => { const list = r.items.filter((i) => i.group === g).sort((a, b) => +!!b.must - +!!a.must); if (!list.length) return null; return (
           <section key={g}><h3>{tr(TITLE[g][0])}</h3>{TITLE[g][1] && <p className="small muted">{tr(TITLE[g][1])}</p>}<ul>{list.map(row)}</ul></section>); })}</div>
@@ -27,7 +26,6 @@ export function ReceiptDialog({ net, setNet, setClass, onClose }: { net: Network
           {!!open && <button className="btn" onClick={() => setNet((n) => confirmReceipt(n), 'Confirm import')}>{tr('I have checked them all')}</button>}
           <button className="btn primary" onClick={onClose}>{open ? tr('Later') : tr('Done')}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

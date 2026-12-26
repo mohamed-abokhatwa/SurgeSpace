@@ -132,9 +132,16 @@ export function fillLine(l: FillLine, o: FillOptions): FillResult {
       }
     } else {
       W += q * dt;
-      const [u, d] = surfaces(k, W), c = crests[k], Vp = Math.max(V(u) - V(c), 0);
-      const own = pockets[k].id ? l.vents.filter((v) => v.id === pockets[k].id).map((v) => airValveModel(v.valve)) : [];
-      const r = airStep(mPocket, Vp, own, false, dt); mPocket = r.m; pPocket = r.p; note(pockets[k], head(pPocket));
+      const c = crests[k], own = pockets[k].id ? l.vents.filter((v) => v.id === pockets[k].id).map((v) => airValveModel(v.valve)) : [];
+      // the pocket's pressure moves the two surfaces and they set its volume, so the three are found together: taken
+      // one after the other, a small pocket swings from step to step
+      const at = (p: number) => { pPocket = p; const [a, b] = surfaces(k, W), Va = Math.max(V(a) - V(c), 0); return { u: a, d: b, Vp: Va, r: airStep(mPocket, Va, own, false, dt) }; };
+      let x = at(pPocket);
+      if (Math.abs(x.r.p - pPocket) > 5) {
+        let lo = Math.min(pPocket, x.r.p), hi = Math.max(pPocket, x.r.p);
+        for (let i = 0; i < 40 && hi - lo > 2; i++) { const m = (lo + hi) / 2; x = at(m); if (x.r.p > m) lo = m; else hi = m; }
+      }
+      const { u, d, Vp, r } = x; mPocket = r.m; pPocket = r.p; note(pockets[k], head(pPocket));
       const last = d >= L - 1e-6, ra = last ? { p: PA, m: 0 } : airStep(mAhead, sh.total - V(d), ventsBetween(d, L), o.end === 'open', dt); mAhead = ra.m; pAhead = ra.p;
       if (!last) for (const p of pockets.slice(k + 1)) note(p, head(pAhead));
       // how fast the near surface rises towards the crest: the inflow is shared by the two surfaces so that they stay level

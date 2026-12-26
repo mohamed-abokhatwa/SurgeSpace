@@ -1,3 +1,4 @@
+import { keyText } from '../app/keys';
 import { createPortal } from 'react-dom';
 import { tr } from '../app/i18n';
 // Menu bar (File, Edit, View, Model, Analysis, Results, Tools, Help) with keyboard shortcuts shown,
@@ -49,7 +50,7 @@ export function MenuList({ items, onDone }: { items: MenuItem[]; onDone: () => v
             onClick={() => { if (it.sub) { setSub(k); return; } it.action?.(); onDone(); }}>
             <span className="menu-check">{it.checked ? '✓' : ''}</span>
             <span className="menu-label">{tr(it.label)}</span>
-            <span className="menu-kbd">{it.sub ? '›' : it.shortcut ?? ''}</span>
+            <span className="menu-kbd">{it.sub ? '›' : keyText(it.shortcut ?? '')}</span>
           </button>
           {it.sub && sub === k && <div className="menu-sub"><MenuList items={it.sub} onDone={onDone} /></div>}
         </div>

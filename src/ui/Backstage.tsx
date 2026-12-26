@@ -1,6 +1,7 @@
 // The File screen: a full page over the workspace (as in desktop office software) with every file command on the
 // left and the recent projects on the right; commands with a list (open an example, export a drawing) show the
 // list in the right pane.
+import { keyText } from '../app/keys';
 import { useEffect, useState } from 'react';
 import type { MenuItem } from './MenuBar';
 import { listRecent, timeAgo, type RecentEntry } from '../app/recent';
@@ -52,7 +53,7 @@ export function Backstage({ items, onClose, onRecent, projectName }: { items: Me
             onMouseEnter={() => { if (it.sub) setSub({ label: it.label, items: it.sub }); }} onClick={() => act(it)}>
             <Ic name={(it.label === 'Export' ? 'export' : LOOK[it.label]?.icon ?? 'open') as Parameters<typeof Ic>[0]['name']} size={17} />
             <span className="menu-label">{tr(LOOK[it.label]?.text ?? it.label)}</span>
-            <span className="menu-kbd">{it.sub ? '›' : it.shortcut ?? ''}</span>
+            <span className="menu-kbd">{it.sub ? '›' : keyText(it.shortcut ?? '')}</span>
           </button>
         ))}
       </nav>

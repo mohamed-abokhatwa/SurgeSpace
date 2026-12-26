@@ -106,7 +106,7 @@ export function skeletonise(net0: Network, o: SkeletonOptions = {}): SkeletonRes
       }
     }
   }
-  return { net: { ...net0, nodes, pipes, name: `${net0.name} (skeleton)` }, removedNodes, removedPipes, changes };
+  return { net: { ...net0, nodes, pipes }, removedNodes, removedPipes, changes };
 }
 
 function flip(p: Pipe): Pipe {

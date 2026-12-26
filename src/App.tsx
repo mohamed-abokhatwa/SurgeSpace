@@ -10,6 +10,8 @@ import { allEvents, defaultSettings, type Network, type Backdrop } from './engin
 import { call, replaceRun, callParallel, cancelAll, runStudy, verifyRun } from './ui/client';
 import { TrustCard, TrustChip } from './ui/Trust';
 import { Logo } from './ui/Logo';
+import { fileName, isDesktop, openedFiles, openProjectFile, saveFile } from './app/desktop';
+import { keyText } from './app/keys';
 import { trustNow, type Trust } from './verify/trust';
 import { openReceipt, receiptFromNotes } from './app/receipt';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
@@ -222,7 +224,7 @@ export default function App() {
   const allowed = (ok: boolean, reason: string) => { if (!ok) setLicReason(reason); return ok; };
 
   const [checks, setChecks] = useState<Check[]>([]);
-  const [unc, setUnc] = useState<UncertaintyOut | null>(null);
+  const [unc, setUnc] = useState<(UncertaintyOut & { checks?: Check[] }) | null>(null);
   const [airRun, setAirRun] = useState<AirRunState | null>(null);
   const [sizing, setSizing] = useState<VesselSizing | null>(null);
   const [airSugg, setAirSugg] = useState<AirValveSuggestion[] | null>(null);
@@ -230,6 +232,7 @@ export default function App() {
   const [frameRaw, setFramePos] = useState(0), framePos = result && !(frameRaw <= result.times.length - 1) ? 0 : frameRaw; // a new result may be shorter than the one before
   const [flowDashes, setFlowDashes] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [byHand, setByHand] = useState<'vessel' | 'air' | null>(null);
   const [scRows, setScRows] = useState<ScenarioRows>({}), [routing, setRouting] = useState<string[] | null>(null); // results of the scenarios; the route being picked on the drawing
   const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
   const [wholeRun, setWholeRun] = useState(false);
@@ -373,9 +376,10 @@ export default function App() {
       setGraphs((g) => {
         const valid = g.filter((it) => it.ref.type !== 'node' || out.result.nodeHead[it.ref.id]);
         if (valid.length) return valid;
-        const pick = [n.pumps[0]?.to, n.nodes.find((x) => x.airValve)?.id, n.valves[0]?.from].filter((x): x is string => !!x && !!out.result.nodeHead[x]);
+        const hit = [n.event, ...(n.extraEvents ?? [])].flatMap((e) => e.targets), pu = n.pumps.find((x) => hit.includes(x.id)) ?? n.pumps[0], va = n.valves.find((x) => hit.includes(x.id)) ?? n.valves[0];
+        const pick = [hit.includes(va?.id) ? va.from : pu?.to, n.nodes.find((x) => x.airValve || x.vessel)?.id, pu ? undefined : va?.from].filter((x): x is string => !!x && !!out.result.nodeHead[x]);
         const ids = pick.length ? pick : n.nodes.filter((x) => x.kind === 'junction').slice(0, 2).map((x) => x.id);
-        return [...ids.map((id) => ({ ref: { type: 'node' as const, id }, v: 'p' })), ...(n.pumps.length ? [{ ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'q' }, { ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'spd' }] : n.valves.length ? [{ ref: { type: 'valve' as const, id: n.valves[0].id }, v: 'q' }] : [])];
+        return [...new Set(ids)].map((id): GraphItem => ({ ref: { type: 'node', id }, v: 'p' })).concat(va && (hit.includes(va.id) || !pu) ? [{ ref: { type: 'valve', id: va.id }, v: 'q' }, { ref: { type: 'valve', id: va.id }, v: 'open' }] : pu ? [{ ref: { type: 'pump', id: pu.id }, v: 'q' }, { ref: { type: 'pump', id: pu.id }, v: 'spd' }] : []);
       });
       const say = out.result.warnings.filter((w) => !/^Run lengthened/.test(w)); // how long the run was made stands in the run log
       if (say.length && !strict && !homeRef.current) setToast(say.slice(0, 6));
@@ -432,7 +436,7 @@ export default function App() {
     setHome(false);
     if (!example) void addRecent(n, how);
     past.current = []; future.current = [];
-    netRef.current = n;
+    netRef.current = n; file.current = null;
     setNetRaw(n);
     setStale(true); setResult(null); setChecks([]); setUnc(null); setSizing(null); setAirSugg(null); setSelected([]); setGraphs([]);
     lastRun.current = null;
@@ -498,7 +502,7 @@ export default function App() {
     setBusy('Uncertainty runs…');
     try {
       const out = await call<{ uncertainty: UncertaintyOut; checks: Check[] }>({ type: 'uncertainty', net }, (m) => setBusy(m));
-      setUnc(out.uncertainty); setChecks(out.checks); openTab('uncertainty');
+      setUnc({ ...out.uncertainty, checks: out.checks }); openTab('uncertainty'); // the checks of the run itself stay as they are
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   /** The same operation with the air that came in moving along the pipes. */
@@ -574,7 +578,7 @@ export default function App() {
 
   const doEPS = async (n: Network = netRef.current): Promise<EPSResult | undefined> => {
     if (!n.nodes.some((x) => x.kind === 'reservoir')) { setToast(['The model needs a reservoir or tank.']); return; }
-    setBusy('Extended period…');
+    setBusy(tr('Daily operation…'));
     try {
       const out = await call<{ eps: EPSResult }>({ type: 'eps', net: n }, (m) => setBusy(m));
       setEpsRes({ r: out.eps, net: n }); setEpsK(0); openTab('eps');
@@ -628,17 +632,32 @@ export default function App() {
   const colorBy = epsCol ?? colorByBase;
 
   // ── file actions ──
-  const saveProject = () => { void addRecent(netRef.current, 'saved'); download(`${safeName(net.name)}.surge.json`, projectJson({ ...net, copilot: copilotRef.current, cases: net.cases ? syncActive(net) : undefined }), 'application/json'); };
+  const file = useRef<string | null>(null); // where the project is kept on this computer (desktop app)
+  const projectText = () => projectJson({ ...netRef.current, copilot: copilotRef.current, cases: netRef.current.cases ? syncActive(netRef.current) : undefined });
+  const saveProject = (as = false) => {
+    void addRecent(netRef.current, 'saved'); const name = `${safeName(netRef.current.name)}.surge.json`;
+    if (!isDesktop()) { download(name, projectText(), 'application/json'); return; }
+    void saveFile(name, projectText(), as ? undefined : file.current ?? undefined).then((p) => { if (p) { file.current = p; setToast([`${tr('Saved')}: ${fileName(p)}`]); } }, (e) => setToast([`${tr('The file could not be saved')}: ${e instanceof Error ? e.message : String(e)}`]));
+  };
+  const openText = (t: string, path?: string) => {
+    let raw: unknown;
+    try { raw = JSON.parse(t); } catch { setToast(['That file is not a SurgeSpace project (it is not JSON).']); return; }
+    try { load(upgradeProject(raw)); file.current = path ?? null; } catch (e) { setToast([(e as Error).message]); }
+  };
   const openProject = () => {
+    if (isDesktop()) { void openProjectFile().then((f) => { if (f) openText(f.text, f.path); }, (e) => setToast([`${tr('The file could not be opened')}: ${String(e)}`])); return; }
     const i = document.createElement('input');
     i.type = 'file'; i.accept = '.json';
-    i.onchange = () => i.files?.[0]?.text().then((t) => {
-      let raw: unknown;
-      try { raw = JSON.parse(t); } catch { setToast(['That file is not a SurgeSpace project (it is not JSON).']); return; }
-      try { load(upgradeProject(raw)); } catch (e) { setToast([(e as Error).message]); }
-    });
+    i.onchange = () => i.files?.[0]?.text().then((t) => openText(t));
     i.click();
   };
+  // a project opened from Finder or Explorer
+  const openTextRef = useRef(openText); openTextRef.current = openText;
+  useEffect(() => {
+    if (!isDesktop()) return;
+    const f = () => void openedFiles().then((l) => { const x = l.at(-1); if (x) openTextRef.current(x.text, x.path); }, () => {});
+    f(); window.addEventListener('surgespace:open', f); return () => window.removeEventListener('surgespace:open', f);
+  }, []);
   /** Set the operation chosen in the question before the run, then run. */
   const runWith = (event: Network['event']) => { setDialog(null); setNet((n) => ({ ...n, event }), 'Operation'); void run(netRef.current, false, true); };
   const newProject = () => { load(blankModel()); setStage('build'); setDock('min'); };
@@ -669,9 +688,8 @@ export default function App() {
     rec.stop(); await done;
     setRecording(false); setSpeed(oldSpeed);
     const blob = new Blob(parts, { type: mime.split(';')[0] });
-    const a2 = document.createElement('a'); a2.href = URL.createObjectURL(blob); a2.download = `${safeName(netRef.current.name)}-surge.${mime.includes('mp4') ? 'mp4' : 'webm'}`; a2.click();
-    setTimeout(() => URL.revokeObjectURL(a2.href), 5000);
-    setToast([`Surge animation saved (${(blob.size / 1e6).toFixed(1)} MB). A film of about 20 s from the drawing, with the surge colours and flow.`]);
+    download(`${safeName(netRef.current.name)}-surge.${mime.includes('mp4') ? 'mp4' : 'webm'}`, blob);
+    if (!isDesktop()) setToast([`Surge animation saved (${(blob.size / 1e6).toFixed(1)} MB). A film of about 20 s from the drawing, with the surge colours and flow.`]);
   };
   const epsTankFill = useMemo(() => {
     if (!epsRes || epsColour === 'none') return undefined;
@@ -679,14 +697,16 @@ export default function App() {
     return (id: string) => { const n = net.nodes.find((x) => x.id === id); const lv = r.level[id]; return n?.storage && lv ? (lv[k] - n.storage.minLevel) / Math.max(n.storage.maxLevel - n.storage.minLevel, 1e-6) : null; };
   }, [epsRes, epsK, epsColour, net]);
   const openBuilt = (n: Network, notes: string[], go: boolean, vessel: boolean, label: string) => void (async () => {
-        setProject(n, label);
+        setProject(n, label); file.current = null;
+        // the results on the screen belong to another model
+        cancelAll(); setResult(null); setChecks([]); setUnc(null); setSizing(null); setAirSugg(null); setGraphs([]); setSelected([]); setPin(null); setPlaying(false);
         setHome(false); void addRecent(n, 'built');
         setRoute(defaultRoute(n)); setFitKey((k) => k + 1); setMode('plain'); setTool('select');
         setToast([`${label === 'New model wizard' ? 'Model built by the wizard' : label === 'Autopilot' ? 'The Autopilot study, with every case' : 'Model built from the documents'} (Undo removes it):`, ...notes]);
         if (!go) return;
         await run(n);
         if (n.pumps.length && n.nodes.some((x) => x.id === 'PS-D') && lic.features.protectionSizing && vessel) {
-          openTab('protection');
+          openTab('protection'); setByHand('vessel');
           setBusy('Sizing air vessel…');
           try { const o = await call<{ sizing: VesselSizing }>({ type: 'sizeVessel', net: n, node: 'PS-D' }, (m) => setBusy(`Sizing air vessel · ${m}`)); setSizing(o.sizing); } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
         }
@@ -771,7 +791,7 @@ export default function App() {
       const t = e.target as HTMLElement;
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject(); return; }
+      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject(e.shiftKey); return; }
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); openProject(); return; }
       if ((mod && e.key === 'Enter') || e.key === 'F5') { e.preventDefault(); run(undefined, false, true); return; }
       if (typing || dialog) return;
@@ -834,7 +854,7 @@ export default function App() {
   // ── menus ──
   const exItems: MenuItem[] = EXAMPLES.map((ex) => { const n = ex.make(); return { label: n.name, hint: n.description, action: () => load(n, [], true) }; });
   const toolItem = (k: ElementKind): MenuItem => ({ label: EL[k].name, shortcut: EL[k].key, checked: tool === k, action: () => pickTool(k) });
-  const valueLabels: [ValueLabel, string][] = [['none', 'None'], ['elevation', 'Elevation'], ['demand', 'Demand'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Maximum pressure'], ['minPressure', 'Minimum pressure'], ['diameter', 'Pipe diameter'], ['length', 'Pipe length'], ['flow', 'Steady flow'], ['velocity', 'Steady velocity']];
+  const valueLabels: [ValueLabel, string][] = [['none', 'None'], ['elevation', 'Elevation'], ['demand', 'Demand'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Highest pressure'], ['minPressure', 'Lowest pressure'], ['diameter', 'Pipe diameter'], ['length', 'Pipe length'], ['flow', 'Steady flow'], ['velocity', 'Steady velocity']];
   const colorBys: [ColorBy, string][] = [['none', 'None'], ['diameter', 'Diameter'], ['material', 'Material'], ['class', 'Pressure class'], ['wavespeed', 'Wave speed'], ['elevation', 'Elevation'], ['velocity', 'Steady velocity']];
   const menus: Menu[] = [
     { label: 'File', onOpen: () => setBackstage(true), items: [
@@ -847,7 +867,8 @@ export default function App() {
       { label: 'Open example', sub: exItems },
       { label: 'Recover autosaved model', action: recover },
       'sep',
-      { label: 'Save project', shortcut: 'Ctrl+S', action: saveProject },
+      { label: 'Save project', shortcut: 'Ctrl+S', action: () => saveProject() },
+      ...(isDesktop() ? [{ label: 'Save project as…', shortcut: 'Ctrl+Shift+S', action: () => saveProject(true) }] : []),
       'sep',
       { label: 'Import (EPANET, spreadsheet, long section, DXF)…', action: () => setDialog('import') },
       { label: 'Import receipt…', action: () => setDialog('receipt'), disabled: !net.receipt },
@@ -859,7 +880,7 @@ export default function App() {
       { label: 'Export envelopes .csv', action: exportEnv, disabled: !result },
       { label: 'Export surge animation (video)', action: () => void recordVideo(), disabled: !result || recording },
       { label: 'Export drawing to scale (SVG)', sub: (['A3', 'A1'] as const).map((sh) => ({ label: `${sh} sheet`, action: async () => { const { plotSVG } = await import('./app/plot'); const p = plotSVG(net, result, { sheet: sh }); download(`${safeName(net.name)}-${sh}-1to${p.scale}.svg`, p.svg, 'image/svg+xml'); setToast([`Drawing at 1:${p.scale} on ${sh}. Print at 100 % (actual size) to keep the scale.`]); } })) },
-      { label: 'Export results workbook (Excel .xlsx)', action: async () => { if (!allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')) return; const [{ xlsx }, { resultsBook }] = await Promise.all([import('./app/xlsx'), import('./app/resultsBook')]); const bytes = xlsx(resultsBook(net, result, checks, epsRes?.r ?? null)); const blob = new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${safeName(net.name)}-results.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } },
+      { label: 'Export results workbook (Excel .xlsx)', action: async () => { if (!allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')) return; const [{ xlsx }, { resultsBook }] = await Promise.all([import('./app/xlsx'), import('./app/resultsBook')]); const bytes = xlsx(resultsBook(net, result, checks, epsRes?.r ?? null)); download(`${safeName(net.name)}-results.xlsx`, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); } },
       'sep',
       { label: 'Project details…', action: () => setDialog('project') },
       { label: 'Detailed report…', action: openReport, disabled: !result },
@@ -886,7 +907,7 @@ export default function App() {
       { label: 'Classic drawing style', checked: !viewOpts.fresh, action: () => setViewOpts((v) => { writeLS('surgespace.look', v.fresh ? 'classic' : 'new'); return { ...v, fresh: !v.fresh }; }) },
       { label: 'North arrow', checked: viewOpts.north, action: () => setViewOpts((v) => ({ ...v, north: !v.north })) },
       { label: 'Value labels', sub: valueLabels.map(([k, l]) => ({ label: l, checked: viewOpts.values === k, action: () => setViewOpts((v) => ({ ...v, values: k })) })) },
-      { label: 'Contours', sub: ([['none', 'None'], ['elevation', 'Ground elevation'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Maximum pressure'], ['minPressure', 'Minimum pressure'], ['maxHead', 'Maximum head']] as [ContourBy, string][]).map(([k, l]) => ({ label: l, checked: (viewOpts.contour ?? 'none') === k, disabled: k !== 'none' && k !== 'elevation' && !result, action: () => setViewOpts((v) => ({ ...v, contour: k })) })) },
+      { label: 'Contours', sub: ([['none', 'None'], ['elevation', 'Ground elevation'], ['steadyPressure', 'Steady pressure'], ['maxPressure', 'Highest pressure'], ['minPressure', 'Lowest pressure'], ['maxHead', 'Highest head']] as [ContourBy, string][]).map(([k, l]) => ({ label: l, checked: (viewOpts.contour ?? 'none') === k, disabled: k !== 'none' && k !== 'elevation' && !result, action: () => setViewOpts((v) => ({ ...v, contour: k })) })) },
       { label: 'Colour pipes by', sub: colorBys.map(([k, l]) => ({ label: l, checked: viewOpts.colorBy === k, action: () => { setViewOpts((v) => ({ ...v, colorBy: k })); setMode('plain'); } })) },
       'sep',
       { label: 'Model Explorer panel', checked: showLeft, action: () => setShowLeft((v) => !v) },
@@ -916,30 +937,40 @@ export default function App() {
       { label: 'Run Setup…', action: () => setDialog('setup') },
       { label: 'Run surge', shortcut: 'F5', action: () => run(undefined, false, true), disabled: !!busy },
       'sep',
-      { label: 'Uncertainty (worst case)', action: doUncertainty, disabled: !!busy },
-      { label: 'Extended period (daily operation, water quality)…', action: () => { openTab('eps'); } },
-      { label: 'Run extended period', action: () => void doEPS(), disabled: !!busy },
+      { label: 'Surge events…', action: () => openTab('events') },
+      { label: 'Scenarios…', action: openScenarios },
       { label: 'Surge engine', sub: [
         { label: 'Wave (method of characteristics) — fast events', checked: (net.settings.engine ?? 'wave') === 'wave', action: () => setNet((n) => ({ ...n, settings: { ...n.settings, engine: 'wave' } }), 'Engine') },
         { label: 'Rigid column — slow events, mass oscillation', checked: net.settings.engine === 'rigid', action: () => setNet((n) => ({ ...n, settings: { ...n.settings, engine: 'rigid' } }), 'Engine') },
       ] },
-      { label: 'Optimise protection (genetic algorithm)', action: () => void doOptimise(), disabled: !!busy },
-      { label: 'Optimise protection and pipe classes', action: () => void doOptimise('class'), disabled: !!busy },
-      { label: 'Optimise protection and pipe diameters', action: () => void doOptimise('diameter'), disabled: !!busy },
-      { label: 'Skeletonise model (new scenario)', action: doSkeleton },
-      { label: 'Live data and field data…', action: () => { openTab('live'); } },
-      { label: 'Size protection (vessel, air valves)…', action: () => { openTab('protection'); } },
-      { label: 'Run the scenarios and compare…', action: openScenarios },
+      'sep',
+      { label: 'Compare protection options…', action: () => openTab('protection') },
+      { label: 'Size an air vessel…', action: () => { openTab('protection'); setByHand('vessel'); } },
+      { label: 'Plan the air valves…', action: () => { openTab('protection'); setByHand('air'); } },
+      { label: 'Least-cost design', sub: [
+        { label: 'Protection devices', action: () => void doOptimise(), disabled: !!busy },
+        { label: 'Protection and pipe classes', action: () => void doOptimise('class'), disabled: !!busy },
+        { label: 'Protection and pipe diameters', action: () => void doOptimise('diameter'), disabled: !!busy },
+      ] },
+      { label: 'What if…', action: () => openTab('whatif') },
+      { label: 'Uncertainty…', action: () => openTab('uncertainty') },
+      'sep',
+      { label: 'Daily operation…', action: () => { openTab('eps'); } },
+      { label: 'Run the day', action: () => void doEPS(), disabled: !!busy },
+      { label: 'Fill and drain…', action: () => openTab('filling') },
+      { label: 'Live data…', action: () => { openTab('live'); } },
+      'sep',
+      { label: 'Simplify the network (new scenario)', action: doSkeleton },
     ] },
     { label: 'Results', items: [
-      { label: 'Design view (no results)', checked: mode === 'plain', action: () => setMode('plain') },
+      { label: 'Drawing without results', checked: mode === 'plain', action: () => setMode('plain') },
       { label: 'Surge animation', checked: mode === 'surge', action: () => setMode('surge'), disabled: !result },
       { label: 'Pressure animation', checked: mode === 'pressure', action: () => setMode('pressure'), disabled: !result },
-      { label: 'Maximum pressure', checked: mode === 'max', action: () => setMode('max'), disabled: !result },
-      { label: 'Minimum pressure', checked: mode === 'min', action: () => setMode('min'), disabled: !result },
+      { label: 'Highest pressure', checked: mode === 'max', action: () => setMode('max'), disabled: !result },
+      { label: 'Lowest pressure', checked: mode === 'min', action: () => setMode('min'), disabled: !result },
       { label: 'Steady pressure', checked: mode === 'steady', action: () => setMode('steady'), disabled: !result },
       'sep',
-      ...([['profile', 'Long-section profile'], ['graphs', 'Graphs'], ['checks', 'Design checks'], ['tables', 'Result tables'], ['log', 'Run log']] as [BottomTab, string][]).map(([k, l]) => ({ label: l, action: () => { openTab(k); } })),
+      ...([['profile', 'Long section'], ['graphs', 'Time histories'], ['checks', 'Checks'], ['forces', 'Pipe forces'], ['tables', 'Tables'], ['log', 'Run log']] as [BottomTab, string][]).map(([k, l]) => ({ label: l, action: () => { openTab(k); } })),
       'sep',
       { label: 'Detailed report…', action: openReport, disabled: !result },
     ] },
@@ -1078,12 +1109,12 @@ export default function App() {
   const centerRef = useRef<HTMLElement>(null);
   const transport = !!result && stage !== 'build' && net.pipes.length > 0 && !(dock === 'max' && bottom !== 'profile' && bottom !== 'graphs' && bottom !== 'forces') && bottom !== 'filling';
   // comparing designs and reading the report need the width: the side panes step back unless something is selected
-  const wide = (stage === 'protect' && (bottom === 'protection' || bottom === 'whatif')) || (stage === 'operate' && bottom === 'filling') || stage === 'report';
+  const wide = (stage === 'protect' && ['protection', 'whatif', 'uncertainty', 'checks'].includes(bottom)) || (stage === 'operate' && bottom === 'filling') || stage === 'report';
   const leftOn = showLeft && !wide, rightOn = showRight && !(wide && !selected.length && right === 'props');
   // charts get most of the height once there are results; while drawing, the drawing does
   const splitNow = stage === 'build' ? Math.min(split, 0.46) : split;
   const keepSplit = (v: number) => { const c = Math.max(0.2, Math.min(0.8, v)); setSplit(c); writeLS('surgespace.split', c.toFixed(3)); };
-  const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null;
+  const histAt: PipePoint | null = pin && net.pipes.some((p) => p.id === pin.pipe) ? pin : kpi?.minPipe && !(kpi.minStill && kpi.maxPipe) ? { pipe: kpi.minPipe, s: kpi.minS } : kpi?.maxPipe ? { pipe: kpi.maxPipe, s: kpi.maxS } : null;
   const assumed = useMemo(() => countAssumed(net), [net]);
   const openSection = (paste: boolean) => { setDialog(null); setStage('build'); setBottom('section'); setDock((d) => (d === 'min' ? 'normal' : d)); setPasteLevels(paste); };
   // every check passes, but a longer or finer run could still change that: say so instead of a green light
@@ -1116,6 +1147,19 @@ export default function App() {
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
   const bodyCols = `${leftOn ? '288px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
+  /** The route of the long section: beside the chart it belongs to. */
+  const routeBar = (
+                <div className="route-set">
+                  <ProfilePicker net={net} edit={annotate} route={routePath} picked={selected.filter((x) => x.type !== 'node').map((x) => x.id)} onOpen={openPath}
+                    label={several && bottom === 'profile' ? `${ticked.length} ${tr('profiles')}` : `${routePath[0] ?? '…'} → ${routePath[routePath.length - 1] ?? '…'}`}
+                    head={(close) => <>
+                      <b className="pp-cap">{tr('Route of the long section')}</b>
+                      <div className="pp-ends"><select className="cell boxed" value={route[0]} aria-label={tr('Route from')} onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select><span>→</span><select className="cell boxed" value={route[1]} aria-label={tr('Route to')} onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select></div>
+                      <button className="btn small pp-pick" onClick={() => { close(); startRouting(); }}><Ic name="target" size={14} />{tr('Pick the route on the drawing')}</button></>}
+                    foot={caseRes.length > 1 && <><b className="pp-cap">{tr('Lay over it')}</b>{caseRes.filter((c) => c.id !== net.activeCase).map((c) => <label key={c.id} className="pp-over"><input type="checkbox" checked={overlayIds.includes(c.id)} onChange={() => setOverlayIds((x) => (x.includes(c.id) ? x.filter((y) => y !== c.id) : [...x, c.id]))} />{c.name}</label>)}</>} />
+                  <button className={`btn small ${routing ? 'on' : ''}`} aria-pressed={!!routing} onClick={() => (routing ? stopRouting() : startRouting())} aria-label={tr('Pick route')} title={tr('Click the way of the long section on the drawing')}><Ic name="target" size={14} /><span>{tr('Pick route')}</span></button>
+                </div>
+  );
   return (
     <DipContext.Provider value={{ net, result: stale ? null : result, busy: !!busy, locked: !lic.features.protectionSizing, size: doSizeDip }}>
     <div className="app2">
@@ -1139,14 +1183,14 @@ export default function App() {
         right={
           <div className="tb-rest">
             <div className="tb-quick" role="toolbar" aria-label={tr('Quick access')}>
-              <button className="tb-icon" onClick={saveProject} title={`${tr('Save')} (Ctrl+S)`} aria-label={tr('Save')}><Ic name="save" size={16} /></button>
-              <button className="tb-icon" onClick={undo} disabled={!past.current.length} title={`${tr('Undo')} (Ctrl+Z)`} aria-label={tr('Undo')}><Ic name="undo" size={16} /></button>
-              <button className="tb-icon" onClick={redo} disabled={!future.current.length} title={`${tr('Redo')} (Ctrl+Y)`} aria-label={tr('Redo')}><Ic name="redo" size={16} /></button>
+              <button className="tb-icon" onClick={() => saveProject()} title={`${tr('Save')} (${keyText('Ctrl+S')})`} aria-label={tr('Save')}><Ic name="save" size={16} /></button>
+              <button className="tb-icon" onClick={undo} disabled={!past.current.length} title={`${tr('Undo')} (${keyText('Ctrl+Z')})`} aria-label={tr('Undo')}><Ic name="undo" size={16} /></button>
+              <button className="tb-icon" onClick={redo} disabled={!future.current.length} title={`${tr('Redo')} (${keyText('Ctrl+Y')})`} aria-label={tr('Redo')}><Ic name="redo" size={16} /></button>
             </div>
             <div className="tb-title" title={net.name}><b>{net.name || tr('Untitled model')}</b>{activeCase && <select className="tb-case" value={activeCase.id} aria-label={tr('Scenario')} title={tr('The scenario on the drawing')} onChange={(e) => { if (e.target.value === '#') openScenarios(); else setProject(switchCase(net, e.target.value), 'Switch scenario'); }}>{net.cases!.map((c) => <option key={c.id} value={c.id} className="no-tr">{c.name}</option>)}<option value="#">{tr('Manage scenarios…')}</option></select>}{savedAt && <span className="tb-saved">· {tr('saved')}</span>}</div>
             <div className="tb-right">
               <button className="tb-btn" onClick={startAutopilot} title={tr('Autopilot: the full surge study from your description and documents')}><Ic name="ai" size={15} /><span>{tr('Autopilot')}</span></button>
-              <button className="tb-icon" onClick={() => setPalette(true)} title={`${tr('Find a command')} (Ctrl+K)`} aria-label={tr('Find a command')}><Ic name="find" size={16} /></button>
+              <button className="tb-icon" onClick={() => setPalette(true)} title={`${tr('Find a command')} (${keyText('Ctrl+K')})`} aria-label={tr('Find a command')}><Ic name="find" size={16} /></button>
               <button className={`tb-icon ${showRight && right === 'ai' ? 'on' : ''}`} onClick={() => (showRight && right === 'ai' ? setRight('props') : openCopilot())} title={tr('AI copilot')} aria-label={tr('AI copilot')}><Ic name="chat" size={16} /></button>
               <button className={`plan-badge ${lic.plan}`} onClick={() => setLicReason(null)} title="Licence">{lic.checking ? '…' : planLabel(lic)}</button>
             </div>
@@ -1171,8 +1215,8 @@ export default function App() {
         <div className="ribbon-scroll">
         {stage === 'build' && <>
           <RG cap="Edit"><div className="rcol">
-            <RS icon="undo" label="Undo" onClick={undo} disabled={!past.current.length} title="Undo (Ctrl+Z)" />
-            <RS icon="redo" label="Redo" onClick={redo} disabled={!future.current.length} title="Redo (Ctrl+Y)" />
+            <RS icon="undo" label="Undo" onClick={undo} disabled={!past.current.length} title={`Undo (${keyText('Ctrl+Z')})`} />
+            <RS icon="redo" label="Redo" onClick={redo} disabled={!future.current.length} title={`Redo (${keyText('Ctrl+Y')})`} />
             <RS icon="delete" label="Delete" onClick={deleteSel} disabled={!selected.length} title="Delete selection (Del)" />
           </div></RG>
           <RG cap="Draw">
@@ -1252,8 +1296,8 @@ export default function App() {
         </>}
         {stage === 'protect' && <>
           <RG cap="Size">
-            <RB icon="sizing" label="Air vessel" on={bottom === 'protection'} onClick={() => openTab('protection')} title="Size an air vessel automatically" />
-            <RB el="airValve" label="Air valves" onClick={() => openTab('protection')} title="Plan and size air valves" />
+            <RB icon="sizing" label="Air vessel" onClick={() => { openTab('protection'); setByHand('vessel'); }} title="Size an air vessel automatically" />
+            <RB el="airValve" label="Air valves" onClick={() => { openTab('protection'); setByHand('air'); }} title="Plan and size air valves" />
           </RG>
           <RG cap="Optimise">
             <RibbonDrop icon={<Ic name="shield" size={20} />} label="Least cost" items={[
@@ -1277,7 +1321,7 @@ export default function App() {
           <RG cap="Share">
             <RibbonDrop icon={<Ic name="export" size={20} />} label="Export" items={exportItems} />
             <RB icon="export" label="Record video" onClick={() => void recordVideo()} disabled={!result || recording} />
-            <RB icon="save" label="Save project" onClick={saveProject} />
+            <RB icon="save" label="Save project" onClick={() => saveProject()} />
           </RG>
         </>}
         </div>
@@ -1365,8 +1409,6 @@ export default function App() {
               <button className={`btn small ${viewOpts.snap ? 'on' : ''}`} title="Snap to grid" aria-pressed={viewOpts.snap} onClick={() => setViewOpts((v) => ({ ...v, snap: !v.snap }))}><Ic name="magnet" size={16} /></button>
               <button className={`btn small ${viewOpts.ids ? 'on' : ''}`} title="Element IDs" aria-pressed={viewOpts.ids} onClick={() => setViewOpts((v) => ({ ...v, ids: !v.ids }))}><Ic name="labels" size={16} /></button>
             </div>
-            {runProg && <RunScreen net={act} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
-            {busy && !runProg && <div className="progress"><div className="card"><span className="spinner" />{busy}{(busy.includes('Sizing') || busy.includes('case') || busy.includes('Uncertainty')) && <button className="btn small" style={{ marginLeft: 10 }} onClick={() => { cancelAll(); setBusy(null); }}>Cancel</button>}</div></div>}
             {!net.nodes.length && !busy && (tool === 'select' || tool === 'pan') && (
               <div className="empty-canvas card">
                 <b>Start drawing</b>
@@ -1380,6 +1422,9 @@ export default function App() {
             )}
           </div>
 
+          {/* over the whole middle: seen whether the drawing or the charts have the room */}
+            {runProg && <RunScreen net={act} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
+            {busy && !runProg && <div className="progress"><div className="card"><span className="spinner" />{busy}{(busy.includes('Sizing') || busy.includes('case') || busy.includes('Uncertainty')) && <button className="btn small" style={{ marginLeft: 10 }} onClick={() => { cancelAll(); setBusy(null); }}>Cancel</button>}</div></div>}
           <div className="splitter" role="separator" aria-orientation="horizontal" aria-label={tr('Drag to resize the drawing and the charts')} title={tr('Drag to resize · double-click to reset')} tabIndex={0}
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}
             onPointerMove={(e) => { if (e.buttons !== 1 || !centerRef.current) return; const top = e.currentTarget.previousElementSibling!.getBoundingClientRect().top, bot = e.currentTarget.nextElementSibling!.getBoundingClientRect().bottom; keepSplit((bot - e.clientY) / Math.max(bot - top, 1)); }}
@@ -1400,18 +1445,6 @@ export default function App() {
               })}
               {bottom === 'log' && <button className="dtab on">{tr('Run log')}</button>}
               <div style={{ flex: 1 }} />
-              {(bottom === 'profile' || bottom === 'section' || bottom === 'filling') && dock !== 'min' && (
-                <div className="row small dock-route">
-                  <ProfilePicker net={net} edit={annotate} route={routePath} picked={selected.filter((x) => x.type !== 'node').map((x) => x.id)} onOpen={openPath}
-                    label={several && bottom === 'profile' ? `${ticked.length} ${tr('profiles')}` : `${routePath[0] ?? '…'} → ${routePath[routePath.length - 1] ?? '…'}`}
-                    head={(close) => <>
-                      <b className="pp-cap">{tr('Route of the long section')}</b>
-                      <div className="pp-ends"><select className="cell boxed" value={route[0]} aria-label={tr('Route from')} onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select><span>→</span><select className="cell boxed" value={route[1]} aria-label={tr('Route to')} onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select></div>
-                      <button className="btn small pp-pick" onClick={() => { close(); startRouting(); }}><Ic name="target" size={14} />{tr('Pick the route on the drawing')}</button></>}
-                    foot={caseRes.length > 1 && <><b className="pp-cap">{tr('Lay over it')}</b>{caseRes.filter((c) => c.id !== net.activeCase).map((c) => <label key={c.id} className="pp-over"><input type="checkbox" checked={overlayIds.includes(c.id)} onChange={() => setOverlayIds((x) => (x.includes(c.id) ? x.filter((y) => y !== c.id) : [...x, c.id]))} />{c.name}</label>)}</>} />
-                  <button className={`btn small ${routing ? 'on' : ''}`} aria-pressed={!!routing} onClick={() => (routing ? stopRouting() : startRouting())} aria-label={tr('Pick route')} title={tr('Click the way of the long section on the drawing')}><Ic name="target" size={14} /><span>{tr('Pick route')}</span></button>
-                </div>
-              )}
               <div className="layouts" role="group" aria-label={tr('Layout')}>
                 {([['min', 'Drawing only'], ['normal', 'Drawing and charts'], ['max', 'Charts only']] as const).map(([k, l]) => (
                   <button key={k} className={dock === k ? 'on' : ''} title={tr(l)} aria-label={tr(l)} aria-pressed={dock === k} onClick={() => setDock(k)}>
@@ -1422,16 +1455,16 @@ export default function App() {
             </div>
             {dock !== 'min' && (
               <div className={`dock-body ${bottom === 'section' || bottom === 'cases' || bottom === 'whatif' || bottom === 'filling' || (bottom === 'forces' && result) || (bottom === 'graphs' && result) || (bottom === 'report' && result) || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
-                {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
-                {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
+                {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} path={routePath} lead={routeBar} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
+                {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets key={stage === 'results' || stage === 'report' ? 'r' : 'd'} first={result && (stage === 'results' || stage === 'report') ? 'noderes' : 'pipes'} net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <Scenarios net={net} setProject={setProject} rows={scRows} setRows={setScRows} onResults={(r) => { setCaseRes((old) => [...old.filter((o) => !r.some((x) => x.id === o.id)), ...r]); if (r.length > 1) setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} onOpenRun={() => { setDock('normal'); void run(undefined, false, true); }} />}
                 {bottom === 'events' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense></div>}
-                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={act} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
+                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={act} result={result} trust={trust} unc={unc} checks={checks} route={routePath} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
-                {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={route} /></Suspense>}
+                {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={routePath} lead={routeBar} /></Suspense>}
                 {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={act} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={act} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
-                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New scenario'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a scenario. Open it under Operate, Scenarios.')}`]); }}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView hand={byHand} setHand={setByHand} net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New scenario'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a scenario. Open it under Operate, Scenarios.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
@@ -1440,30 +1473,36 @@ export default function App() {
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
                         <Fill>{(h, w) => {
-                          if (several && profView === 'section') return <ProfileSet net={act} result={result} profiles={ticked} framePos={framePos} live={live} height={h} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} onOpen={openPath} />;
+                          if (several && profView === 'section') return <ProfileSet lead={routeBar} net={act} result={result} profiles={ticked} framePos={framePos} live={live} height={h} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} onOpen={openPath} />;
                           const side = w > 700 && !!histAt;
                           const main = profView === 'section'
-                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={act} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
-                            : <PressureMap net={act} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
+                            ? <ProfileView lead={routeBar} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={act} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
+                            : <PressureMap net={act} result={result} path={routePath} lead={routeBar} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
                           return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><PointPicker net={act} path={routePath} at={histAt} low={kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null} high={kpi?.maxPipe ? { pipe: kpi.maxPipe, s: kpi.maxS } : null} onPin={setPin} picking={!!aim} onPick={pickPoint} /><PointHistory net={act} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 32} /></div></div> : main;
                         }}</Fill>
                       </div>
                     )}
                     {bottom === 'graphs' && <GraphsView net={act} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} tEnd={result.times[fEnd]} building={playing} others={otherRuns} off={runsOff} setOff={setRunsOff} onKeep={keepRun} kept={!!keptRun} />}
-                    {bottom === 'checks' && !stale && <TrustCard trust={trust} busy={verifying} net={act} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
-                    {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={act} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
+                    {bottom === 'checks' && <div className="checks-2"><div>
+                    {<Suspense fallback={LOADING}><ChecksPanel net={act} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
+                    </div><div>
+                    {!stale && <TrustCard trust={trust} busy={verifying} net={act} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
+                    </div></div>}
                     {bottom === 'uncertainty' && (
-                      <div>
-                        <p className="small muted" style={{ marginTop: 0 }}>Inputs are never exact. SurgeSpace re-runs the case with wave speed ±10 %, valve stroke ±20 % or pump inertia ±15 %, and, when the water column separates, at half the time step, with quasi-steady friction and with less free gas (the collapse peaks depend on these modelling choices), then reports the worst case and the range. The profile and drawing show the worst-case envelope once this has run.</p>
-                        <button className="btn primary" disabled={!!busy} onClick={doUncertainty}>Run uncertainty analysis</button>
+                      <div className={unc ? '' : 'pv-start'}><div>
+                        <h3 style={{ marginTop: 0 }}>{tr('How sure are the results?')}</h3>
+                        <p>{tr('Inputs are never exact. SurgeSpace runs the case again with each uncertain input at its limits and reports the worst case and the range. The long section and the drawing then show the worst case.')}</p>
+                        <ul className="pv-kinds"><li>{tr('Wave speed ±10 %')}</li><li>{tr('Valve stroke ±20 %')}</li><li>{tr('Pump inertia ±15 %')}</li><li>{tr('Half the time step, friction and free gas, where vapour forms')}</li></ul>
+                        <button className="btn primary" disabled={!!busy} onClick={doUncertainty}>{tr(unc ? 'Run it again' : 'Run uncertainty analysis')}</button></div>
                         {unc && (
                           <>
                             <div className="stats" style={{ marginTop: 10 }}>
-                              <div className="stat"><b>{fmtQ(unc.spread.maxHead[0], 'head', 1, units)} – {fmtQ(unc.spread.maxHead[1], 'head', 1, units)}</b><span>Maximum head range</span></div>
-                              <div className="stat"><b>{fmtQ(unc.spread.minPressure[0], 'pressureHead', 1, units)} – {fmtQ(unc.spread.minPressure[1], 'pressureHead', 1, units)}</b><span>Minimum pressure range</span></div>
+                              <div className="stat"><b>{fmtQ(unc.spread.maxHead[0], 'head', 1, units)} – {fmtQ(unc.spread.maxHead[1], 'head', 1, units)}</b><span>{tr('Highest head, from the best to the worst')}</span></div>
+                              <div className="stat"><b>{fmtQ(unc.spread.minPressure[0], 'pressureHead', 1, units)} – {fmtQ(unc.spread.minPressure[1], 'pressureHead', 1, units)}</b><span>{tr('Lowest pressure, from the worst to the best')}</span></div>
                             </div>
+                            {(() => { const w = (unc.checks ?? []).filter((c) => c.level === 'fail'), more = w.filter((c) => !checks.some((q) => q.level === 'fail' && q.title === c.title)); return <p className={`wi-say ${w.length ? 'bad' : 'good'}`} style={{ margin: '12px 0' }}>{!w.length ? tr('Every check passes in the worst of these runs too.') : more.length ? <>{tr('Fails only in the worst of these runs')}: {more.map((c) => c.title).join('; ')}.</> : tr('The worst of these runs fails the same checks as the run itself, no more.')}</p>; })()}
                             <table className="grid" style={{ marginTop: 10 }}>
-                              <thead><tr><th>Run</th><th>Max head ({uLabel('head', units)})</th><th>Min pressure ({uLabel('pressureHead', units)})</th></tr></thead>
+                              <thead><tr><th>{tr('Run')}</th><th>{tr('Highest head')} ({uLabel('head', units)})</th><th>{tr('Lowest pressure')} ({uLabel('pressureHead', units)})</th></tr></thead>
                               <tbody>{unc.runs.map((r) => <tr key={r.label}><td>{r.label}</td><td className="mono">{toShow(r.maxHead, 'head', units).toFixed(2)}</td><td className="mono">{toShow(r.minPressure, 'pressureHead', units).toFixed(2)}</td></tr>)}</tbody>
                             </table>
                           </>
@@ -1528,7 +1567,7 @@ export default function App() {
       <footer className="statusbar">
         <span>{activeCase ? <>{tr('Scenario')}: <b className="no-tr">{activeCase.name}</b></> : <b>{net.name}</b>}</span>
         <span className="sep" />
-        <span>{net.nodes.length} {net.nodes.length === 1 ? 'node' : 'nodes'} · {net.pipes.length} {net.pipes.length === 1 ? 'pipe' : 'pipes'} · {net.pumps.length} {net.pumps.length === 1 ? 'pump' : 'pumps'} · {net.valves.length} {net.valves.length === 1 ? 'valve' : 'valves'}</span>
+        <span>{([[net.nodes, 'node', 'nodes'], [net.pipes, 'pipe', 'pipes'], [net.pumps, 'pump', 'pumps'], [net.valves, 'valve', 'valves']] as const).map(([l, a, b], k) => <span key={b} className="no-tr">{k ? ' · ' : ''}<bdi>{l.length} {tr(l.length === 1 ? a : b)}</bdi></span>)}</span>
         <span className="sep" />
         <span>{tool === 'select' ? 'Select' : tool === 'pan' ? 'Pan' : `Placing: ${EL[tool as ElementKind]?.name}`}</span>
         {selected.length > 0 && <><span className="sep" /><span>{selected.length} selected</span></>}
@@ -1539,7 +1578,7 @@ export default function App() {
         <button className="sb-btn" onClick={() => setUnits({ system: units.system === 'SI' ? 'US' : 'SI' })} title="Switch units">{units.system} · {units.flow} · {units.pressure}</button>
         <span className="sep" />
         {savedAt && <span className="muted saved-at" title="Every change is kept on this device; File → Recover autosaved model restores it">✓ {tr('Kept on this device')} {new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-        <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : open ? 'warn' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={open ?? tr('Run log')}>{busy ? 'Running…' : !result ? 'Not run' : stale ? 'Changed since run' : `● Run OK · ${fails ? `${fails} check${fails > 1 ? 's' : ''} to fix` : open ? tr('not proven yet') : 'all checks pass'}`}</button>
+        <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : open ? 'warn' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={open ?? tr('Run log')}>{busy ? tr('Running…') : !result ? tr('Not run') : stale ? tr('Changed since run') : `● ${tr('Run OK')} · ${fails ? `${fails} ${tr(fails > 1 ? 'checks to fix' : 'check to fix')}` : open ? tr('not proven yet') : tr('all checks pass')}`}</button>
         <button className="sb-btn" onClick={() => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')} title="Theme">{theme === 'auto' ? '◐' : theme === 'dark' ? '☾' : '☀'}</button>
       </footer>
 

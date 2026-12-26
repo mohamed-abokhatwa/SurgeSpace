@@ -4,7 +4,7 @@ import type { Network } from '../engine/types';
 import { routeSection } from './section';
 import { FRICTION, sameLoss } from './friction';
 
-export function fillLineOf(net: Network, a: string, b: string): FillLine | null {
+export function fillLineOf(net: Network, a: string | string[], b = ''): FillLine | null {
   const sec = routeSection(net, a, b); if (!sec || !(sec.L > 0)) return null;
   const nodes = new Map(net.nodes.map((n) => [n.id, n])), pipes = new Map(net.pipes.map((p) => [p.id, p]));
   const points: { ch: number; z: number }[] = [];

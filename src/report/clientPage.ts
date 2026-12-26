@@ -12,10 +12,10 @@ import { surgeEnd } from '../app/surgeEnd';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export function clientPage(net: Network, r: TransientResult, checks: Check[], o: { route: [string, string]; units: UnitPrefs }): string {
+export function clientPage(net: Network, r: TransientResult, checks: Check[], o: { route: string[]; units: UnitPrefs }): string {
   const q = (x: Parameters<typeof unitOf>[0]) => unitOf(x, o.units), L = q('length'), H = q('head'), P = q('pressureHead'), Q = q('flow');
   const k = resultKpis(net, r, checks), fails = checks.filter((c) => c.level === 'fail');
-  const rt = routeSamples(net, r, o.route[0], o.route[1]);
+  const rt = routeSamples(net, r, o.route);
   const cause = causeText(net, r, { head: (x) => `${(x * P.f).toFixed(1)} ${P.u}`, flow: (x) => `${(x * Q.f).toFixed(0)} ${Q.u}`, len: (x) => `${(x * L.f).toFixed(0)} ${L.u}` });
   // at most 180 places and 700 moments, heads in centimetres
   let data = 'null';

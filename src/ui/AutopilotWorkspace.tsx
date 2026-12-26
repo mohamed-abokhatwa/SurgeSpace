@@ -13,13 +13,13 @@ import { ClosingTable } from './ClosingTable';
 import { governingRun, type Rates } from '../app/autopilot/protect';
 import type { ScenarioResult } from '../app/autopilot/scenarios';
 import { autopilotProject } from '../app/autopilot/project';
-import { autopilotReport, toWordDoc } from '../report/autopilotReport';
+import { autopilotReport } from '../report/autopilotReport';
+import { ReportOut } from './ReportOut';
 import { buildReport } from '../report/report';
 import type { Check } from '../engine/analysis';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
 import { call, runStudy, verifyRun } from './client';
-import { download } from './util';
 import { Ic } from './Icons';
 import { RatesEditor } from './RatesEditor';
 import { tr } from '../app/i18n';
@@ -130,7 +130,7 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
       {busy && !questions && <div className="intake-busy"><span className="spinner" /><span className="ap-busy-text">{busy}</span>{running && <button className="btn small ghost" onClick={stop}>{tr('Stop')}</button>}</div>}
       {(err || S?.error) && <div className="intake-err" role="alert">{err ?? S?.error}<button className="btn small ghost" onClick={() => { setErr(null); if (S?.error) setS(null); }}>×</button></div>}
       <div className="intake-body">
-        {phase === 'setup' && <SetupView setup={setup} set={set} hasAI={hasAI} accounts={ai.accounts.length > 0} busy={!!busy} addFiles={addFiles} onOpenAccounts={onOpenAccounts} start={() => void start()} />}
+        {phase === 'setup' && <SetupView setup={setup} set={set} hasAI={hasAI} accounts={ai.accounts.length > 0} busy={!!busy} addFiles={addFiles} onOpenAccounts={onOpenAccounts} />}
         {phase === 'run' && S && <RunView S={S} questions={questions} onAnswer={(a) => answer.current?.(a)} />}
         {phase === 'judge' && S && (
           <div className="ap-judge">
@@ -147,6 +147,7 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
       <footer className="intake-foot">
         <span className="small muted">{setup.docs.length} {tr(setup.docs.length === 1 ? 'document' : 'documents')}{S ? ` · ${S.evidence.length} ${tr('facts')} · ${S.assumptions.length} ${tr(S.assumptions.length === 1 ? 'assumption' : 'assumptions')}` : ''}</span>
         <span style={{ flex: 1 }} />
+        {phase === 'setup' && <button className="btn primary" disabled={!(setup.narrative.trim().length > 20 || setup.docs.length > 0) || !!busy} onClick={() => void start()}><Ic name="run" /> {tr('Start the Autopilot')}</button>}
         {phase !== 'setup' && !running && <button className="btn" onClick={() => { setS(null); setQuestions(null); }}>{tr('Change the input and start again')}</button>}
         {phase === 'judge' && S?.study && <button className="btn primary" onClick={() => { const p = autopilotProject(S.built!.net, S.scenarios ?? [], S.study!, setup.name); onOpen(p, [S.study?.best ? `${tr('Recommended')}: ${S.study.best.name}` : tr('No option passed every case')]); }}>{tr('Open the recommended model')}</button>}
       </footer>
@@ -154,9 +155,9 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
   );
 }
 
-function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts, start }: {
+function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts }: {
   setup: AutopilotSetup; set: (p: Partial<AutopilotSetup>) => void; hasAI: boolean; accounts: boolean; busy: boolean;
-  addFiles: (f: FileList | File[]) => Promise<void>; onOpenAccounts: () => void; start: () => void;
+  addFiles: (f: FileList | File[]) => Promise<void>; onOpenAccounts: () => void;
 }) {
   const inp = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -165,7 +166,6 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
   // what each document gives without AI, shown beside its name
   const byRule = useMemo(() => new Map(setup.docs.map((d) => [d.id, ruleEvidence(d).summary])), [setup.docs]);
   const drawings = setup.docs.filter((d) => !byRule.get(d.id)).length;
-  const ready = setup.narrative.trim().length > 20 || setup.docs.length > 0;
   return (
     <div className="ap-setup">
       <div className="ap-intro">
@@ -212,10 +212,7 @@ function SetupView({ setup, set, hasAI, accounts, busy, addFiles, onOpenAccounts
         <summary><b>{tr('Unit rates for ranking the protection')}</b> <span className="small muted">{tr('indicative installed costs; set your own')} ({setup.rates.currency})</span></summary>
         <RatesEditor rates={setup.rates} setRates={(r) => set({ rates: r })} />
       </details>
-      <div className="ap-go">
-        <button className="btn primary big" disabled={!ready || busy} onClick={start}><Ic name="run" /> {tr('Start the Autopilot')}</button>
-        <span className="small muted">{tr('It stops only to ask what blocks the model. Every assumption is listed in the report.')}</span>
-      </div>
+      <p className="small muted">{tr('It stops only to ask what blocks the model. Every assumption is listed in the report.')}</p>
     </div>
   );
 }
@@ -351,9 +348,7 @@ function ReportView({ html, base }: { html: string; base: string }) {
   return (
     <div className="ap-report">
       <div className="row" style={{ gap: 8, marginBottom: 8 }}>
-        <button className="btn primary" onClick={() => frame.current?.contentWindow?.print()}>{tr('Print / Save as PDF')}</button>
-        <button className="btn" onClick={() => download(`${base}-surge-study.doc`, toWordDoc(html), 'application/msword')}>{tr('Download Word')}</button>
-        <button className="btn" onClick={() => download(`${base}-surge-study.html`, html, 'text/html')}>{tr('Download HTML')}</button>
+        <ReportOut html={html} base={`${base}-surge-study`} frame={frame} />
       </div>
       <iframe ref={frame} className="ap-frame" title={tr('Report')} srcDoc={html} />
     </div>

@@ -1,4 +1,5 @@
 // Guided wizard: a pumped rising main or a gravity main from a few questions, in four short steps.
+import { tr } from '../app/i18n';
 import { useMemo, useState } from 'react';
 import { PIPE_MATERIALS } from '../app/catalogues';
 import { buildFromWizard, wizardDutyHead, wizardWaveSpeed, type WizardSpec } from '../app/wizard';
@@ -45,7 +46,7 @@ export function WizardDialog({ onClose, onBuilt }: { onClose: () => void; onBuil
     <Modal title="New model wizard" onClose={onClose} wide icon={<Ic name="setup" />} footer={
       <div className="row" style={{ gap: 6, width: '100%' }}>
         <span className="muted small" style={{ flex: 1 }}>Step {step + 1} of {steps.length}: {steps[step]}</span>
-        <button className="btn" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</button>
+        {step > 0 && <button className="btn" onClick={() => setStep(step - 1)}>{tr('Back')}</button>}
         {step < steps.length - 1 ? <button className="btn primary" disabled={!ok[step]} onClick={() => setStep(step + 1)}>Next</button>
           : <button className="btn primary" disabled={busy || !ok.every(Boolean)} onClick={build}>{busy ? 'Building…' : 'Build the model'}</button>}
       </div>}>
@@ -93,7 +94,7 @@ export function WizardDialog({ onClose, onBuilt }: { onClose: () => void; onBuil
           <label className="field"><span>Duty pumps</span><input type="number" min={1} value={pumps} onChange={(e) => setPumps(Math.max(1, Math.round(num(e.target.value, pumps))))} /></label>
           <label className="field"><span>Speed <em className="unit">rpm</em></span><input type="number" value={rpm} onChange={(e) => setRpm(num(e.target.value, rpm))} /></label>
           <label className="field"><span>Event to analyse</span><select value={op} onChange={(e) => setOp(e.target.value as 'trip')}><option value="trip">Power failure: all pumps trip</option><option value="start">Pump start</option></select></label>
-          <label className="field"><span><input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} /> Then run it and size an air vessel</span></label>
+          <label className="wiz-tick"><input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} /> {tr('Then run it and size an air vessel')}</label>
           <p className="hint" style={{ gridColumn: '1 / -1' }}>Duty head per pump {wizardDutyHead(spec)} m (static lift, friction and 5 % margin); the pump curve and inertia are estimated from the duty and can be replaced with the manufacturer's data.</p>
         </div>
       )}

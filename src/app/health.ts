@@ -79,7 +79,7 @@ export function healthCheck(whole: Network): Issue[] {
     if (net.settings.friction === 'HW' && p.roughness < 40) out.push({ level: 'warn', title: `Pipe ${p.id}: C = ${p.roughness} looks like a roughness in mm`, ref: r, fix: { label: 'Use Darcy–Weisbach', apply: (m) => ({ ...m, settings: { ...m.settings, friction: 'DW' } }) } });
     if (p.diameter > 5) out.push({ level: 'warn', title: `Pipe ${p.id}: diameter ${p.diameter} m — entered in mm?`, ref: r, fix: { label: `Set ${p.diameter / 1000} m`, apply: mapPipe(p.id, (x) => ({ ...x, diameter: x.diameter / 1000 })) } });
     const Ld = pipeLengthFromDrawing(net, p);
-    if (Ld > 1 && (p.length / Ld > 5 || Ld / p.length > 5)) out.push({ level: 'info', title: `Pipe ${p.id}: length ${p.length.toFixed(0)} m differs a lot from the drawing (${Ld.toFixed(0)} m)`, detail: 'Fine for schematic drawings. Use Tools → Lengths from drawing if the drawing is to scale.', ref: r });
+    if (Ld > 1 && (p.length / Ld > 5 || Ld / p.length > 5)) out.push({ level: 'info', title: `Pipe ${p.id}: length differs a lot from the drawing`, detail: `${p.length.toFixed(0)} m entered, ${Ld.toFixed(0)} m drawn. Fine for schematic drawings. If the drawing is to scale: Model → Pipe lengths from drawing.`, ref: r });
   }
   if (net.settings.start === 'typed') { const k = typedStart(net); for (const x of k.problems) out.push({ level: 'error', title: 'The typed start cannot be used', detail: x }); for (const x of k.notes) out.push({ level: 'info', title: 'Typed start', detail: x }); }
   for (const p of net.pumps) {

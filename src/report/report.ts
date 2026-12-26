@@ -1,6 +1,7 @@
 // Detailed transient analysis report: a self-contained HTML document (tables and SVG charts, no external files)
 // that prints to A4 / PDF. Sections follow the usual surge study layout: title page, summary of findings,
 // model and method, input data, steady state, transient results, protection devices, checks, time histories.
+import { placeNames } from '../app/placeNames';
 import { runNet } from '../engine/active';
 import { dipRows } from '../engine/dipping';
 import { pipeForces, turbineSpeeds, type Check } from '../engine/results';
@@ -22,7 +23,8 @@ import { typedStart } from '../engine/typed';
 export interface ReportOptions {
   version: string;
   licensee?: string;
-  route?: [string, string];
+  /** The route on the screen: its ends, or every point it was picked through. */
+  route?: string[];
   /** Extra nodes to plot over time (the selected nodes in the app). */
   nodes?: string[];
   /** Display units (default SI: m, L/s, m head). */
@@ -33,6 +35,8 @@ export interface ReportOptions {
   include?: { inputs?: boolean; results?: boolean; histories?: boolean };
   /** What the second calculation and the program's own checks say about this run. */
   trust?: import('../verify/trust').Trust | null;
+  /** The runs with uncertain inputs, when they were made, and the design checks of the worst of them. */
+  unc?: { spread: { maxHead: [number, number]; minPressure: [number, number] }; runs: { label: string }[]; checks?: Check[] } | null;
   /** A day of operation of this model, for the section on tanks and electricity. */
   day?: import('../engine/eps').EPSResult | null;
   /** Only the title page and the summary, for the on-screen preview of the Free plan. */
@@ -80,27 +84,27 @@ export function svgChart(series: S[], o: { xLabel: string; yLabel: string; width
   const sy = (y: number) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
   const parts: string[] = [];
   const xs = niceStep(x1 - x0, 8), ys = niceStep(y1 - y0, 6);
-  for (let v = Math.ceil(x0 / xs) * xs; v <= x1 + 1e-9; v += xs) parts.push(`<line x1="${sx(v)}" x2="${sx(v)}" y1="${T}" y2="${H - B}" class="g"/><text x="${sx(v)}" y="${H - B + 14}" text-anchor="middle">${+v.toFixed(6)}</text>`);
-  for (let v = Math.ceil(y0 / ys) * ys; v <= y1 + 1e-9; v += ys) parts.push(`<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" class="g"/><text x="${L - 6}" y="${sy(v) + 3.5}" text-anchor="end">${+v.toFixed(6)}</text>`);
-  let free = -Infinity; // names that would overlap the one before are left out; the last is written to the left
-  for (const m of o.markers ?? []) { const x = sx(m.x), end = x > W - R - 34; parts.push(`<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" class="mk"/>${x > free || end ? `<text x="${end ? x - 2 : x + 2}" y="${T + 9}" class="mkt"${end ? ' text-anchor="end"' : ''}>${esc(m.label)}</text>` : ''}`); if (x > free) free = x + 10 + m.label.length * 5; }
+  for (let v = Math.ceil(x0 / xs) * xs; v <= x1 + 1e-9; v += xs) parts.push(`<line x1="${sx(v)}" x2="${sx(v)}" y1="${T}" y2="${H - B}" class="g" stroke="#e8edf4"/><text x="${sx(v)}" y="${H - B + 14}" text-anchor="middle">${+v.toFixed(6)}</text>`);
+  for (let v = Math.ceil(y0 / ys) * ys; v <= y1 + 1e-9; v += ys) parts.push(`<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" class="g" stroke="#e8edf4"/><text x="${L - 6}" y="${sy(v) + 3.5}" text-anchor="end">${+v.toFixed(6)}</text>`);
+  const names = placeNames((o.markers ?? []).map((m) => ({ x: sx(m.x), label: m.label })), L, W - R, 5); // names never lie on each other
+  (o.markers ?? []).forEach((m, i) => { const x = sx(m.x), at = names.get(i); parts.push(`<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" class="mk" stroke="#c3cddb" stroke-dasharray="2 3"/>${at ? `<text x="${at === 'end' ? x - 2 : x + 2}" y="${T + 9}" class="mkt" font-size="8" fill="#5b6880"${at === 'end' ? ' text-anchor="end"' : ''}>${esc(m.label)}</text>` : ''}`); });
   for (const s of data) {
     let d = '';
     for (let k = 0; k < s.x.length; k++) if (Number.isFinite(s.y[k])) d += `${d ? 'L' : 'M'}${sx(s.x[k]).toFixed(1)},${sy(s.y[k]).toFixed(1)}`;
     parts.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 1.4}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`);
   }
-  parts.push(`<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" class="frame"/>`);
-  parts.push(`<text x="${(L + W - R) / 2}" y="${H - B + 30}" text-anchor="middle" class="ax">${esc(o.xLabel)}</text>`);
-  parts.push(`<text transform="translate(14 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" class="ax">${esc(o.yLabel)}</text>`);
+  parts.push(`<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" class="frame" fill="none" stroke="#b4c0d0"/>`);
+  parts.push(`<text x="${(L + W - R) / 2}" y="${H - B + 30}" text-anchor="middle" class="ax" font-size="10" fill="#1c1917">${esc(o.xLabel)}</text>`);
+  parts.push(`<text transform="translate(14 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" class="ax" font-size="10" fill="#1c1917">${esc(o.yLabel)}</text>`);
   // legend
-  let lx = L;
+  let lx = L, ly = 0;
   for (const s of data) {
-    const w = 26 + s.name.length * 5.6;
-    if (lx + w > W - R) break;
-    parts.push(`<line x1="${lx}" x2="${lx + 18}" y1="${H - 9}" y2="${H - 9}" stroke="${s.color}" stroke-width="2"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/><text x="${lx + 22}" y="${H - 5}">${esc(s.name)}</text>`);
+    const w = 30 + s.name.length * 5;
+    if (lx > L && lx + w > W - R) { lx = L; ly += 12; }
+    parts.push(`<line x1="${lx}" x2="${lx + 18}" y1="${H - 9 + ly}" y2="${H - 9 + ly}" stroke="${s.color}" stroke-width="2"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/><text x="${lx + 22}" y="${H - 5 + ly}">${esc(s.name)}</text>`);
     lx += w;
   }
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
+  return `<svg class="chart" font-family="Inter, Calibri, Arial, sans-serif" font-size="9" fill="#3a475c" viewBox="0 0 ${W} ${H + ly}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
 }
 
 type Cell = string | number | { html: string };
@@ -184,13 +188,13 @@ export function buildReport(whole: Network, r: TransientResult, checks: Check[],
   // ── charts ──
   const route = opt.route ?? defaultRoute(net);
   // the ticked profiles, each with its own section and extremes; the route on the screen when none is ticked
-  const ticked = (net.profiles ?? []).filter((p) => p.on), sections = (ticked.length ? ticked : [{ name: `${route[0]} → ${route[1]}`, path: route.filter(Boolean) as string[] }]).flatMap((p) => { const d = p.path.length > 1 ? buildProfile(net, r, p.path) : null; return d && d.ch.length > 1 ? [{ name: p.name, d }] : []; });
+  const ticked = (net.profiles ?? []).filter((p) => p.on), sections = (ticked.length ? ticked : [{ name: `${route[0]} → ${route[route.length - 1]}`, path: route.filter(Boolean) as string[] }]).flatMap((p) => { const d = p.path.length > 1 ? buildProfile(net, r, p.path) : null; return d && d.ch.length > 1 ? [{ name: p.name, d }] : []; });
   const section = (prof: (typeof sections)[number]['d'], from: string, to: string) => svgChart([
     { name: 'Pipe', color: '#6b7280', x: arrL(prof.ch), y: arrH(prof.z), width: 2 },
     { name: 'Pipe class', color: '#a855f7', x: arrL(prof.ch), y: arrH(prof.cls), dash: '6 4', width: 1 },
-    { name: 'Steady HGL', color: '#2563eb', x: arrL(prof.ch), y: arrH(prof.steady) },
-    { name: 'Max head', color: '#dc2626', x: arrL(prof.ch), y: arrH(prof.max) },
-    { name: 'Min head', color: '#0891b2', x: arrL(prof.ch), y: arrH(prof.min) },
+    { name: 'Steady HGL', color: '#15803d', x: arrL(prof.ch), y: arrH(prof.steady) },
+    { name: 'Max head', color: '#e11d48', x: arrL(prof.ch), y: arrH(prof.max) },
+    { name: 'Min head', color: '#2563eb', x: arrL(prof.ch), y: arrH(prof.min) },
     { name: 'Vapour', color: '#9ca3af', x: arrL(prof.ch), y: arrH(prof.z.map((z) => z - HB + HV)), dash: '2 3', width: 1 },
   ], { xLabel: `Chainage from ${from} to ${to} (${uL})`, yLabel: `Elevation / head (${uH})`, height: sections.length > 2 ? 250 : 320, markers: prof.markers.length < 25 ? prof.markers.map((m) => ({ ...m, x: m.x * fl.f })) : undefined });
   const sectionRows = sections.map(({ name, d }) => { const x = profileExtremes(d, st.minPressure); return [name, Lx(x.length, 0), Px(x.highest, 1), Lx(x.highestAt, 0), Px(x.lowest, 1), Lx(x.lowestAt, 0), x.below > 0 ? Lx(x.below, 0) : '—']; });
@@ -205,20 +209,20 @@ export function buildReport(whole: Network, r: TransientResult, checks: Check[],
   const wn = net.pipes.find((p) => p.id === worstMin.pipe); if (wn) add(worstMin.s < wn.length / 2 ? wn.from : wn.to);
   const histCharts = keyNodes.slice(0, 10).map((id) => {
     const n = nodeById.get(id)!;
-    return `<figure>${svgChart([{ name: `${id} pressure head`, color: '#e0620c', x: t, y: arrP(Array.from(r.nodeHead[id], (h) => h - n.elev)) }, { name: 'steady', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: arrP([r.steady.heads[id] - n.elev, r.steady.heads[id] - n.elev]), dash: '4 3', width: 1 }], { xLabel: 'Time (s)', yLabel: `Pressure (${uP})`, height: 220 })}<figcaption>Pressure head at ${esc(id)} (level ${f(n.elev, 2)} m)</figcaption></figure>`;
+    return `<figure>${svgChart([{ name: `${id} pressure head`, color: '#e0620c', x: t, y: arrP(Array.from(r.nodeHead[id], (h) => h - n.elev)) }, { name: 'steady', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: arrP([r.steady.heads[id] - n.elev, r.steady.heads[id] - n.elev]), dash: '4 3', width: 1 }], { xLabel: 'Time (s)', yLabel: `Pressure (${uP})`, width: 470, height: 205 })}<figcaption>Pressure head at ${esc(id)} (level ${f(n.elev, 2)} m)</figcaption></figure>`;
   }).join('');
   const devCharts: string[] = [];
   const pumpE = Object.entries(r.pumps);
-  if (pumpE.length) devCharts.push(`<figure>${svgChart(pumpE.slice(0, 4).map(([id, p], k) => ({ name: `${id} speed %`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7'][k], x: t, y: Array.from(p.speed, (v) => v * 100) })), { xLabel: 'Time (s)', yLabel: 'Speed (%)', height: 220 })}<figcaption>Pump speed</figcaption></figure>`,
-    `<figure>${svgChart(pumpE.slice(0, 4).map(([id, p], k) => ({ name: `${id} flow ${uQ}`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7'][k], x: t, y: Array.from(p.flow, (v) => v * fq.f) })), { xLabel: 'Time (s)', yLabel: `Flow per pump (${uQ})`, height: 220 })}<figcaption>Pump flow</figcaption></figure>`);
-  for (const [id, v] of Object.entries(r.vessels)) devCharts.push(`<figure>${svgChart([{ name: 'gas volume', color: '#16a34a', x: t, y: v.gas }, { name: 'tank volume', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [v.volume, v.volume], dash: '4 3', width: 1 }], { xLabel: 'Time (s)', yLabel: 'Volume (m³)', height: 220 })}<figcaption>Air vessel ${esc(id)}: gas volume</figcaption></figure>`);
-  for (const [id, tk] of Object.entries(r.tanks ?? {})) devCharts.push(`<figure>${svgChart([{ name: 'water level', color: '#0891b2', x: t, y: tk.level }, { name: 'top', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [tk.top, tk.top], dash: '4 3', width: 1 }, { name: 'bottom', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [tk.bottom, tk.bottom], dash: '2 3', width: 1 }], { xLabel: 'Time (s)', yLabel: 'Level (m)', height: 220 })}<figcaption>${tk.oneWay ? 'One-way' : 'Surge'} tank ${esc(id)}: water level</figcaption></figure>`);
-  for (const [id, c] of Object.entries(r.checkValves ?? {})) if (c.mode !== 'ideal') devCharts.push(`<figure>${svgChart([{ name: 'flow L/s', color: '#2563eb', x: t, y: Array.from(c.flow, (q) => q * 1000) }], { xLabel: 'Time (s)', yLabel: 'Flow (L/s)', height: 220 })}<figcaption>Check valve ${esc(id)}: flow (negative = reverse)</figcaption></figure>`);
-  for (const [id, a] of Object.entries(r.airValves)) if (a.maxAir > 1e-4) devCharts.push(`<figure>${svgChart([{ name: 'air volume L', color: '#d97706', x: t, y: Array.from(a.air, (v) => v * 1000) }], { xLabel: 'Time (s)', yLabel: 'Air (L)', height: 220 })}<figcaption>Air valve ${esc(id)}: air in the pipe</figcaption></figure>`);
+  if (pumpE.length) devCharts.push(`<figure>${svgChart(pumpE.slice(0, 4).map(([id, p], k) => ({ name: `${id} speed %`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7'][k], x: t, y: Array.from(p.speed, (v) => v * 100) })), { xLabel: 'Time (s)', yLabel: 'Speed (%)', width: 470, height: 205 })}<figcaption>Pump speed</figcaption></figure>`,
+    `<figure>${svgChart(pumpE.slice(0, 4).map(([id, p], k) => ({ name: `${id} flow ${uQ}`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7'][k], x: t, y: Array.from(p.flow, (v) => v * fq.f) })), { xLabel: 'Time (s)', yLabel: `Flow per pump (${uQ})`, width: 470, height: 205 })}<figcaption>Pump flow</figcaption></figure>`);
+  for (const [id, v] of Object.entries(r.vessels)) devCharts.push(`<figure>${svgChart([{ name: 'gas volume', color: '#16a34a', x: t, y: v.gas }, { name: 'tank volume', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [v.volume, v.volume], dash: '4 3', width: 1 }], { xLabel: 'Time (s)', yLabel: 'Volume (m³)', width: 470, height: 205 })}<figcaption>Air vessel ${esc(id)}: gas volume</figcaption></figure>`);
+  for (const [id, tk] of Object.entries(r.tanks ?? {})) devCharts.push(`<figure>${svgChart([{ name: 'water level', color: '#0891b2', x: t, y: tk.level }, { name: 'top', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [tk.top, tk.top], dash: '4 3', width: 1 }, { name: 'bottom', color: '#9ca3af', x: [t[0], t[t.length - 1]], y: [tk.bottom, tk.bottom], dash: '2 3', width: 1 }], { xLabel: 'Time (s)', yLabel: 'Level (m)', width: 470, height: 205 })}<figcaption>${tk.oneWay ? 'One-way' : 'Surge'} tank ${esc(id)}: water level</figcaption></figure>`);
+  for (const [id, c] of Object.entries(r.checkValves ?? {})) if (c.mode !== 'ideal') devCharts.push(`<figure>${svgChart([{ name: 'flow L/s', color: '#2563eb', x: t, y: Array.from(c.flow, (q) => q * 1000) }], { xLabel: 'Time (s)', yLabel: 'Flow (L/s)', width: 470, height: 205 })}<figcaption>Check valve ${esc(id)}: flow (negative = reverse)</figcaption></figure>`);
+  for (const [id, a] of Object.entries(r.airValves)) if (a.maxAir > 1e-4) devCharts.push(`<figure>${svgChart([{ name: 'air volume L', color: '#d97706', x: t, y: Array.from(a.air, (v) => v * 1000) }], { xLabel: 'Time (s)', yLabel: 'Air (L)', width: 470, height: 205 })}<figcaption>Air valve ${esc(id)}: air in the pipe</figcaption></figure>`);
   const disch = [...Object.entries(r.savs ?? {}).map(([id, v]) => ({ name: `${id} SAV`, q: v.flow })), ...Object.entries(r.reliefs ?? {}).map(([id, v]) => ({ name: `${id} relief`, q: v.flow })), ...Object.entries(r.outlets ?? {}).map(([id, v]) => ({ name: `${id} outlet`, q: v.flow }))];
-  if (disch.length) devCharts.push(`<figure>${svgChart(disch.slice(0, 5).map((d, k) => ({ name: `${d.name} L/s`, color: ['#a855f7', '#dc2626', '#0891b2', '#16a34a', '#e0620c'][k], x: t, y: Array.from(d.q, (q) => q * 1000) })), { xLabel: 'Time (s)', yLabel: 'Discharge (L/s)', height: 220 })}<figcaption>Discharge valves and outlets</figcaption></figure>`);
+  if (disch.length) devCharts.push(`<figure>${svgChart(disch.slice(0, 5).map((d, k) => ({ name: `${d.name} L/s`, color: ['#a855f7', '#dc2626', '#0891b2', '#16a34a', '#e0620c'][k], x: t, y: Array.from(d.q, (q) => q * 1000) })), { xLabel: 'Time (s)', yLabel: 'Discharge (L/s)', width: 470, height: 205 })}<figcaption>Discharge valves and outlets</figcaption></figure>`);
   const moving = Object.entries(r.valves).filter(([id, v]) => !id.endsWith('-CV') && v.opening.length && Math.max(...v.opening) - Math.min(...v.opening) > 1e-6);
-  if (moving.length) devCharts.push(`<figure>${svgChart(moving.slice(0, 5).map(([id, v], k) => ({ name: `${id} area %`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7', '#dc2626'][k], x: t, y: Array.from(v.opening, (q) => q * 100) })), { xLabel: 'Time (s)', yLabel: 'Flow area (% of open)', height: 220 })}<figcaption>Valve movement</figcaption></figure>`);
+  if (moving.length) devCharts.push(`<figure>${svgChart(moving.slice(0, 5).map(([id, v], k) => ({ name: `${id} area %`, color: ['#e0620c', '#2563eb', '#16a34a', '#a855f7', '#dc2626'][k], x: t, y: Array.from(v.opening, (q) => q * 100) })), { xLabel: 'Time (s)', yLabel: 'Flow area (% of open)', width: 470, height: 205 })}<figcaption>Valve movement</figcaption></figure>`);
 
   // ── input tables ──
   const devRows: (string | number)[][] = [], dipTables: string[] = [];
@@ -249,17 +253,19 @@ export function buildReport(whole: Network, r: TransientResult, checks: Check[],
   const evText = evs.length ? evs.map((e, k) => (evs.length > 1 ? `(${k + 1}) ` : '') + opText(e)).join(' ') : opText(net.event);
 
   const slams = (r.slams ?? []).filter((s) => s.joukowsky >= 0.5);
-  const summaryRows: (string | number)[][] = [
+  const uncFails = (opt.unc?.checks ?? []).filter((c) => c.level === 'fail' && !fails.some((q) => q.title === c.title));
+  const summaryRows: Cell[][] = [
     ['Highest pressure', `${Px(worstMax.p, 1)} ${uP} in ${worstMax.pipe} at ${Lx(worstMax.s, 0)} ${uL}, t = ${f(worstMax.t, 2)} s (${Math.round((worstMax.p / worstMax.cls) * 100)} % of class ${Px(worstMax.cls, 0)} ${uP})`],
     ['Lowest pressure', `${Px(worstMin.p, 1)} ${uP} in ${worstMin.pipe} at ${Lx(worstMin.s, 0)} ${uL}, t = ${f(worstMin.t, 2)} s (limit ${Px(st.minPressure, 1)} ${uP})`],
     ['Column separation', cav.v > 1e-4 ? `largest cavity ${f(cav.v * 1000, 0)} L in ${cav.pipe} at ${Lx(cav.s, 0)} ${uL}` : 'none'],
     ['Slams', slams.length ? slams.slice(0, 5).map((s) => `${s.kind === 'airValve' ? 'air valve' : 'check valve'} ${s.id} at ${f(s.t, 2)} s, a·v/g = ${Hx(s.joukowsky, 1)} ${uH}`).join('; ') : 'none'],
     ['Design checks', `${fails.length} to fix, ${warns.length} warnings, ${checks.filter((c) => c.level === 'pass').length} passed`],
+    ...(opt.unc ? [['With uncertain inputs', `highest head ${Hx(opt.unc.spread.maxHead[0], 1)} to ${Hx(opt.unc.spread.maxHead[1], 1)} ${uH}, lowest pressure ${Px(opt.unc.spread.minPressure[0], 1)} to ${Px(opt.unc.spread.minPressure[1], 1)} ${uP} over ${opt.unc.runs.length} runs (${opt.unc.runs.slice(1).map((x) => x.label.replace(/ \(.*\)/, '').toLowerCase()).join(', ')})${uncFails.length ? `. Fails only in the worst of them: ${uncFails.map((c) => c.title).join('; ')}` : '. No further check fails in the worst of them'}`]] : []),
   ];
 
   const css = `
   @page { size: A4; margin: 14mm 12mm 16mm; }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font: 10.5pt/1.5 Inter, "IBM Plex Sans Arabic", "Segoe UI", system-ui, sans-serif; color: #17202e; background: #fff; padding: 26px 30px; max-width: 980px; margin: 0 auto; }
   h1 { font-size: 26pt; line-height: 1.15; margin: 10px 0 8px; letter-spacing: -0.015em; font-weight: 650; }
   h2 { font-size: 14.5pt; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #ccd5e1; break-after: avoid; letter-spacing: -0.005em; }
@@ -298,7 +304,7 @@ export function buildReport(whole: Network, r: TransientResult, checks: Check[],
     ['Wave-speed adjustment', `at most ${f(r.maxAdjust * 100, 3)} %${r.grid ? ` (mean ${f(r.grid.adjust.mean * 100, 3)}, RMS ${f(r.grid.adjust.rms * 100, 3)})` : ''} (limit ${f(st.maxAdjust * 100, 2)} %); pipe lengths unchanged${r.rigidPipes.length ? `; ${r.rigidPipes.length} short pipe(s) as rigid columns` : ''}`],
     ['Simulation length', r.settle?.watch ? `${Math.round(r.settle.watch.at)} s, chosen by the program (${st.duration} to ${st.maxDuration ?? 3600} s allowed): the extremes last changed at ${Math.round(r.settle.watch.calm)} s${r.settle.watch.pending.length || r.settle.watch.beyond.length ? `. Still open: ${esc([...r.settle.watch.pending, ...r.settle.watch.beyond].join('; '))}` : ' and nothing still to come can change them'}` : `${st.duration} s (fixed)`],
     ...(r.accuracy ? [['Accuracy', `${{ auto: 'Automatic', quick: 'Quick', standard: 'Standard', high: 'High', exact: 'Exact geometry', custom: 'Custom' }[r.accuracy.level]}${r.accuracy.rows.length > 1 ? `: ${r.accuracy.rows.map((q) => `step ${f(q.dt, 4)} s: ${Px(q.high, 1)} / ${Px(q.low, 1)} ${uP}`).join('; ')} (highest / lowest pressure)` : ', one run'}`]] : []),
-    ['Verification', opt.trust ? `<b>${{ verified: 'Verified', check: 'To be checked', outside: 'Outside what was tested' }[opt.trust.verdict]}</b>. ${opt.trust.lines.map((l) => `${esc(l.text)}${l.detail ? ` (${esc(l.detail)})` : ''}`).join('. ')}.` : 'Not made for this run'],
+    ['Verification', opt.trust ? { html: `<b>${{ verified: 'Verified', check: 'To be checked', outside: 'Outside what was tested' }[opt.trust.verdict]}</b>. ${opt.trust.lines.map((l) => `${esc(l.text)}${l.detail ? ` (${esc(l.detail)})` : ''}`).join('. ')}.` } : 'Not made for this run'],
     ['Demands', st.pressureDependentDemand ? 'Pressure-dependent during the transient' : 'Fixed'],
     ['Minimum pressure limit', `${Px(st.minPressure, 1)} ${uP}`],
     ['Liquid', `${st.fluid?.name ?? 'Water 20 °C'}${st.siteElevation ? `, site ${Lx(st.siteElevation, 0)} ${uL} above sea level` : ''}`],
@@ -345,7 +351,7 @@ ${info.narrative?.trim() ? `<section class="narrative"><h2>Report narrative</h2>
   <div class="tile ${worstMax.p > worstMax.cls ? 'bad' : ''}"><span>Highest pressure</span><b>${Px(worstMax.p, 1)} ${uP}</b><span>${Math.round((worstMax.p / worstMax.cls) * 100)} % of class · ${esc(worstMax.pipe)}</span></div>
   <div class="tile ${worstMin.p < st.minPressure ? 'bad' : ''}"><span>Lowest pressure</span><b>${Px(worstMin.p, 1)} ${uP}</b><span>limit ${Px(st.minPressure, 1)} ${uP} · ${esc(worstMin.pipe)}</span></div>
   <div class="tile"><span>Largest vapour cavity</span><b>${cav.v > 1e-5 ? `${f(cav.v * 1000, cav.v > 0.01 ? 0 : 1)} L` : 'none'}</b><span>${cav.v > 1e-5 ? esc(cav.pipe) : 'the water column stays whole'}</span></div>
-  <div class="tile"><span>Valve slams</span><b>${slams.length}</b><span>check and air valves</span></div>
+  <div class="tile"><span>Valve slams</span><b>${slams.filter((s) => s.joukowsky > 5).length}</b><span>of more than ${Hx(5, 0)} ${uH}</span></div>
 </div>
 ${assumed.length ? `<div class="verdict bad"><div><b>Preliminary: ${assumed.length} value${assumed.length > 1 ? 's are' : ' is'} assumed</b><p>Not yet entered or confirmed: ${esc(assumed.slice(0, 40).map((a) => `${a.ref.id} (${a.label.toLowerCase()})`).join(', '))}${assumed.length > 40 ? '…' : ''}. The results stand on them.</p></div></div>` : ''}
 ${table(['Item', 'Result'], summaryRows, { cls: 'kv' })}

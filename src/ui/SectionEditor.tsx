@@ -1,5 +1,7 @@
 // The long section as a drawing you edit: drag the levels, double-click to add a point, or paste chainage and level
 // from a spreadsheet. The hydraulic grade line of the steady state follows live.
+import type { ReactNode } from 'react';
+import { placeNames } from './util';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { addLevel, layProfile, levelAt, readRows, removeLevel, routeSection, setLevel, type SecPoint } from '../app/section';
 import { fmtQ, unitOf, useUnits } from '../app/units';
@@ -36,7 +38,9 @@ export function SectionPlot({ pts, hgl, marks = [], water = [], w, h, onDrag, on
   const round = (z: number) => { const q = (y1 - y0) / ih > 0.3 ? 1 : (y1 - y0) / ih > 0.05 ? 0.1 : 0.01; return Math.round(z / q) * q; };
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.ch).toFixed(1)},${Y(p.z).toFixed(1)}`).join('');
   const xt = nice(0, L * fL, Math.floor(iw / 110)), yt = nice(y0 * fZ, y1 * fZ, Math.floor(ih / 44));
-  let lastLabel = -Infinity;
+  // names under the line: pumps and valves first, then the nodes where there is room
+  const left = (ch: number, t: string) => Math.max(4, Math.min(w - 8 - t.length * 6.8, X(ch) - t.length * 3.4)), under = (y: number) => (y + 27 > M.t + ih ? -16 : 25);
+  const spots = [...marks.map((m) => ({ x: left(m.ch, m.id), label: m.id })), ...pts.map((p) => ({ x: left(p.ch, p.name ?? ''), label: marks.some((m) => Math.abs(X(m.ch) - X(p.ch)) < 14) ? '' : p.name ?? '' }))], names = placeNames(spots, 0, w, 6.8);
   return (
     <svg ref={ref} width={w} height={h} className="sec-svg" role="img" aria-label={tr('Long section')}
       onDoubleClick={(e) => { const q = inv(e); if (onAdd && q.ch > 0 && q.ch < L) onAdd(q.ch, round(q.z)); }}
@@ -55,16 +59,16 @@ export function SectionPlot({ pts, hgl, marks = [], water = [], w, h, onDrag, on
       {hgl && hgl.length > 1 && <path d={hgl.map((p, i) => `${i ? 'L' : 'M'}${X(p.ch).toFixed(1)},${Y(p.h).toFixed(1)}`).join('')} className="sec-hgl" />}
       {hgl && hgl.length > 1 && <text x={X(L * 0.5)} y={Y(hglAt(hgl, L * 0.5)) - 8} textAnchor="middle" className="sec-hgl-t">{tr('Hydraulic grade before the event')}</text>}
       <path d={line} className="sec-pipe" />
-      {marks.map((m) => <g key={m.id} transform={`translate(${X(m.ch)} ${Y(levelAt(pts, m.ch))})`} className="sec-pump"><circle r="11" />{m.type === 'pump' ? <path d="M-5,6L0,-7L5,6Z" /> : <path d="M-7,-5L7,5V-5L-7,5Z" />}<text x="0" y="27" textAnchor="middle">{m.id}</text></g>)}
+      {marks.map((m, k) => <g key={m.id} transform={`translate(${X(m.ch)} ${Y(levelAt(pts, m.ch))})`} className="sec-pump"><circle r="11" />{m.type === 'pump' ? <path d="M-5,6L0,-7L5,6Z" /> : <path d="M-7,-5L7,5V-5L-7,5Z" />}{names.get(k) === 'start' && <text x={spots[k].x - X(m.ch)} y={under(Y(levelAt(pts, m.ch)))}>{m.id}</text>}</g>)}
       {pts.map((p, i) => {
         const x = X(p.ch), y = Y(p.z), on = hover === i || picked === i;
-        const show = p.name && x - lastLabel > 46 && !marks.some((m) => Math.abs(X(m.ch) - x) < 14); if (show) lastLabel = x;
+        const show = names.get(marks.length + i) === 'start';
         return (
           <g key={i} className={`sec-pt ${p.assumed ? 'assumed' : ''} ${p.node ? 'node' : ''} ${onDrag ? 'drag' : ''} ${on ? 'on' : ''}`}
             onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}
             onPointerDown={(e) => { if (!onDrag) return; e.preventDefault(); ref.current!.setPointerCapture(e.pointerId); drag.current = { i, y0, y1 }; onPick?.(i); }}>
             <circle cx={x} cy={y} r="13" fill="transparent" /><circle cx={x} cy={y} r={p.node ? 5.5 : 4} className="dot" />
-            {show && <text x={x} y={y + 21} textAnchor="middle">{p.name}</text>}
+            {show && <text x={spots[marks.length + i].x} y={y + under(y) + (under(y) > 0 ? -4 : 4)}>{p.name}</text>}
             {on && <g className="sec-tip" transform={`translate(${Math.max(M.l + 44, Math.min(M.l + iw - 44, x))} ${Math.max(y - 30, 14)})`}><rect x="-46" y="-13" width="92" height="21" rx="5" /><text y="2" textAnchor="middle">{`${(p.z * fZ).toFixed(1)} ${uZ}`}</text></g>}
           </g>);
       })}
@@ -73,10 +77,10 @@ export function SectionPlot({ pts, hgl, marks = [], water = [], w, h, onDrag, on
 }
 const hglAt = (g: { ch: number; h: number }[], c: number) => levelAt(g.map((q) => ({ ch: q.ch, z: q.h })), c);
 
-export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: { net: Network; setNet: SetNet; a: string; b: string; onSelect: (r: ElRef[]) => void; paste: boolean; setPaste: (v: boolean) => void }) {
+export function SectionEditor({ net, setNet, path, lead, onSelect, paste, setPaste }: { net: Network; setNet: SetNet; path: string[]; lead?: ReactNode; onSelect: (r: ElRef[]) => void; paste: boolean; setPaste: (v: boolean) => void }) {
   const units = useUnits();
   const { f: fL, u: uL } = unitOf('length', units), { f: fZ, u: uZ } = unitOf('elevation', units);
-  const sec = useMemo(() => routeSection(net, a, b), [net, a, b]);
+  const sec = useMemo(() => routeSection(net, path), [net, path]);
   const [text, setText] = useState('');
   const [pick, setPick] = useState<number | null>(null);
   const steady = useMemo(() => { if (!sec || net.pipes.length > 400) return null; try { const s = solveSteady(net); return [...s.heads.values()].every(Number.isFinite) ? s : null; } catch { return null; } }, [net, sec]);
@@ -96,6 +100,7 @@ export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: 
   return (
     <div className="sec">
       <div className="sec-main">
+        {lead && <div className="chart-lead">{lead}</div>}
         <div className="sec-bar">
           <span className="sec-fact">{tr('Length')} <b>{fmtQ(sec.L, 'length', 0, units)}</b></span>
           <span className="sec-fact hi">{tr('Highest point')} <b>{fmtQ(hi.z, 'elevation', 1, units)}</b> {tr('at')} {fmtQ(hi.ch, 'length', 0, units)}</span>
@@ -104,7 +109,7 @@ export function SectionEditor({ net, setNet, a, b, onSelect, paste, setPaste }: 
         </div>
         <Fill>{(h, w) => <SectionPlot pts={pts} hgl={hgl} marks={sec.links} water={water} w={w} h={h} fL={fL} fZ={fZ} uL={uL} uZ={uZ} picked={pick}
           onPick={(i) => { setPick(i); const p = sec.points[i]; onSelect([p.node ? { type: 'node', id: p.node } : { type: 'pipe', id: p.pipe! }]); }}
-          onDrag={(i, z) => { const p = sec.points[i]; if (p && Math.abs(p.z - z) > 1e-9) setNet((n) => { const s2 = routeSection(n, a, b); return s2 ? setLevel(n, s2, s2.points[i], z) : n; }, 'Drag level'); }}
+          onDrag={(i, z) => { const p = sec.points[i]; if (p && Math.abs(p.z - z) > 1e-9) setNet((n) => { const s2 = routeSection(n, path); return s2 ? setLevel(n, s2, s2.points[i], z) : n; }, 'Drag level'); }}
           onAdd={(ch, z) => setNet((n) => addLevel(n, sec, ch, z), 'Add level point')} />}</Fill>
       </div>
       <div className="sec-side">

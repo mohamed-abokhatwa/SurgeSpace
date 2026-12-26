@@ -34,7 +34,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
   const cands = isPump ? net.pumps.map((p) => ({ id: p.id, sub: 'pump' })) : net.valves.filter((v) => !v.orifice && (ev.turbineOp ? !!v.turbine : true)).map((v) => ({ id: v.id, sub: EL[valveKind(v)].short }));
   const k = KINDS.find((x) => `${x.kind}${x.mode ? ':' + x.mode : ''}` === keyOf(ev));
   return (
-    <div className="op-card sheet">
+    <div className="op-card psheet">
       <div className="op-head">
         <span className="op-num">{index + 1}</span>
         <select value={keyOf(ev)} onChange={(e) => {
@@ -139,8 +139,8 @@ export function OperationsPanel({ net, setNet }: { net: Network; setNet: SetNet 
           <div className="op-axis"><span>0 s</span><span>{(T / 2).toFixed(0)} s</span><span>{T} s</span></div>
         </div>
       )}
-      <div className="sheet">
-        <label className="field"><span>{tr('Run length')} <em className="unit">s</em></span><input type="number" value={net.settings.duration} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, duration: Math.max(num(e.target.value) || 1, 0.1) } }))} /></label>
+      <div className="psheet">
+        <label className="field"><span>{tr(net.settings.runLength === 'fixed' ? 'Run length' : 'Run at least')} <em className="unit">s</em></span><input type="number" value={net.settings.duration} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, duration: Math.max(num(e.target.value) || 1, 0.1) } }))} /></label>
       </div>
     </div>
   );

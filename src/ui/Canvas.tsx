@@ -233,8 +233,11 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    const padL = size.h < 330 && size.w > 700 ? 150 : 40, padR = 84, legend = !!result && mode !== 'plain', room = vo.fresh && size.h > 330 ? 26 : 0, padT = room + (legend && size.w < 980 ? 96 : size.h > 460 && legend ? 108 : 80), padB = room + (size.h < 330 ? 52 : 70) + bottomInset;
-    let s = Math.min((size.w - padL - padR) / w, (size.h - padT - padB) / h);
+    let padL = size.h < 330 && size.w > 700 ? 150 : 64, padR = 84, legend = !!result && mode !== 'plain'; const room = vo.fresh && size.h > 330 ? 26 : 0, tall = room + (legend && size.w < 1250 ? 96 : size.h > 460 && legend ? 108 : 80), padB = room + (size.h < 330 ? 52 : 70) + bottomInset;
+    const scale = (l: number, t: number) => Math.min((size.w - l - padR) / w, (size.h - t - padB) / h);
+    let padT = tall, s = scale(padL, padT);
+    // a low drawing area: beside the legend there may be more room than under it
+    if (legend && size.h < 330 && size.w > 900 && scale(610, 50) > s) { padL = 610; padT = 50; s = scale(padL, padT); }
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
     view.current = { s, ox: x0 - (size.w - w * s) / 2 / s - (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
