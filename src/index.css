@@ -1503,3 +1503,5 @@ details.pgroup > summary:hover { color: var(--select); }
 .wi-side > .btn.primary { position: sticky; bottom: 0; z-index: 1; }
 [dir='rtl'] .kd-in input[dir='ltr'] { padding-left: 42px; padding-right: 10px; text-align: right; }
 .center { position: relative; } .center > .run-screen, .center > .progress { z-index: 30; } .wiz-tick { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 34px; font-size: 13px; }
+/* messages stand in the lower corner, never over the buttons that were just used */
+.toast { top: auto !important; bottom: 38px !important; }

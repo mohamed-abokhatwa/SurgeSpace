@@ -115,7 +115,7 @@ try {
   // what 3.3 adds: scenarios of one model, side by side
   await p.locator('.stage').nth(3).click(); await p.locator('.dtab', { hasText: 'Compare options' }).click();
   const cards = await p.locator('.pv-card').count(), wanted = [/^Air vessel at the pumps/, /^Air vessel and air valves/, /^Feed tank/, /^Air valve plan/];
-  for (const w of wanted) for (let i = 0; i < cards; i++) if (w.test((await p.locator('.pv-card').nth(i).innerText()).trim())) { await p.locator('.pv-card').nth(i).click(); await p.waitForTimeout(250); await p.getByRole('button', { name: 'Add as a scenario' }).click(); await p.waitForTimeout(500); await p.locator('.stage').nth(3).click(); await p.locator('.dtab', { hasText: 'Compare options' }).click(); break; }
+  for (const w of wanted) for (let i = 0; i < cards; i++) if (w.test((await p.locator('.pv-card').nth(i).innerText()).trim())) { await p.locator('.pv-card').nth(i).click(); await p.waitForTimeout(250); await p.getByRole('button', { name: 'Add as a scenario' }).click(); await p.waitForTimeout(400); break; }
   await p.locator('.stage').nth(1).click(); await p.locator('.dtab', { hasText: 'Scenarios' }).click(); await p.waitForTimeout(500);
   await p.getByRole('button', { name: /^Run \d+ scenarios$/ }).click(); await p.waitForTimeout(1500); await p.waitForFunction(() => !document.querySelector('.scm .spinner'), null, { timeout: 180000 });
   await p.locator('.scm .seg-btn', { hasText: 'Results' }).click().catch(() => {});

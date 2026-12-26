@@ -2,6 +2,7 @@
 // the interface text as it is drawn (see i18n.ts), so every panel follows the language without per-string code.
 // Numbers, element ids, units and engineering abbreviations stay as they are.
 export const AR_PANELS: Record<string, string> = {
+  'is already a scenario.': 'سيناريو موجود بالفعل.',
   'Then run it and size an air vessel': 'ثم احسب وحدد حجم خزان هوائي',
   'Waiting: the highest or lowest pressures were still growing': 'انتظار: أعلى أو أدنى الضغوط ما زالت تتغير',
   'Space plays the surge animation; ← and → step through it frame by frame.': 'مفتاح المسافة يشغّل عرض الطرق، و ← و → للتنقل لقطة بلقطة.',

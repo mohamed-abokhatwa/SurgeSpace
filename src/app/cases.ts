@@ -135,6 +135,11 @@ export function addCase(n: Network, name: string, inherit = false): Network {
   const c: ModelCase = inherit ? { id, name, parent: base.activeCase, diff: {}, model: strip(base) } : { id, name, model: strip(base) };
   return { ...base, cases: [...cases, c], activeCase: id };
 }
+/** A changed copy kept as a child of the open case, which stays the open one. */
+export function addDesignCase(n: Network, name: string, change: (n: Network) => Network): Network {
+  const base = ensureCases(n), was = base.activeCase!;
+  return switchCase(change(addCase(base, name, true)), was);
+}
 /** Turn a child case into a complete, independent copy. */
 export function detachCase(n: Network, id: string): Network {
   const cases = syncActive(n).map((c) => (c.id === id ? { ...c, parent: undefined, diff: undefined } : c));

@@ -49,7 +49,7 @@ import { OperationsPanel } from './ui/Operations';
 import { Scenarios, type ScenarioRows } from './ui/Scenarios';
 import { PointPicker, RouteBar } from './ui/Route';
 import { extendRoute, pointAtNode } from './ui/util';
-import { addCase, surgeFromTime, switchCase, syncActive } from './app/cases';
+import { addCase, addDesignCase, surgeFromTime, switchCase, syncActive } from './app/cases';
 import { epsPipeColours, type EPSColour } from './ui/epsColours';
 import { clock, type EPSResult } from './engine/eps';
 import { applyDir, setLang, tr, useLang } from './app/i18n';
@@ -528,6 +528,16 @@ export default function App() {
   const applyDesign = (o: ProtectionOption) => {
     setNet((n) => { const gov = study?.scenarios.find((x) => x.governing) ?? study?.scenarios[0], ev = gov && o.events?.[gov.id]; return { ...n, ...mergeActive(n, o.net), ...(ev ? { event: ev[0], extraEvents: ev.length > 1 ? ev.slice(1) : undefined } : {}) }; }, `Use ${o.name}`);
     setSelected([]); void run(undefined, false, true);
+  };
+  /** The design kept as a scenario on top of the open one, which stays open: the comparison and the results still hold. */
+  const keepAsScenario = (o: ProtectionOption) => {
+    const cur = netRef.current;
+    if (cur.cases?.some((c) => c.name === o.name)) { setToast([`“${o.name}” ${tr('is already a scenario.')}`]); return; }
+    const next = addDesignCase(cur, o.name, (n) => ({ ...n, ...mergeActive(n, o.net) }));
+    past.current.push(cur); future.current = []; lastEdit.current = { label: 'New scenario', t: 0 }; setHistTick((k) => k + 1);
+    netRef.current = next; setNetRaw(next); isExample.current = false;
+    setStudy((x) => (x && x.net === cur ? { ...x, net: next } : x)); setCaseRun((x) => (x && x.net === cur ? { ...x, net: next } : x));
+    setToast([`“${o.name}” ${tr('added as a scenario. Open it under Operate, Scenarios.')}`]);
   };
   const doCases = async (list: Scenario[]) => {
     const n = netRef.current;
@@ -1464,7 +1474,7 @@ export default function App() {
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={routePath} lead={routeBar} /></Suspense>}
                 {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={act} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={act} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
-                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView hand={byHand} setHand={setByHand} net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New scenario'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a scenario. Open it under Operate, Scenarios.')}`]); }}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView hand={byHand} setHand={setByHand} net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={keepAsScenario}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}

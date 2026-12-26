@@ -10,6 +10,8 @@ import { EXAMPLES } from '../src/engine/cases';
 import { runTransient } from '../src/engine/transient';
 import { designChecks } from '../src/engine/analysis';
 import { buildReport } from '../src/report/report';
+import { addDesignCase, switchCase } from '../src/app/cases';
+import type { Network } from '../src/engine/types';
 import { resultKpis } from '../src/app/kpis';
 
 let pass = 0, fail = 0;
@@ -43,6 +45,13 @@ const example = (id: string) => EXAMPLES.find((e) => e.id === id)!.make();
 {
   const net = example('loop'), sk = skeletonise(net, { minDiameter: 0.15 } as never);
   t('simplifying keeps the name of the project', sk.net.name === net.name, sk.net.name);
+}
+{ // designs kept as scenarios: one after the other, the open model untouched
+  const net = example('rising-bare'), vessel = (v: number) => (n: Network): Network => ({ ...n, nodes: n.nodes.map((x) => (x.id === 'PS-D' ? { ...x, vessel: { volume: v, gasVolume: v / 2, n: 1.2, connDiameter: 0.3, kIn: 2.5, kOut: 0.5 } } : x)) });
+  const split = (n: Network): Network => { const p = n.pipes.find((x) => x.id === 'M1')!; return { ...n, nodes: [...n.nodes, { id: 'AV1', kind: 'junction', x: 1, y: 1, elev: 110 }], pipes: [...n.pipes.filter((x) => x !== p), { ...p, id: 'M1a', to: 'AV1', length: 600 }, { ...p, id: 'M1b', from: 'AV1', length: 600 }] }; };
+  const two = addDesignCase(addDesignCase(net, 'Vessel', vessel(50)), 'Air valves', split), open = (n: string) => switchCase(two, two.cases!.find((c) => c.name === n)!.id);
+  t('the open model stays as it is', two.cases!.length === 3 && !two.nodes.some((n) => n.vessel) && two.pipes.length === net.pipes.length, two.cases!.map((c) => c.name).join(', '));
+  t('and each scenario opens with its own design only', open('Vessel').nodes.find((n) => n.id === 'PS-D')?.vessel?.volume === 50 && open('Vessel').pipes.length === net.pipes.length && open('Air valves').pipes.length === net.pipes.length + 1 && !open('Air valves').nodes.some((n) => n.vessel) && !open('Air valves').pipes.some((p) => p.id === 'M1'));
 }
 { // report
   const net = example('rising-bare'), r = runTransient(net), checks = designChecks(net, r), o = { version: 'x', route: ['SUMP', 'TANK'] as [string, string] };
