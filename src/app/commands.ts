@@ -2,6 +2,7 @@
 // The same commands serve the AI copilot (as tools), scripting, and tests. Mutating commands go through
 // ctx.apply(), which the app maps to one undo step each, so every AI action can be inspected and undone.
 import type { Check, VesselSizing, AirValveSuggestion } from '../engine/analysis';
+import { airCheck } from '../engine/airMove';
 import { designChecks, pipeForces, sizeVessel, suggestAirValves, turbineSpeeds } from '../engine/analysis';
 import { EXAMPLES } from '../engine/cases';
 import { estimateInertia } from '../engine/hydraulics';
@@ -381,7 +382,7 @@ export const COMMANDS: Command[] = [
   {
     name: 'set_run_settings', mutates: true,
     description: `Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, pressure_margin_m (kept above min_pressure_m when protection is designed), max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (${FLUIDS.map((f) => f.name).slice(0, 5).join(', ')}…), site_elevation_m.`,
-    params: obj({ duration_s: num('Shortest (automatic) or exact (fixed) simulation time, s'), run_length: str('How the length is chosen', ['automatic', 'fixed']), longest_run_s: num('Longest run the program may choose, s'), accuracy: str('Accuracy level', ['auto', 'quick', 'standard', 'high', 'exact', 'custom']), accuracy_target_m: num('Accepted change of the extremes when the time step is halved, m'), friction: str('Friction method: Darcy–Weisbach, Hazen–Williams or Manning. Roughness is changed to the value of the same loss', ['DW', 'HW', 'MN']), min_pressure_m: num('Lowest allowed pressure, m'), pressure_margin_m: num('Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), surge_pressure_dependent_demand: bool('Demands follow pressure (orifice law) during the surge run'), gas_fraction: num('Free gas void fraction at atmospheric pressure (e.g. 1e-7)'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
+    params: obj({ duration_s: num('Shortest (automatic) or exact (fixed) simulation time, s'), run_length: str('How the length is chosen', ['automatic', 'fixed']), air_front: str('Air that comes in at an air valve: follow the water surface down the pipe, or take the air to stand at the valve', ['follow', 'valve']), longest_run_s: num('Longest run the program may choose, s'), accuracy: str('Accuracy level', ['auto', 'quick', 'standard', 'high', 'exact', 'custom']), accuracy_target_m: num('Accepted change of the extremes when the time step is halved, m'), friction: str('Friction method: Darcy–Weisbach, Hazen–Williams or Manning. Roughness is changed to the value of the same loss', ['DW', 'HW', 'MN']), min_pressure_m: num('Lowest allowed pressure, m'), pressure_margin_m: num('Margin kept above it when protection is designed, m; 0 = the cheapest design that holds the limit'), max_pressure_m: num('Highest allowed pressure, m'), unsteady_friction: bool('Unsteady friction'), surge_pressure_dependent_demand: bool('Demands follow pressure (orifice law) during the surge run'), gas_fraction: num('Free gas void fraction at atmospheric pressure (e.g. 1e-7)'), liquid: str('Liquid name'), site_elevation_m: num('Site elevation above sea level, m'), engine: str('Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation)', ['wave', 'rigid']), demand_model: str('Steady and daily-operation demands: DDA (always met) or PDA (pressure-driven)', ['DDA', 'PDA']), pda_min_m: num('PDA: no supply below this pressure, m'), pda_required_m: num('PDA: full demand above this pressure, m'), emitter_exponent: num('Emitter exponent (default 0.5)') }),
     run: async (ctx, a) => {
       const net = a.friction && FRICTION[a.friction as Friction] ? changeFriction(ctx.getNet(), a.friction as Friction) : ctx.getNet();
       const s = { ...net.settings };
@@ -399,6 +400,7 @@ export const COMMANDS: Command[] = [
       if (a.pressure_margin_m !== undefined) s.pressureMargin = Math.max(0, a.pressure_margin_m) || undefined;
       if (a.max_pressure_m !== undefined) s.maxPressure = a.max_pressure_m;
       if (a.unsteady_friction !== undefined) s.unsteadyFriction = a.unsteady_friction;
+      if (a.air_front !== undefined) s.airFront = a.air_front === 'valve' ? 'valve' : undefined;
       if (a.surge_pressure_dependent_demand !== undefined) s.pressureDependentDemand = !!a.surge_pressure_dependent_demand;
       if (a.gas_fraction !== undefined) s.gasFraction = Math.max(0, a.gas_fraction);
       if (a.site_elevation_m !== undefined) s.siteElevation = a.site_elevation_m;
@@ -607,13 +609,14 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'get_results', mutates: false,
-    description: 'Results of the last run: "summary", "nodes" (pressures at every node), "pipes" (flows and pressure envelopes), "forces" (largest unbalanced axial force per pipe for anchors and thrust blocks, kN), or a list of ids.',
-    params: obj({ what: str('What', ['summary', 'nodes', 'pipes', 'forces']), ids: { type: 'array', items: { type: 'string' }, description: 'Limit to these ids' } }, ['what']),
+    description: 'Results of the last run: "summary", "nodes" (pressures at every node), "pipes" (flows and pressure envelopes), "forces" (largest unbalanced axial force per pipe for anchors and thrust blocks, kN), "air" (air let in at each air valve, how far it reached, and whether the design flow carries it off), or a list of ids.',
+    params: obj({ what: str('What', ['summary', 'nodes', 'pipes', 'forces', 'air']), ids: { type: 'array', items: { type: 'string' }, description: 'Limit to these ids' } }, ['what']),
     run: async (ctx, a) => {
       const out = ctx.getRun() ?? fail('No results yet: call run_analysis first.');
       const net = ctx.getNet();
       if (a.what === 'nodes') return nodeResults(net, out, a.ids).slice(0, 400);
       if (a.what === 'pipes') return pipeResults(net, out, a.ids).slice(0, 400);
+      if (a.what === 'air') return airCheck(net, out.result).map((x) => ({ valve: x.node, air_m3: +x.volume.toFixed(4), left_m3: +x.left.toFixed(4), reach_m: +x.length.toFixed(1), water_below_valve_m: +x.drop.toFixed(2), design_velocity: +x.velocity.toFixed(2), holding_velocity: +x.holding.toFixed(2), when_flow_returns: x.fate, ...(x.goes ? { goes_m: Math.round(x.goes) } : {}), ...(x.to && x.fate === 'carried' ? { to: x.to } : {}) }));
       if (a.what === 'forces') return pipeForces(net, out.result).filter((f) => !a.ids || a.ids.includes(f.id)).sort((x, y) => Math.abs(y.maxForce) - Math.abs(x.maxForce)).slice(0, 200).map((f) => ({ pipe: f.id, max_force_kn: r2(f.maxForce, 1), at_s: r2(f.tMax, 2), steady_kn: r2(f.steadyForce, 1), surge_part_kn: r2(f.maxDelta, 1) }));
       return resultsSummary(net, out);
     },

@@ -294,6 +294,10 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   if (!nodes.some((n) => n.kind === 'reservoir')) notes.push('No reservoir was found in the active part of the model.');
   const how = engine?.TransientFrictionMethod, steadyF = how !== null && how !== undefined && N(how) === 0;
   const net: Network = { name, nodes, pipes, pumps, valves, event: trips.length ? { kind: 'pumpTrip', targets: trips.map((t) => t.id), start: Math.max(0.5, Math.min(...trips.map((t) => t.at))) } : { kind: 'none', targets: [], start: 1 }, settings: { ...defaultSettings(), friction: mn ? 'MN' : dw ? 'DW' : 'HW', duration: 300, unsteadyFriction: !steadyF } };
+  const cav = engine?.HammerNumericalEngine_RunExtendedCAV; if (airs && cav !== null && cav !== undefined) { // whether the water surface beside an air valve is followed
+    if (N(cav)) notes.push('The file follows the water surface beside the air valves (its extended method), and so does this model.');
+    else { net.settings.airFront = 'valve'; notes.push('The file takes the air at an air valve to stand at the valve, and that was kept, so that results can be compared. Run Setup can follow the water surface down the pipe instead, which is closer to what happens when much air comes in.'); }
+  }
   if (steadyF) notes.push('The file runs with steady friction, and that was kept. It damps nothing beyond the pipe friction, so spikes come out higher: the careful choice. Unsteady friction can be switched on in Run Setup.');
   for (const { id, rule } of strokes) { // time and relative closure: the stroke still open from the moment it starts to move
     const k = Math.max(0, rule.findIndex((q, i) => i > 0 && Math.abs(q[1] - rule[0][1]) > 1e-6) - 1), t0 = rule[k][0]; if (t0 >= runs) { late.push(id); continue; } const ev = { kind: rule[k + 1][1] > rule[k][1] ? ('valveClose' as const) : ('valveOpen' as const), targets: [id], start: Math.max(0.5, r(t0, 3)), curve: rule.slice(k).map((q): [number, number] => [r(q[0] - t0, 3), r(1 - q[1], 4)]) }, end2 = rule[rule.findLastIndex((q, i) => i > 0 && Math.abs(q[1] - rule[i - 1][1]) > 1e-6)][0];

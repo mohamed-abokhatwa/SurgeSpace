@@ -2,6 +2,7 @@
 // without the solvers).
 import { runTooShort, type PipeEnvelope, type TransientResult } from './transient';
 import { drainsAfterStop } from './drain';
+import { airCheck } from './airMove';
 import { G, HB, HV, RHO, allEvents, area, type Network } from './types';
 
 export type CheckLevel = 'fail' | 'warn' | 'pass' | 'info';
@@ -137,6 +138,11 @@ export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelop
     out.push({ level: 'info', title: `Anticipator valve ${id}`, detail: v.opened ? `Opened ${v.opened} time${v.opened > 1 ? 's' : ''}; largest discharge ${(v.maxFlow * 1000).toFixed(0)} L/s.` : 'Did not open (the pressure stayed above its low set point).', where: { node: id } });
   for (const [id, v] of Object.entries(r.reliefs ?? {}))
     out.push({ level: 'info', title: `Relief valve ${id}`, detail: v.maxFlow > 1e-6 ? `Opened; largest discharge ${(v.maxFlow * 1000).toFixed(0)} L/s, ${v.volume.toFixed(2)} m³ released.` : 'Did not open.', where: { node: id } });
+  // air that the design flow would not leave at its valve, and air that filled more pipe than can be followed
+  for (const a of airCheck(net, r)) {
+    if (a.kept) out.push({ level: 'warn', title: `Air fills the pipe beside ${a.node}`, detail: `${a.volume.toFixed(1)} m³ of air pushed the water ${fmt(a.length)} m along the pipe, to ${a.kept}. Beyond that the water surface is not followed: the levels and flows after that are rough. A larger air valve does not help here; keep the line full or add water (a tank).`, where: { node: a.node } });
+    if (a.fate !== 'stays' && a.left > 0.01) out.push({ level: 'warn', title: `Air left at ${a.node} will move`, detail: `${a.left < 1 ? `${(a.left * 1000).toFixed(0)} L` : `${a.left.toFixed(1)} m³`} of air is still there at the end of the run. ${a.fate === 'rises' ? 'The valve does not stand at the high point, and the air goes on up the pipe.' : `The design flow of ${a.velocity.toFixed(2)} m/s carries it off (it holds up to ${a.holding.toFixed(2)} m/s)${a.to ? `, to ${a.to}` : ''}.`} See Air in the pipes, and refill slowly before the next start.`, where: { node: a.node } });
+  }
   for (const [id, a] of Object.entries(r.airValves))
     if (a.maxAir > 1e-4) out.push({ level: 'info', title: `Air valve ${id} admitted air`, detail: `Up to ${(a.maxAir * 1000).toFixed(0)} L of air${a.air[a.air.length - 1] > 1e-4 ? '; some air is still in the pipe at the end of the run' : ', expelled again as the column returned'}.`, where: { node: id } });
   // slams: the largest at each check valve or air valve

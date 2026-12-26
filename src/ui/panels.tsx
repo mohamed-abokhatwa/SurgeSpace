@@ -1,3 +1,4 @@
+import { tr } from '../app/i18n';
 import { LimitField } from './LimitField';
 import { useState } from 'react';
 import type { AirValveSuggestion, VesselSizing } from '../engine/analysis';
@@ -189,6 +190,7 @@ export function SettingsPanel({ net, setNet }: { net: Network; setNet: SetNet })
         </select>
       </label>
       <label className="row small" style={{ marginTop: 10 }}><input type="checkbox" checked={s.unsteadyFriction} onChange={(e) => set({ unsteadyFriction: e.target.checked })} /> Unsteady friction (Brunone–Vítkovský, Vardy coefficient): realistic wave damping</label>
+      <label className="field" style={{ marginTop: 8 }}><span>{tr('Air that comes in at an air valve')}</span><select value={s.airFront ?? 'follow'} onChange={(e) => set({ airFront: e.target.value === 'valve' ? 'valve' : undefined })}><option value="follow">{tr('Follow the water surface down the pipe')}</option><option value="valve">{tr('Stands at the valve')}</option></select></label>
       <label className="row small" style={{ marginTop: 6 }}><input type="checkbox" checked={s.pressureDependentDemand} onChange={(e) => set({ pressureDependentDemand: e.target.checked })} /> Demands follow pressure during the transient (orifice law)</label>
       <div className="label">Accuracy</div>
       <div className="grid2">

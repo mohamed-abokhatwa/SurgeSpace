@@ -254,6 +254,10 @@ the day colours the drawing hour by hour with the tank levels.
   tested against every case, costed with your unit costs and compared. Pick a card to see it against the unprotected
   line, then *Use this design*. The designs are searched with wave speeds adjusted by up to 2 %; the recommended one is
   confirmed at the model's own accuracy.
+- **Air in the pipes** (Run & Results). For each air valve that let air in: how much, how far the water drew back, and whether the
+  design flow leaves the air there or carries it off, and to where. "What if the air moves" runs the operation again with the air
+  going along with the water, also with the pumps started again after a time you give. Run Setup chooses whether the water
+  surface is followed down the pipe (default) or the air is taken to stand at its valve.
 - **Lines that empty by gravity.** When the highest point of a line is above its outlet, the water runs out after a stop
   whatever air vessel is fitted. SurgeSpace says so, leaves out the closed air vessel and compares what lets air in where
   it does no harm.

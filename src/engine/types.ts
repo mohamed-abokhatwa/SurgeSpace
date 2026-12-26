@@ -723,6 +723,9 @@ export interface Settings {
   accuracy?: 'auto' | 'quick' | 'standard' | 'high' | 'exact' | 'custom';
   /** Accepted change of the extreme pressures when the time step is halved, m (default 1). */
   accuracyTarget?: number;
+  /** Air that comes in at an air valve: 'follow' (default): the water surface is followed down the pipe on each side of the valve;
+   *  'valve': all of it is taken to stand at the valve. */
+  airFront?: 'follow' | 'valve';
   /** Computing time the automatic level may use, s (default 30). */
   accuracyTime?: number;
   /** Largest time step, s ('custom'). */

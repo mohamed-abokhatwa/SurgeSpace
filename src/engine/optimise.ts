@@ -191,6 +191,9 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
   // (a vessel with every gas fraction), keeping any cheaper design that still meets the limits.
   let best = popn[0];
   const gasOf = (k: number) => vars.findIndex((x) => x.node === vars[k].node && x.kind === 'vesselGas');
+  // a search that ended just short of a design that holds: everything one size larger, then two, with every gas fraction, before the polish
+  const most = Math.max(...vars.map((v) => v.options.length)), gases = Math.max(1, ...vars.map((v) => (v.kind === 'vesselGas' ? v.options.length : 0)));
+  for (let up = 1; !best.feasible && up < most; up++) for (let gi = 0; gi < gases && !best.feasible; gi++) { const d = evaluate(best.genes.map((x, k) => (vars[k].kind === 'vesselGas' ? Math.min(gi, vars[k].options.length - 1) : Math.min(vars[k].options.length - 1, x + up)))); if (d.feasible) best = d; }
   for (let pass = 0, improved = true; improved && best.feasible && pass < 25; pass++) {
     improved = false;
     for (let k = 0; k < vars.length; k++) {

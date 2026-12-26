@@ -3,6 +3,7 @@
 // model and method, input data, steady state, transient results, protection devices, checks, time histories.
 import { dipRows } from '../engine/dipping';
 import { pipeForces, turbineSpeeds, type Check } from '../engine/results';
+import { airCheck } from '../engine/airMove';
 import { valveArea } from '../engine/devices';
 import type { TransientResult } from '../engine/transient';
 import { G, HB, HV, area, type CheckValveSpec, type Network } from '../engine/types';
@@ -298,7 +299,7 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
   const checkRows = [...checks].sort((a, b) => ({ fail: 0, warn: 1, info: 2, pass: 3 })[a.level] - ({ fail: 0, warn: 1, info: 2, pass: 3 })[b.level]);
   const pumpRows = net.pumps.map((p) => [p.group ? `${p.id} (${p.group.units} equal pumps${r.steady.running?.[p.id] ? `, ${r.steady.running[p.id]} running` : ''}${p.vsd ? `; speed holds ${p.vsd.setFlow ? `${f(p.vsd.setFlow * 1000, 1)} L/s` : `${f(p.vsd.setPressure, 1)} m at ${p.vsd.node}`}` : ''})` : p.id, p.from, p.to, p.curve.map(([q, h]) => `${f(q * 1000, 1)} L/s @ ${f(h, 1)} m`).join('; '), `${Math.round(p.efficiency * 100)} %`, p.speed, f(p.inertia, 2), p.checkValve ? cvText(p.checkSpec) : 'none', p.on ? 'running' : 'off', f((r.steady.flows[p.id] ?? 0) * 1000, 1)]);
   const valveRows = net.valves.map((v) => [v.id, v.from, v.to, f(v.diameter * 1000, 0), v.k0, `${v.opening} (${f(valveArea(v, v.opening) * 100, 1)} % area)`, v.law ?? 'area', v.check ? cvText(v.checkSpec) : '–', v.control ? `${v.control.type} ${v.control.type === 'FCV' ? `${f(v.control.set * 1000, 1)} L/s` : `${f(v.control.set, 1)} m`}${v.control.active ? `, active (τ ${v.control.responseTime ?? 3} s)` : ', locked'}` : '–', f((r.steady.flows[v.id] ?? 0) * 1000, 1)]);
-  const resDev: (string | number)[][] = [];
+  const resDev: (string | number)[][] = [], airRows = airCheck(net, r);
   for (const [id, v] of Object.entries(r.vessels)) resDev.push([id, 'Air vessel', `gas ${f(v.minGas, 2)}–${f(v.maxGas, 2)} m³ (start ${f(v.initialGas, 2)}); lowest water ${f(v.volume - v.maxGas, 2)} m³${v.emptied ? '; EMPTIED' : ''}`]);
   for (const [id, tk] of Object.entries(r.tanks ?? {})) resDev.push([id, tk.oneWay ? 'One-way tank' : 'Standpipe', `level ${f(tk.minLevel, 2)}–${f(tk.maxLevel, 2)} m${tk.spilled > 1e-6 ? `; spilled ${f(tk.spilled, 2)} m³` : ''}${tk.emptied ? '; EMPTIED' : ''}`]);
   for (const [id, v] of Object.entries(r.savs ?? {})) resDev.push([id, 'Anticipator valve', v.opened ? `opened ${v.opened}×, max ${f(v.maxFlow * 1000, 0)} L/s` : 'did not open']);
@@ -373,6 +374,7 @@ ${table(['Pipe', 'Largest force (kN)', 'at (s)', 'Steady (kN)', 'Surge part (kN)
 <!--/RES-->
 ${resDev.length || slams.length ? `<h2 class="page">6. Protection devices and slams</h2>
 ${resDev.length ? table(['Where', 'Device', 'Result'], resDev) : ''}
+${airRows.length ? `<h3>Air in the pipes</h3><p class="muted">${net.settings.airFront === 'valve' ? 'The air is taken to stand at its valve.' : 'The water surface is followed down the pipe on each side of the valve.'} The air is not carried along in this run. On a downward slope flowing water holds an air pocket up to (a + 0.56 √sin S) √(gD), a = 0.45 to 0.61 by its size (Escarameia 2005).</p>${table(['Air valve', 'Most air (m³)', 'Left at the end (m³)', `Reach along the pipe (${uL})`, `Design velocity (${uV})`, `Carried off above (${uV})`, 'When the flow is back'], airRows.map((a) => [a.node, f(a.volume, 3), f(a.left, 3), Lx(a.length), Vx(a.velocity, 2), Vx(a.holding, 2), a.fate === 'stays' ? 'stays at the valve' : a.fate === 'rises' ? 'goes on up the pipe: the valve is not at the high point' : `carried off${a.to ? ` to ${a.to}` : ''}, ${Lx(a.goes)} ${uL}`]))}` : ''}
 ${slams.length ? `<h3>Slams</h3>${table(['Time (s)', 'Where', `Water stopped (${uV})`, `Slam surge a·v/g (${uH})`, `Peak pressure after (${uP})`], slams.slice(0, 60).map((s) => [f(s.t, 3), `${s.kind === 'airValve' ? 'Air valve' : 'Check valve'} ${s.id}`, Vx(s.velocity, 3), Hx(s.joukowsky, 1), Px(s.peakPressure, 1)]))}` : ''}` : ''}
 
 <h2 class="page">7. Design checks</h2>

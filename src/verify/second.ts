@@ -7,6 +7,7 @@ import { G, HB, HV, NU, RHO, applyFluid, type Friction, type Network, type NetNo
 import { groupsAsOne, partPumps } from '../engine/prepare';
 import { shutsAtOnce } from '../engine/devices';
 import { startNet } from '../engine/typed';
+import { joinSeries } from '../engine/series';
 
 const PI4 = Math.PI / 4, AIR = 287.1 * 293.15; // R·T of air at 20 °C, J/kg
 
@@ -56,6 +57,13 @@ function factor(q: number, d: number, rough: number, by: Friction, last: number)
   const col = (r: number) => { let x = 1 / Math.sqrt(last > 0 ? last : 0.02); for (let k = 0; k < (last > 0 ? 2 : 12); k++) x = -2 * Math.log10(e + (2.51 * x) / r); return 1 / (x * x); };
   if (re < 2000) return 64 / Math.max(re, 1); if (re > 4000) return col(re);
   return 0.032 + ((col(4000) - 0.032) * (re - 2000)) / 2000;
+}
+
+/** The way down from the end of a pipe: [distance, level below the end], to the last low point before a rise higher than the bore. */
+function slope(way: [number, number][], from: number, bore: number): [number, number][] | null {
+  const out: [number, number][] = [[0, 0]]; let deep = 0, keep = 1;
+  for (const [s, v] of way) { if (s <= 0) continue; const d = v - from; if (d - deep > bore) break; if (d < deep) { deep = d; keep = out.length + 1; } out.push([s, deep]); }
+  return deep < -0.01 ? out.slice(0, keep) : null;
 }
 
 /** Relative flow area of a valve at a stroke. */
@@ -153,7 +161,10 @@ function partValves(net: Network, st: SecondInput): { net: Network; st: SecondIn
 }
 
 export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number }): SecondResult | null {
-  const t00 = Date.now(), one = groupsAsOne(partPumps(startNet(netIn)), stIn), { net: net0, st } = partValves(one.net, one.steady); applyFluid(net0.settings);
+  // beside an air valve pipes that only follow each other are one pipe, so that the water surface can go down past their joints
+  const started = startNet(netIn), J = started.settings.airFront === 'valve' ? null : joinSeries(started, 1, (n) => !!n.airValve && !n.airValve.treatAsJunction);
+  if (J) stIn = { ...stIn, flows: new Map([...stIn.flows].map(([id, q]) => [id, J.chains.get(id)?.parts[0].reversed ? -q : q])) };
+  const t00 = Date.now(), one = groupsAsOne(partPumps(J?.net ?? started), stIn), { net: net0, st } = partValves(one.net, one.steady); applyFluid(net0.settings);
   const fr = net0.settings.friction, fac = (q: number, p: Pipe) => (p.fScale ?? 1) * factor(q, p.diameter, p.roughness, fr, 0), set = net0.settings, evs = [net0.event, ...(net0.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
   const nodes = net0.nodes, at = new Map(nodes.map((n, i) => [n.id, i])), live = net0.pipes.filter((p) => !p.closed), dt = opt.dt, vap = HV - HB;
   const H0 = nodes.map((n) => st.heads.get(n.id)!);
@@ -176,7 +187,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const least = 0.02 / (2 * G * Math.max(...live.map((p) => PI4 * p.diameter ** 2), 1e-4) ** 2), loss = (kf: number, kb: number) => (dh: number) => { const k = Math.max(dh >= 0 ? kf : kb, least), m = 1e-3 * Math.sqrt(k); return (Math.sign(dh) * 2 * Math.abs(dh)) / (m + Math.sqrt(m * m + 4 * k * Math.abs(dh))); };
 
   // pipes
-  interface Wave { p: Pipe; N: number; i: number; j: number; B: number; c: number; gain: number; Q: Float64Array; y: Float64Array; H: Float64Array; z: Float64Array; r: Float64Array; /** Flow the resistance was worked out for. */ f: Float64Array; hi: Float64Array; lo: Float64Array; cal: number; k: number; q0: number; qN: number }
+  interface Wave { p: Pipe; N: number; i: number; j: number; B: number; c: number; gain: number; Q: Float64Array; y: Float64Array; H: Float64Array; z: Float64Array; r: Float64Array; /** Flow the resistance was worked out for. */ f: Float64Array; hi: Float64Array; lo: Float64Array; cal: number; k: number; q0: number; qN: number; /** Air beside a valve at either end: cells it fills, its volume, how far the surface is below the end, and the way down. */ dry: [number, number]; gas: [number, number]; below: [number, number]; down: [[number, number][] | null, [number, number][] | null] }
   const wave: Wave[] = [], ends: { w: Wave; first: boolean }[][] = nodes.map(() => []);
   // whole steps for every pipe: what rounding takes from one is given to the next along the way, so that long lines of short
   // pipes keep their travel time; each pipe keeps its own impedance
@@ -197,10 +208,14 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     stores[i].wave = stores[j].wave = true;
     const kv = set.unsteadyFriction && q !== 0 ? Math.sqrt(re < 2300 ? 0.00476 : 7.41 / re ** Math.log10(14.3 / re ** 0.05)) / 2 : 0;
     // the flow of a volume stands below that of its faces by what friction takes across half of it, so that the steady flow stays as it is
-    const w: Wave = { p, N, i, j, B, c: dt / B, gain: 1 / B, Q: new Float64Array(N).fill(q - (H0[i] - H0[j]) / N / (2 * B)), y: Float64Array.from(H, (h, k) => h - z[k] - vap), H, z, r: new Float64Array(N).fill(cal * ((f0 * dx) / (2 * G * p.diameter * A * A) + rm / N)), f: new Float64Array(N).fill(Math.abs(q)), hi: H.slice(), lo: H.slice(), cal, k: kv, q0: q, qN: q };
+    const w: Wave = { p, N, i, j, B, c: dt / B, gain: 1 / B, Q: new Float64Array(N).fill(q - (H0[i] - H0[j]) / N / (2 * B)), y: Float64Array.from(H, (h, k) => h - z[k] - vap), H, z, r: new Float64Array(N).fill(cal * ((f0 * dx) / (2 * G * p.diameter * A * A) + rm / N)), f: new Float64Array(N).fill(Math.abs(q)), hi: H.slice(), lo: H.slice(), cal, k: kv, q0: q, qN: q, dry: [0, 0], gas: [0, 0], below: [0, 0], down: [null, null] };
+    if (set.airFront !== 'valve') for (const e of [0, 1] as const) { const nd = nodes[e ? j : i]; if (!nd.airValve || nd.airValve.treatAsJunction || nd.kind === 'reservoir' || i === j) continue; w.down[e] = slope(e ? prof.map(([s, v]): [number, number] => [p.length - s, v]).reverse() : prof, nd.elev, p.diameter); }
     wave.push(w); ends[i].push({ w, first: true }); ends[j].push({ w, first: false }); comp[i] += (1e-3 * dt) / B; comp[j] += (1e-3 * dt) / B;
   }
 
+  // the end of a pipe as its node feels it: the first volume that holds water, and the head the surface there lacks
+  const share_ = (w: Wave, first: boolean, h: number) => (first ? w.Q[w.dry[0]] + (h + w.below[0] - w.H[w.dry[0]]) / w.B : -w.Q[w.N - 1 - w.dry[1]] - (w.H[w.N - 1 - w.dry[1]] - h - w.below[1]) / w.B);
+  const airs: { n: number; mass: () => number }[] = [];
   // what is at the nodes
   let cavity = 0;
   const sched = (n: NetNode, t: number) => { const s = n.headSchedule!; if (s.mode === 'sine') return (s.amplitude ?? 0) * (Math.sin((2 * Math.PI * t) / Math.max(s.period ?? 10, 1e-6) + ((s.phase ?? 0) * Math.PI) / 180) - Math.sin(((s.phase ?? 0) * Math.PI) / 180)); return s.table?.length ? line(byX(s.table), t) : 0; };
@@ -242,7 +257,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
       const prev = s.after; s.after = (H) => { prev?.(H); now += dt; if (o.trigger === 'pressure' && t0 === Infinity && o.burstHead !== undefined && H - n.elev >= o.burstHead) t0 = now; };
     }
     // the ends of the pipes: what passes follows from the volume next to the node and the head here
-    if (ends[i].length) { const E = ends[i]; outs.push((H) => { let x = 0; for (const { w, first } of E) x += first ? w.Q[0] + (H - w.H[0]) / w.B : -w.Q[w.N - 1] - (w.H[w.N - 1] - H) / w.B; return x; }); }
+    if (ends[i].length) { const E = ends[i]; outs.push((H) => { let x = 0; for (const { w, first } of E) x += share_(w, first, H); return x; }); }
     if (ends[i].length && outs.length === (D && !(set.pressureDependentDemand && D > 0 && p0 > 0.5) ? 2 : 1) && !n.outlet && !(n.airValve && !n.airValve.treatAsJunction)) s.simple = { e, C, D };
     if (outs.length) s.out = outs.length === 1 ? outs[0] : (H) => outs.reduce((x, f) => x + f(H), 0);
     // air valve: the air inside lies on top of the water of the node, S = C (H − limit) − volume of the air
@@ -258,6 +273,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
       };
       const damp = own ? 1 : 0; let m = av.initialAir ? (RHO * G * Math.max(H0[i] - n.elev + HB - (1 - damp) * HV, 0.1) * av.initialAir) / AIR : 0; airAt = (H) => { if (own || m <= 0) return 1; const gone = -dt * rate(RHO * G * Math.max(H - e, 1e-6) + RHO * G * HV, m); return gone > m ? 1 - m / gone : 0; }; const massAt = (H: number) => { const p = RHO * G * Math.max(H - e - 0, 1e-6) + RHO * G * HV; return Math.max(0, m + dt * rate(p, m)); };
       const vol = (H: number) => (massAt(H) * AIR) / (RHO * G * Math.max(H - e, 1e-6) + damp * RHO * G * HV); // at an outlet the pocket holds vapour beside the air, so that one shut on its air can go on growing
+      if (own && set.airFront !== 'valve') airs.push({ n: i, mass: () => vol(headNow[i]) });
       const plain = s.head;
       s.head = (S) => { if (m <= 0 && plain(S) >= n.elev) return plain(S); let lo = e, hi = Math.max(e + 1, plain(S), n.elev) + 1; const g = (H: number) => C * (H - e) - vol(H) - S; while (g(hi) < 0 && hi < 1e5) hi = e + (hi - e) * 2; if (g(lo + 1e-9) >= 0) return lo; for (let k = 0; k < 70; k++) { const x = (lo + hi) / 2; if (g(x) < 0) lo = x; else hi = x; } return (lo + hi) / 2; };
       if (m > 0) s.S = C * (H0[i] - e) - av.initialAir!;
@@ -379,17 +395,25 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     for (const w of wave) {
       const { Q, H, y, z, N, B, gain, r, k, p } = w, A = PI4 * p.diameter ** 2, inv = 1 / (2 * B);
       { const c = (w.cal * p.length) / N / (2 * G * p.diameter * A * A), m = (w.cal * (p.minorLoss ?? 0)) / (2 * G * A * A) / N, F = w.f; for (let c0 = 0; c0 < N; c0++) { const q = Math.abs(Q[c0]); if (Math.abs(q - F[c0]) < 0.04 * F[c0]) continue; F[c0] = q; r[c0] = c * fac(q, p) + m; } }
-      let hL = headNow[w.i], qL = Q[0] + (hL - H[0]) / B; w.q0 = qL;
-      for (let c = 0; c < N; c++) {
-        const q = Q[c], last = c === N - 1, hR = last ? headNow[w.j] : 0.5 * (H[c] + H[c + 1]) + 0.5 * B * (q - Q[c + 1]), qR = last ? q + (H[c] - hR) / B : 0.5 * (q + Q[c + 1]) + (H[c] - H[c + 1]) * inv, qm = 0.5 * (qL + qR);
+      const c0 = w.dry[0], cN = N - w.dry[1]; let hL = headNow[w.i] + w.below[0], qL = Q[c0] + (hL - H[c0]) / B; w.q0 = qL;
+      for (let c = c0; c < cN; c++) {
+        const q = Q[c], last = c === cN - 1, hR = last ? headNow[w.j] + w.below[1] : 0.5 * (H[c] + H[c + 1]) + 0.5 * B * (q - Q[c + 1]), qR = last ? q + (H[c] - hR) / B : 0.5 * (q + Q[c + 1]) + (H[c] - H[c + 1]) * inv, qm = 0.5 * (qL + qR);
         let dq = gain * (hL - hR - r[c] * qm * Math.abs(qm)); if (k > 0) dq = (dq - k * Math.sign(qm) * Math.abs(qR - qL)) / (1 + k);
         Q[c] = q + dq; const v = y[c] + B * (qL - qR); y[c] = v; HN[c] = z[c] + vap + (v > 0 ? v : 0); if (v < 0 && -v * w.c > cavity) cavity = -v * w.c; hL = hR; qL = qR;
       }
+      for (let e = 0; e < 2; e++) for (let c = e ? cN : 0; c < (e ? N : c0); c++) { const nd = e ? w.j : w.i; y[c] = Math.max(headNow[nd] - nodes[nd].elev - vap, 1e-6); HN[c] = z[c] + vap + y[c]; Q[c] = e ? qL : w.q0; } // air: its own pressure, and the water that follows it
       for (let c = 0; c < N; c++) { const h = (H[c] = HN[c]); if (h > w.hi[c]) w.hi[c] = h; if (h < w.lo[c]) w.lo[c] = h; } w.qN = qL;
       if (stores[w.i].fixed) stores[w.i].ins -= w.q0; if (stores[w.j].fixed) stores[w.j].ins += w.qN;
     }
     for (const l of links) { const a = headNow[l.i], b = headNow[l.j], q = l.flow(a - b, a, b); if (stores[l.i].fixed) stores[l.i].ins -= l.th * q + (1 - l.th) * l.Q; if (stores[l.j].fixed) stores[l.j].ins += l.th * q + (1 - l.th) * l.Q; l.Q = q; }
     stores.forEach((s, i) => { if (s.fixed) s.q0 = s.ins; s.after?.(headNow[i]); if (headNow[i] > hi[i]) hi[i] = headNow[i]; if (headNow[i] < lo[i]) lo[i] = headNow[i]; });
+    // the air at each valve, shared out by the water that has left it on either side; what runs back over the crest fills the other side
+    for (const a of airs) {
+      const all_ = a.mass(), E = ends[a.n].filter((e) => e.w.down[e.first ? 0 : 1]); let sum_ = 0;
+      for (const { w, first } of E) { const k = first ? 0 : 1; w.gas[k] = all_ > 0 ? Math.max(0, w.gas[k] + dt * (first ? w.q0 : -w.qN)) : 0; sum_ += w.gas[k]; }
+      let much = sum_ - all_; while (much > 1e-12) { let big = E[0]; for (const e of E) if (e.w.gas[e.first ? 0 : 1] > big.w.gas[big.first ? 0 : 1]) big = e; const k = big.first ? 0 : 1, d = Math.min(much, big.w.gas[k]); if (d <= 0) break; big.w.gas[k] -= d; much -= d; }
+      for (const { w, first } of E) { const k = first ? 0 : 1, t = w.down[k]!, x = Math.min(t[t.length - 1][0], w.gas[k] / (PI4 * w.p.diameter ** 2)); w.below[k] = x > 0 ? line(t, x) : 0; w.dry[k] = Math.max(0, Math.min(w.N - 1 - w.dry[1 - k], Math.round((x * w.N) / w.p.length))); }
+    }
     if (opt.budget && step % 64 === 0 && Date.now() - t00 > opt.budget) return null;
   }
   // stretches of pipe between pumps, valves and tanks
@@ -397,6 +421,10 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const long = (i: number) => (stores[i].fixed ? ends[i].some((e) => (size.get(top(stores[e.w.i].fixed ? e.w.j : e.w.i)) ?? 0) >= 6) : (size.get(top(i)) ?? 0) >= 6);
   const nodeMax: Record<string, number> = {}, nodeMin: Record<string, number> = {}, pipes: SecondResult['pipes'] = {};
   nodes.forEach((n, i) => { nodeMax[n.id] = hi[i]; nodeMin[n.id] = lo[i]; });
-  for (const w of wave) { pipes[w.p.id] = { max: w.hi, min: w.lo }; }
-  return { dt, steps, ms: Date.now() - t00, resolved: nodes.filter((n, i) => !/[|~]/.test(n.id) && ends[i].length && long(i)).map((n) => n.id), followed: wave.filter((w) => long(w.i)).map((w) => w.p.id), nodeMax, nodeMin, pipes, cavity, steady: chk };
+  if (J) for (const [id, q] of J.inner) { const w = wave.find((x) => x.p.id === q.pipe); if (!w) continue; const c = Math.min(w.N - 1, Math.max(0, Math.round((q.s * w.N) / w.p.length))), d = Math.max(0, c - 1); nodeMax[id] = (w.hi[c] + w.hi[d]) / 2; nodeMin[id] = (w.lo[c] + w.lo[d]) / 2; } // joints inside a joined pipe
+  const whole = new Set<string>(); for (const w of wave) { // pipes that were joined get their own stretch back
+    const parts = J?.chains.get(w.p.id)?.parts; if (!parts || parts.length < 2) { pipes[w.p.id] = { max: w.hi, min: w.lo }; whole.add(w.p.id); continue; }
+    if (long(w.i)) for (const q of parts) { const a = Math.round((q.s0 * w.N) / w.p.length), b = Math.round(((q.s0 + q.pipe.length) * w.N) / w.p.length); if (b <= a) continue; const cut = (v: Float64Array) => { const o = v.slice(a, b); return q.reversed ? o.reverse() : o; }; pipes[q.pipe.id] = { max: cut(w.hi), min: cut(w.lo) }; whole.add(q.pipe.id); }
+  }
+  return { dt, steps, ms: Date.now() - t00, resolved: nodes.filter((n, i) => !/[|~]/.test(n.id) && ends[i].length && long(i)).map((n) => n.id), followed: [...wave.filter((w) => long(w.i) && whole.has(w.p.id)).map((w) => w.p.id), ...[...whole].filter((id) => !wave.some((w) => w.p.id === id))], nodeMax, nodeMin, pipes, cavity, steady: chk };
 }

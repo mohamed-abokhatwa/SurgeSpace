@@ -1,3 +1,5 @@
+import type { AirRunState } from './ui/AirView';
+import type { AirWhatIf } from './engine/airMove';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { verdictOpen } from './engine/results';
 import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis';
@@ -67,12 +69,12 @@ type LeftTab = 'explorer' | 'operations' | 'library';
 /** The workflow stages: each shows its own tools, panels and results. */
 export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
 const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
-type BottomTab = 'report' | 'whatif' | 'forces' | 'filling' | 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
+type BottomTab = 'report' | 'whatif' | 'forces' | 'air' | 'filling' | 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
 /** The results-dock tabs of each stage (Charts holds the long section, the waterfall and the time histories). */
 const DOCK_TABS: Record<Stage, BottomTab[]> = {
   build: ['section', 'tables'],
   operate: ['cases', 'filling', 'eps', 'live', 'tables'],
-  results: ['profile', 'checks', 'forces', 'tables'],
+  results: ['profile', 'checks', 'forces', 'air', 'tables'],
   protect: ['protection', 'whatif', 'uncertainty', 'checks'],
   report: ['report', 'checks', 'profile', 'tables'],
 };
@@ -85,6 +87,7 @@ function lazyNamed<M extends Record<string, any>, K extends keyof M>(load: () =>
   return lazy(() => load().then((m) => ({ default: m[name] as ComponentType<unknown> }))) as unknown as M[K];
 }
 const WhatIf = lazyNamed(() => import('./ui/WhatIf'), 'WhatIf');
+const AirView = lazyNamed(() => import('./ui/AirView'), 'AirView');
 const ForcesView = lazyNamed(() => import('./ui/ForcesView'), 'ForcesView');
 const FillView = lazyNamed(() => import('./ui/FillView'), 'FillView');
 const ChecksPanel = lazyNamed(() => import('./ui/Checks'), 'ChecksPanel');
@@ -213,6 +216,7 @@ export default function App() {
 
   const [checks, setChecks] = useState<Check[]>([]);
   const [unc, setUnc] = useState<UncertaintyOut | null>(null);
+  const [airRun, setAirRun] = useState<AirRunState | null>(null);
   const [sizing, setSizing] = useState<VesselSizing | null>(null);
   const [airSugg, setAirSugg] = useState<AirValveSuggestion[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -474,6 +478,12 @@ export default function App() {
       const out = await call<{ uncertainty: UncertaintyOut; checks: Check[] }>({ type: 'uncertainty', net }, (m) => setBusy(m));
       setUnc(out.uncertainty); setChecks(out.checks); openTab('uncertainty');
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
+  };
+  /** The same operation with the air that came in moving along the pipes. */
+  const doAirRuns = async (restart?: number) => {
+    if (!allowed(lic.features.uncertainty, 'Runs with moving air are part of SurgeSpace Pro.') || !result) return;
+    const n = net, base = { duration: result.settle?.duration ?? n.settings.duration, dt: result.dt }; setAirRun({ net: n, out: null, msg: tr('Running…') });
+    try { const out = await call<{ air: AirWhatIf }>({ type: 'airMoves', net: n, base, restart }, (m) => setAirRun((x) => (x && !x.out ? { ...x, msg: m } : x))); setAirRun({ net: n, out: out.air }); } catch (e) { setAirRun(null); setToast([(e as Error).message]); }
   };
   /** Design, test and compare the protection; each design shows as soon as it is tested. */
   const doStudy = async () => {
@@ -1348,11 +1358,12 @@ export default function App() {
           <div className="dock">
             <div className="dock-tabs">
               {DOCK_TABS[stage].map((k) => {
+                if (k === 'air' && !net.nodes.some((n) => n.airValve && !n.airValve.treatAsJunction)) return null;
                 if (k === 'profile' && stage !== 'build') return [['section', 'Long section'], ['waterfall', 'Pressure map'], ['history', 'Time histories']].map(([v, name]) => {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', air: 'Air in the pipes', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
                 return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
               })}
@@ -1398,6 +1409,7 @@ export default function App() {
                 {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={net} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={net} route={route} /></Suspense>}
+                {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={net} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={net} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}

@@ -19,7 +19,7 @@ import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckV
 import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, reliefLift, savStep, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
 import { groupsAsOne, prepareNetwork } from './prepare';
 import { startNet } from './typed';
-import { joinSeries, spreadSeries } from './series';
+import { joinedFor, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
 import { SettleWatch, type WatchReport, type WatchStore } from './watch';
 
@@ -68,10 +68,13 @@ export interface TransientResult {
   /** Pressure relief valves: discharge. */
   reliefs: Record<string, { opening: Float32Array; flow: Float32Array; maxFlow: number; volume: number }>;
   pumps: Record<string, { speed: Float32Array; flow: Float32Array; reverseFlow: boolean }>;
-  airValves: Record<string, { air: Float32Array; mass: Float32Array; maxAir: number }>;
+  /** `legs`: how far the water surface went from the valve along each pipe, m, and below the valve, m; `kept`: it reached the end of what can be followed. */
+  airValves: Record<string, { air: Float32Array; mass: Float32Array; maxAir: number; legs?: { pipe: string; toward: string; reach: number; drop: number; /** How far the water passing under it would have carried the air during the run, m. */ drift: number; kept?: string }[] }>;
   valves: Record<string, { opening: Float32Array; flow: Float32Array; speed?: Float32Array }>;
   /** Check valves (on pumps, valves and pipes), keyed by the pump, valve or pipe id. */
   checkValves: Record<string, { where: 'pump' | 'valve' | 'pipe'; mode: CheckValveSpec['mode']; flow: Float32Array; opening: Float32Array; closures: number; maxReverseVelocity: number; reverseVelocityAtClosure: number }>;
+  /** With `airMoves`: where the air stood at the end of the run and where it left the pipes, m³ at the pressure of the air outside. */
+  carried?: { rest: { pipe?: string; s?: number; node?: string; volume: number }[]; out: Record<string, number> };
   /** Discharges to atmosphere / rupture disks. */
   outlets: Record<string, { flow: Float32Array; opening: Float32Array; openedAt: number; maxFlow: number; volume: number }>;
   /** Slams: check valves closing on reverse flow and air pockets closing at air valves. `joukowsky` is a·v/g for
@@ -101,6 +104,8 @@ export interface TransientResult {
 }
 
 export interface RunOptions {
+  /** Air that has come in is carried along by the water (see airMove in this file): how readily, 1 = the published criterion. */
+  airMoves?: number;
   /** Calculate every pipe as drawn: do not join pipes in series, and keep every travel time within the wave speed limit
    *  whatever it costs. */
   exact?: boolean;
@@ -266,7 +271,7 @@ const gridInfo = (sel: { dt: number; N: number[]; rounded?: boolean[] }, open: P
 };
 /** The grid of a run without running it. */
 export function gridOf(net0: Network, opt: RunOptions = {}): GridInfo {
-  const j = opt.exact || opt.fixedDt ? null : joinSeries(net0), net = prepareNetwork(j?.net ?? net0), live = net.pipes.filter((p) => !p.closed);
+  const j = opt.exact || opt.fixedDt ? null : joinedFor(net0), net = prepareNetwork(j?.net ?? net0), live = net.pipes.filter((p) => !p.closed);
   const { sel, openPipes } = pickGrid(net, live, net.settings, opt, eventStep(allEvents(net), opt.strokeFactor));
   return gridInfo(sel, openPipes, live.length, opt.waveFactor ?? 1, j ? net0.pipes.length - j.net.pipes.length : 0);
 }
@@ -298,6 +303,8 @@ interface PipeState {
   to: number;
   CP: number; // characteristic arriving at the `to` node
   CM: number; // characteristic arriving at the `from` node
+  /** Calculation points that stand in air at each end (beside an air valve), and how far the water surface there is below the end, m (≤ 0). */
+  m0: number; m1: number; c0: number; c1: number;
   env: PipeEnvelope;
   samples: Int32Array;
   pipeIndex: number;
@@ -329,12 +336,22 @@ type Element =
   | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; need?: number; cv?: CvState; kq: number }
   | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; need?: undefined; inert: number; pipe: number };
 
+/** Speed of an air pocket along a pipe, m/s, in the direction of the pipe: with the water where it rises with it; down a slope only when the
+ *  water is faster than the speed that holds the pocket, (a + 0.56 √sin S) √(gD) (Escarameia 2005; a = 0.61, large pockets), else back up.
+ *  `sin` is the slope in the direction of the pipe, `ease` a factor on that speed. */
+export function airSpeed(v: number, sin: number, D: number, ease = 1): number {
+  const g = Math.sqrt(G * D), s = Math.min(1, Math.abs(sin)), flat = 0.61 * g * ease;
+  if (s < 0.002) return Math.abs(v) > flat ? v - Math.sign(v) * flat : 0;
+  const up = Math.sign(sin), w = v * up, rise = 0.56 * Math.sqrt(s) * g; if (w >= 0) return up * (w + rise);
+  const hold = flat + rise * ease; if (-w > hold) return up * (w + hold); return up * Math.max(0, Math.min(rise, 0.9 * hold + w));
+}
+
 export function runTransient(net0: Network, opt: RunOptions = {}): TransientResult {
   const net = startNet(net0);
   if (net.settings.engine === 'rigid') return runRigid(net, opt);
   if (net.settings.accuracy === 'exact' && !opt.exact) opt = { ...opt, exact: true };
   // surveyed lines often come as hundreds of short pipes in series: calculated as the long pipes they are
-  const joined = opt.exact || opt.fixedDt ? null : joinSeries(net);
+  const joined = opt.exact || opt.fixedDt ? null : joinedFor(net);
   if (joined && opt.onProgress) { // progress by the points of the model as drawn; those inside a joined pipe have no value until the end
     const at = new Map(net.nodes.map((n, i) => [n.id, i])), to = joined.net.nodes.map((n) => at.get(n.id)!), tell = opt.onProgress;
     const wide = (v?: Float32Array) => { if (!v) return v; const o = new Float32Array(net.nodes.length).fill(NaN); to.forEach((i, k) => { o[i] = v[k]; }); return o; };
@@ -439,7 +456,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       z, C3, H, Qu: Qa.slice(), Qd: Qa.slice(), Qm1: Qa.slice(), V: Float64Array.from(C3, (c, i) => { const y = H[i] - z[i] + (opt.noCavitation ? HB + 1e5 : HB) - HV; return y > 1e-9 ? c / y : 0; }),
       fR: new Float64Array(N + 1).fill((frictionF(p, q0, st.friction) * dx) / (2 * G * p.diameter * A * A) + (p.minorLoss ?? 0) / (2 * G * A * A) / N), Qf: new Float64Array(N + 1).fill(Math.abs(q0)),
       Hn: new Float64Array(N + 1), Qun: new Float64Array(N + 1), Qdn: new Float64Array(N + 1),
-      from, to, CP: 0, CM: 0,
+      from, to, CP: 0, CM: 0, m0: 0, m1: 0, c0: 0, c1: 0,
       env: { id: p.id, s, z, hSteady: H.slice(), hMax: H.slice(), hMin: H.slice(), cavMax: new Float64Array(N + 1), tMax: new Float64Array(N + 1), tMin: new Float64Array(N + 1), force: { max: 0, t: 0, steady: 0, maxDelta: 0, sections: cuts.length - 1 } },
       samples, pipeIndex: net.pipes.indexOf(p), cuts,
       fSteady: Float64Array.from(cuts.slice(1), (j, c) => (RHO * G * A * ((H[cuts[c]] - z[cuts[c]]) - (H[j] - z[j]))) / 1000),
@@ -584,6 +601,70 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const b = airv[i]; if (b) { b.model.cdAin = b.model.cdAout = ou.cda * ou.open; b.model.cdAsmall = 0; }
   };
   outlets.forEach((ou) => { if (!ou) return; outletAir(ou); const v0 = ou.cfg.initialAir, a = airv[ou.node]; if (v0 && v0 > 0 && a && !nodes[ou.node].airValve) { const p = RHO * G * Math.max(Hprev[ou.node] - a.z + HB, 0.1); a.m = ((p - a.pv!) * v0) / (RAIR * TAIR); a.V = a.maxAir = v0; a.hist.fill(v0); ou.Q = 0; } });
+  // the water surfaces beside an air valve: the air lies along the pipes that fall away from it, up to the next low point. The water
+  // column there is shorter, and its end stands lower than the valve by the way it has gone down
+  interface Front { p: PipeState; end: 0 | 1; V: number; /** Distance and level below the valve, down to the first low point. */ way: [number, number][]; far: number; max: number; drop: number; kept: boolean; /** How far the water that passes would have carried the air, m. */ drift: number; at: number }
+  const fronts: { node: number; legs: Front[]; rest: number; was: number }[] = [];
+  if (st.airFront !== 'valve' && !opt.airMoves) nodes.forEach((n, i) => {
+    if (!airv[i] || !n.airValve) return; const legs: Front[] = [];
+    for (const p of pipes) for (const end of [0, 1] as const) {
+      if ((end ? p.to : p.from) !== i || p.from === p.to) continue; const L = p.dx * p.N, prof = net.pipes[p.pipeIndex].profile ?? [], ends: [number, number][] = [[0, n.elev], ...prof.filter((q) => q.s > 0 && q.s < L).map((q): [number, number] => [end ? L - q.s : q.s, q.z]).sort((a, b) => a[0] - b[0]), [L, nodes[end ? p.from : p.to].elev]];
+      // a hump lower than the bore does not hold the air back; a higher one closes the way at the low point before it
+      const way: [number, number][] = [[0, 0]]; let low = 0, last = 0; for (let k = 1; k < ends.length; k++) { const z = ends[k][1] - n.elev; if (z > low + p.D) break; if (z < low) last = way.length; low = Math.min(low, z); way.push([ends[k][0], low]); }
+      way.length = last + 1; if (low < -0.01) legs.push({ p, end, V: 0, way, far: way[way.length - 1][0], max: 0, drop: 0, kept: false, drift: 0, at: 0 });
+    }
+    if (legs.length) fronts.push({ node: i, legs, rest: 0, was: 0 });
+  });
+  // air that is carried along (only on request, `opt.airMoves`): the gas at every point moves with the water, against its own rise
+  const carry = opt.airMoves ? { K: (RAIR * TAIR) / (RHO * G), pipe: pipes.map((p) => new Float64Array(p.N + 1)), node: new Float64Array(NN), out: new Map<string, number>(), gone: 0 } : null;
+  const airTravel = () => {
+    const c = carry!, inp = nodes.map(() => [] as { put: (f: number, dv: number) => void; take: () => { M: number; V: number }; away: number; A: number; dx: number }[]);
+    /** The air arrives at a node: into the pocket of its air valve, out through an open surface, or it stays there. */
+    const arrive = (i: number, f: number, dv: number) => {
+      const a = airv[i];
+      if (isRes[i] || tanks[i]) { c.gone += dv; c.out.set(nodes[i].id, (c.out.get(nodes[i].id) ?? 0) + f / HB); }
+      else if (a) { a.m += f / c.K; a.V += dv; } else { nodeC3[i] += f; nodeV[i] += dv; c.node[i] += f; }
+    };
+    pipes.forEach((p, k) => {
+      const air = c.pipe[k], { N, dx, A, z } = p, step1 = dt / dx, full = 0.8 * A * dx, speed = (i: number, a: number, b: number) => airSpeed((0.5 * (p.Qu[i] + p.Qd[i])) / A, (z[b] - z[a]) / ((b - a) * dx), p.D, opt.airMoves!);
+      const move = (i: number, to: number, f: number) => { const dv = (p.V[i] * f) / p.C3[i]; p.C3[i] -= f; p.V[i] -= dv; air[i] -= f; if (to === 0) arrive(p.from, f, dv); else if (to === N) arrive(p.to, f, dv); else { p.C3[to] += f; p.V[to] += dv; air[to] += f; } };
+      let any = false; for (let i = 1; i < N && !any; i++) any = air[i] > 0;
+      if (any) {
+        const plan: [number, number, number][] = [];
+        for (let i = 1; i < N; i++) { const M = air[i]; if (M <= 1e-12) continue; const u = speed(i, i - 1, i + 1); if (u !== 0) plan.push([i, i + Math.sign(u), Math.min(1, Math.abs(u) * step1) * M]); const over = p.V[i] - full; if (over > 0) { const f = Math.min(0.2, (0.5 * over) / p.V[i]) * M; plan.push([i, i - 1, f], [i, i + 1, f]); } }
+        for (const [i, to, f] of plan) if (f > 0) move(i, to, Math.min(f, air[i]));
+      }
+      // from the nodes into this pipe
+      for (const e of [0, 1] as const) {
+        const nd = e ? p.to : p.from, a = airv[nd], M = a ? a.m * c.K : c.node[nd]; if (isRes[nd] || M <= 1e-9 || N < 2) continue;
+        const u = e ? -speed(N - 1, N - 1, N) : speed(1, 0, 1); if (u > 0) inp[nd].push({ away: u, A, dx, take: () => (a ? { M: a.m * c.K, V: a.V } : { M: c.node[nd], V: (nodeV[nd] * c.node[nd]) / nodeC3[nd] }), put: (f, dv) => { const to = e ? N - 1 : 1; p.C3[to] += f; p.V[to] += dv; air[to] += f; } });
+      }
+    });
+    for (let i = 0; i < NN; i++) {
+      const a = airv[i], loose = (f: number, dv: number) => { if (a) { a.m -= f / c.K; a.V -= dv; } else { nodeC3[i] -= f; nodeV[i] -= dv; c.node[i] -= f; } };
+      for (const l of inp[i]) { const { M, V } = l.take(); if (M <= 0 || V <= 0) continue; const part = Math.min(1, (l.away * dt) / l.dx, (l.away * dt * l.A) / V), f = part * M, dv = part * V; loose(f, dv); l.put(f, dv); }
+    }
+    // through pumps, open valves and short pipes the air goes with the water
+    for (const e of elements) {
+      if (Math.abs(e.Q) < 1e-9) continue; const from = e.Q > 0 ? e.i : e.j, to = e.Q > 0 ? e.j : e.i; if (isRes[from] || airv[from] || c.node[from] <= 1e-9) continue;
+      const V = (nodeV[from] * c.node[from]) / nodeC3[from], part = Math.min(1, (Math.abs(e.Q) * dt) / Math.max(V, 1e-9)), f = part * c.node[from], dv = part * V; nodeC3[from] -= f; nodeV[from] -= dv; c.node[from] -= f; arrive(to, f, dv);
+    }
+  };
+  const frontStep = () => {
+    for (const f of fronts) {
+      const a = airv[f.node], total = a ? a.V : 0; if (total <= 0) { if (f.rest || f.legs.some((l) => l.V)) for (const l of f.legs) { l.V = 0; if (l.end) l.p.m1 = l.p.c1 = 0; else l.p.m0 = l.p.c0 = 0; l.at = 0; } f.rest = f.was = 0; continue; }
+      const awayOf = (l: Front) => (l.end ? -l.p.Qu[l.p.N] : l.p.Qu[0]); let come = -(total - f.was) / dt; for (const l of f.legs) come += awayOf(l); f.was = total; // water that reaches the crest, and passes under the air
+      if (total > 1e-3) for (const l of f.legs) { const q = Math.min(awayOf(l), come); l.at = Math.max(0, l.at + dt * airSpeed(Math.max(0, q) / l.p.A, l.way[1][1] / l.way[1][0], l.p.D)); if (l.at > l.drift) l.drift = l.at; }
+      let sum = 0; for (const l of f.legs) { l.V = Math.max(0, l.V + dt * awayOf(l)); sum += l.V; } // Qu: the flows of this step, already in place
+      f.rest = Math.max(0, total - sum); // air drawn by pumps, demands and pipes that rise from the valve stays at the valve
+      let over = sum - total; if (over > 0) for (const l of [...f.legs].sort((x, y) => y.V - x.V)) { const d = Math.min(over, l.V); l.V -= d; over -= d; } // water that has come back to the crest runs over it into the other side
+      for (const l of f.legs) {
+        const p = l.p, x = Math.min(l.V / p.A, l.far), c = l.V > 0 ? interpTable(l.way, x) : 0, other = l.end ? p.m0 : p.m1, m = Math.max(0, Math.min(Math.round(x / p.dx), p.N - 1 - other));
+        if (l.V / p.A > l.far) l.kept = true; if (x > l.max) { l.max = x; l.drop = -c; }
+        if (l.end) { p.m1 = m; p.c1 = c; } else { p.m0 = m; p.c0 = c; }
+      }
+    }
+  };
   // pipes meeting each node (wave speed and area, for slam estimates)
   const nodePipes: { a: number; A: number; L: number }[][] = nodes.map(() => []);
   livePipes.forEach((p) => {
@@ -1582,7 +1663,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       const ve = p.ve;
       if (ve && !ve.H0) ve.H0 = Float64Array.from(H);
       const nk = ve ? ve.J.length : 0;
-      for (let i = 1; i < N; i++) {
+      const m0 = p.m0, m1 = N - p.m1; // the stretch that holds water: the rest is air next to an air valve
+      for (let i = m0 + 1; i < m1; i++) {
         const qa = Qd[i - 1], qb = Qu[i + 1];
         const CP = H[i - 1] + B * qa - fR[i - 1] * qa * Math.abs(qa) - hu[i - 1];
         const CM = H[i + 1] - B * qb + fR[i + 1] * qb * Math.abs(qb) + hu[i + 1];
@@ -1609,10 +1691,11 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         Qun[i] = (CP - Hh) / B;
         Qdn[i] = (Hh - CM) / B;
       }
-      const qa = Qd[N - 1];
-      p.CP = H[N - 1] + B * qa - fR[N - 1] * qa * Math.abs(qa) - hu[N - 1];
-      const qb = Qu[1];
-      p.CM = H[1] - B * qb + fR[1] * qb * Math.abs(qb) + hu[1];
+      const qa = Qd[m1 - 1];
+      p.CP = H[m1 - 1] + B * qa - fR[m1 - 1] * qa * Math.abs(qa) - hu[m1 - 1];
+      const qb = Qu[m0 + 1];
+      p.CM = H[m0 + 1] - B * qb + fR[m0 + 1] * qb * Math.abs(qb) + hu[m0 + 1];
+      p.CP -= p.c1; p.CM -= p.c0; // a water surface that stands below the air valve lowers the head of its pipe
       Sc[p.to] += p.CP / B;
       Sb[p.to] += 1 / B;
       Sc[p.from] += p.CM / B;
@@ -1828,11 +1911,14 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     for (const p of pipes) {
       const { N, B } = p;
       const Ht = Hn[p.to];
-      p.Hn[N] = Ht;
+      p.Hn[N - p.m1] = Ht + p.c1;
       p.Qun[N] = p.Qdn[N] = (p.CP - Ht) / B;
       const Hf = Hn[p.from];
-      p.Hn[0] = Hf;
+      p.Hn[p.m0] = Hf + p.c0;
       p.Qun[0] = p.Qdn[0] = (Hf - p.CM) / B;
+      // where the air stands: its pressure at every point, and the flow of the water surface, ready for the water that comes back
+      for (let i = 0; i <= p.m0 && p.m0; i++) { if (i < p.m0) { p.Hn[i] = p.z[i] + Hf - p.z[0]; p.V[i] = p.C3[i] / Math.max(Hf - p.z[0] + HBc - HV, 1e-9); } p.Qun[i] = p.Qdn[i] = p.Qun[0]; }
+      for (let i = N; i >= N - p.m1 && p.m1; i--) { if (i > N - p.m1) { p.Hn[i] = p.z[i] + Ht - p.z[N]; p.V[i] = p.C3[i] / Math.max(Ht - p.z[N] + HBc - HV, 1e-9); } p.Qun[i] = p.Qdn[i] = p.Qun[N]; }
       if (isRes[p.to]) { const q = p.Qun[N]; entered -= q * dt; passed += Math.abs(q) * dt; rise(p.to, q); airIn(p.to, q); }
       if (isRes[p.from]) { const q = p.Qun[0]; entered += q * dt; passed += Math.abs(q) * dt; rise(p.from, -q); airIn(p.from, -q); }
       for (let i = 0; i <= N; i++) p.Qm1[i] = 0.5 * (p.Qu[i] + p.Qd[i]);
@@ -1841,10 +1927,10 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       [p.Qd, p.Qdn] = [p.Qdn, p.Qd];
       const env = p.env;
       for (let i = 0; i <= N; i++) {
-        const h = p.H[i];
+        const h = i === 0 ? Hf : i === N ? Ht : p.H[i];
         if (h > env.hMax[i]) { env.hMax[i] = h; env.tMax[i] = t; const pr = h - p.z[i]; if (pr > gMaxP + 0.05) { if (gMaxP > -Infinity) tLastExtreme = t; gMaxP = pr; } }
         if (h < env.hMin[i]) { env.hMin[i] = h; env.tMin[i] = t; const pr = h - p.z[i]; if (pr < gMinP - 0.05) { if (gMinP < Infinity) tLastExtreme = t; gMinP = pr; } }
-        if (p.V[i] > env.cavMax[i]) env.cavMax[i] = p.V[i];
+        if (p.V[i] > env.cavMax[i] && (!carry || h - p.z[i] < HV - HB + 0.5)) env.cavMax[i] = p.V[i];
       }
       // pipe forces at every step (a short pulse between two saved frames is still caught)
       const fo = env.force!, cu = p.cuts, kA = (RHO * G * p.A) / 1000;
@@ -1872,6 +1958,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         if (v > e.cavMax[k]) e.cavMax[k] = v;
       }
     }
+    frontStep(); if (opt.airMoves) airTravel();
     Hprev.set(Hn);
     if (frames && step % every === 0 && frame < nFrames) record(t);
     if (prog) {
@@ -1908,6 +1995,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   savs.forEach((sv) => sv && Object.assign(savOut[nodes[sv.node].id], { opened: sv.opened, maxFlow: sv.maxQ }));
   reliefs.forEach((rv) => rv && Object.assign(reliefOut[nodes[rv.node].id], { maxFlow: rv.maxQ, volume: rv.vol }));
   airv.forEach((a, i) => { if (a) airOut[nodes[i].id].maxAir = a.maxAir; else if (outlets[i]) airOut[nodes[i].id].maxAir = outlets[i]!.maxAir; });
+  for (const f of fronts) if (f.legs.some((l) => l.max > 0)) airOut[nodes[f.node].id].legs = f.legs.map((l) => ({ pipe: l.p.env.id, toward: nodes[l.end ? l.p.from : l.p.to].id, reach: l.max, drop: l.drop, drift: l.drift, ...(l.kept ? { kept: l.far < l.p.dx * l.p.N - 1e-6 ? 'a low point' : nodes[l.end ? l.p.from : l.p.to].id } : {}) }));
   for (const ou of outlets) if (ou && airOut[nodes[ou.node].id] && !airOut[nodes[ou.node].id].maxAir) delete airOut[nodes[ou.node].id]; // no air came in: nothing to show
   outlets.forEach((ou) => ou && Object.assign(outletOut[nodes[ou.node].id], { openedAt: ou.tOpen >= 0 && ou.tOpen <= tEnd ? ou.tOpen : -1, maxFlow: ou.maxQ, volume: ou.vol }));
   Object.entries(pumpOut).forEach(([id, o]) => {
@@ -1924,7 +2012,15 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   });
   tanks.forEach((tk) => { if (tk) left += tk.spilled; });
   const stored = elastic() - pockets() - held0 + tankGain, moved = Math.max(passed / 2, Math.abs(entered), left, pipes.reduce((s, p) => s + p.A * p.dx * p.N, 0) * 1e-3);
-  const balance = pipes.some((p) => p.ve) ? undefined : { entered, left, stored, error: entered - left - stored, moved };
+  /** The air left in the pipes, neighbouring points together. */
+  const airRest = (c: NonNullable<typeof carry>): NonNullable<TransientResult['carried']> => {
+    const rest: { pipe?: string; s?: number; node?: string; volume: number }[] = [];
+    pipes.forEach((p, k) => { let M = 0, S = 0; const shut = () => { if (M / HB > 1e-3) rest.push({ pipe: p.env.id, s: S / M, volume: M / HB }); M = S = 0; }; for (let i = 1; i < p.N; i++) { const a = c.pipe[k][i]; if (a / HB > 1e-5) { M += a; S += a * i * p.dx; } else shut(); } shut(); });
+    nodes.forEach((n, i) => { const m = airv[i] ? airv[i]!.m * c.K : c.node[i]; if (m / HB > 1e-3) rest.push({ node: n.id, volume: m / HB }); });
+    return { rest: rest.sort((a, b) => b.volume - a.volume), out: Object.fromEntries(c.out) };
+  };
+  const balance = pipes.some((p) => p.ve) ? undefined : { entered, left, stored, error: entered - left - stored + (carry?.gone ?? 0), moved };
+  const carried = carry ? airRest(carry) : undefined;
   const nodeMaxR: Record<string, number> = {};
   const nodeMinR: Record<string, number> = {};
   nodes.forEach((n, i) => {
@@ -1959,7 +2055,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     airValves: airOut,
     valves: valveOut,
     checkValves: cvOut,
-    outlets: outletOut,
+    outlets: outletOut, ...(carried ? { carried } : {}),
     slams, ...(acted.length ? { acted } : {}),
     steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries([...steady.flows, ...steady0.flows]), ...(steady.running?.size ? { running: Object.fromEntries(steady.running) } : {}) },
     warnings,

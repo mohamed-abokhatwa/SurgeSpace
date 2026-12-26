@@ -7,6 +7,7 @@ import type { Network, ValveLaw } from './engine/types';
 import type { TransientResult } from './engine/transient';
 import { verify } from './verify/trust';
 import { shortestClosing } from './app/closing';
+import { airWhatIf } from './engine/airMove';
 import { runEPS } from './engine/eps';
 import { candidates, optimiseProtection, pipeCandidates, type OptVar } from './engine/optimise';
 import { calibrate, type CalParam } from './app/calibrate';
@@ -19,6 +20,7 @@ import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePl
 export type JobRequest =
   | { id: number; type: 'run'; net: Network }
   | { id: number; type: 'uncertainty'; net: Network }
+  | { id: number; type: 'airMoves'; net: Network; base: { duration: number; dt: number }; restart?: number }
   | { id: number; type: 'verify'; net: Network; result: TransientResult }
   | { id: number; type: 'sizeVessel'; net: Network; node: string }
   | { id: number; type: 'sizeDip'; net: Network; node: string; limits?: DipLimits }
@@ -46,6 +48,8 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'done', result, checks: designChecks(req.net, result) });
     } else if (req.type === 'verify') {
       post({ id: req.id, type: 'done', trust: verify(req.net, req.result) });
+    } else if (req.type === 'airMoves') {
+      post({ id: req.id, type: 'done', air: airWhatIf(req.net, req.base, { restart: req.restart }, (d, t) => post({ id: req.id, type: 'progress', message: `Air run ${Math.min(d + 1, t)} of ${t}…` })) });
     } else if (req.type === 'uncertainty') {
       const base = runSettled(req.net, { frames: 600 });
       const u = uncertainty(req.net, base, (d, t) => post({ id: req.id, type: 'progress', message: `Uncertainty run ${d + 1} of ${t}…` }));

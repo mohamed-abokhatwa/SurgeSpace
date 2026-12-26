@@ -3,15 +3,15 @@
 // between them (same bore, wall and roughness, no device, no demand). They are joined for the run, with every joint
 // kept as a level point, and the results are then given back for every pipe and node as drawn.
 import type { PipeEnvelope, TransientResult } from './transient';
-import { HB, HV, allEvents, type Network, type Pipe } from './types';
+import { HB, HV, allEvents, type NetNode, type Network, type Pipe } from './types';
 
 interface Part { pipe: Pipe; s0: number; reversed: boolean }
 interface Chain { pipe: Pipe; parts: Part[] }
 export interface Joined { net: Network; chains: Map<string, Chain>; inner: Map<string, { pipe: string; s: number }> }
 
 /** Join pipes in series; null when there is little to gain (fewer than 40 joints). */
-export function joinSeries(net: Network, minJoints = 40): Joined | null {
-  if (net.pipes.length <= minJoints) return null;
+export function joinSeries(net: Network, minJoints = 40, near?: (n: NetNode) => boolean): Joined | null {
+  if (net.pipes.length < 2 || (!near && net.pipes.length <= minJoints)) return null;
   const at = new Map<string, Pipe[]>();
   for (const p of net.pipes) for (const id of [p.from, p.to]) (at.get(id) ?? at.set(id, []).get(id)!).push(p);
   const used = new Set<string>();
@@ -20,12 +20,16 @@ export function joinSeries(net: Network, minJoints = 40): Joined | null {
   for (const e of allEvents(net)) e.targets.forEach((t) => used.add(t));
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));
   const alike = (a: Pipe, b: Pipe) => a.diameter === b.diameter && a.roughness === b.roughness && a.fScale === b.fScale && Math.abs(a.wavespeed / b.wavespeed - 1) < 1e-3 && !a.closed && !b.closed && !a.viscoelastic && !b.viscoelastic && !a.checkValve && !b.checkValve && !used.has(a.id) && !used.has(b.id);
-  const joint = (id: string) => {
+  let joint = (id: string): boolean => {
     const n = nodes.get(id), ps = at.get(id) ?? [];
     return !!n && n.kind === 'junction' && ps.length === 2 && ps[0] !== ps[1] && !used.has(id) && !n.vessel && !n.airValve && !n.relief && !n.tank && !n.sav && !n.outlet && !n.demand && !n.emitter && !n.pattern && alike(ps[0], ps[1]);
   };
+  if (near) { // only the joints that follow each other from such a node on
+    const run = new Set<string>(); for (const n of net.nodes) if (near(n)) for (const p0 of at.get(n.id) ?? []) { let p = p0, id = p.from === n.id ? p.to : p.from; while (joint(id) && !run.has(id)) { run.add(id); p = at.get(id)!.find((x) => x !== p)!; id = p.from === id ? p.to : p.from; } }
+    if (!run.size) return null; const all = joint; joint = (id) => run.has(id) && all(id);
+  }
   const joints = net.nodes.filter((n) => joint(n.id)).length;
-  if (joints < minJoints) return null;
+  if (joints < (near ? 1 : minJoints)) return null;
   const seen = new Set<string>(), chains = new Map<string, Chain>(), inner = new Map<string, { pipe: string; s: number }>(), pipes: Pipe[] = [];
   const walk = (p0: Pipe, start: string) => {
     const parts: Part[] = [], profile: { s: number; z: number }[] = [];
@@ -69,6 +73,10 @@ const lerpAt = (s: ArrayLike<number>, v: ArrayLike<number>, x: number, from = 0)
   const r = (x - s[i - 1]) / Math.max(s[i] - s[i - 1], 1e-9);
   return v[i - 1] + Math.min(1, Math.max(0, r)) * (v[i] - v[i - 1]);
 };
+
+/** The joined model a surge run works on: long lines of short pipes, or else only the joints beside the air valves, so that the
+ *  water surface can be followed past them. */
+export const joinedFor = (net: Network): Joined | null => joinSeries(net) ?? (net.settings.airFront === 'valve' ? null : joinSeries(net, 1, (n) => !!n.airValve && !n.airValve.treatAsJunction));
 
 /** The results of the joined model, given back for every pipe and node of the model as drawn. */
 export function spreadSeries(net: Network, j: Joined, r: TransientResult, cavities = true): TransientResult {
@@ -128,7 +136,10 @@ export function spreadSeries(net: Network, j: Joined, r: TransientResult, caviti
     }
     nodeHead[id] = out;
   }
+  // the reach of the air beside a valve, told by the pipe as drawn in which the water surface stood
+  const airValves = Object.fromEntries(Object.entries(r.airValves).map(([id, a]) => [id, !a.legs ? a : { ...a, legs: a.legs.map((l) => { const c = j.chains.get(l.pipe); if (!c || c.parts.length < 2) return l; const x = c.pipe.from === id && c.pipe.to === l.toward ? l.reach : c.pipe.length - l.reach, k = c.parts.find((q) => x <= q.s0 + q.pipe.length + 1e-6) ?? c.parts[c.parts.length - 1]; return { ...l, pipe: k.pipe.id }; }) }]));
+  const carried = r.carried && { ...r.carried, rest: r.carried.rest.map((x) => { const c = x.pipe ? j.chains.get(x.pipe) : undefined; if (!c || c.parts.length < 2) return x; const q = c.parts.find((y) => x.s! <= y.s0 + y.pipe.length + 1e-6) ?? c.parts[c.parts.length - 1], s = x.s! - q.s0; return { ...x, pipe: q.pipe.id, s: q.reversed ? q.pipe.length - s : s }; }) };
   const order = new Map(net.pipes.map((p, i) => [p.id, i]));
   envelopes.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-  return { ...r, envelopes, frameSamples, frameHeads, frameFlows, nodeHead, nodeMax, nodeMin, pipeAdjust, rigidPipes, ...(r.grid ? { grid: { ...r.grid, joined: net.pipes.length - j.net.pipes.length } } : {}), joined: net.pipes.length - j.net.pipes.length, steady: { heads, flows } };
+  return { ...r, airValves, ...(carried ? { carried } : {}), envelopes, frameSamples, frameHeads, frameFlows, nodeHead, nodeMax, nodeMin, pipeAdjust, rigidPipes, ...(r.grid ? { grid: { ...r.grid, joined: net.pipes.length - j.net.pipes.length } } : {}), joined: net.pipes.length - j.net.pipes.length, steady: { heads, flows } };
 }

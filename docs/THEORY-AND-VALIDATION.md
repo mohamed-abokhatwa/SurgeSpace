@@ -29,6 +29,16 @@ discharging C·p^γ at every step.
   and one-way tanks, anticipator, relief, outlets and burst discs, turbines (gate operation and speed). An open outlet lets
   air in when the pressure falls below that outside; the air leaves first, and in the step in which it is out the water
   has only the rest of that step, so the pressure of its arrival does not depend on the time step.
+  Air that comes in at an air valve lies along the pipes that fall away from it. The water surface is followed down each of
+  them (to the next low point, a branch, a device or a change of bore): the points in air are taken out of the calculation, and the
+  head at the end of the column is that of the valve less the drop to the surface. Water that has come back to the crest runs
+  over it into the other side. Against a rigid column over 900 s: within 1 m of 432 m; both calculations agree
+  (`tests/airmove.test.ts`). `airFront: 'valve'` keeps the air at the valve, as many programs do.
+  Air is not carried along in the main run. Afterwards each valve is checked against the velocity up to which a pocket holds
+  its place on a downward slope, (a + 0.56 √sin S) √(gD), a = 0.45 to 0.61 by its size (Escarameia 2005, HR Wallingford; slopes
+  to 22.5°, pipes to 1 m). On request the operation is run again with the air moving at the difference to that velocity
+  (`airSpeed`, `airTravel`): the gas of every calculation point goes with the water, and leaves at air valves and open ends. The
+  extra head loss of a pocket on a slope is reported, not added to that run.
   A relief valve lifts with the pressure, no faster than its opening and closing strokes, and keeps its lift down to its
   closing pressure; lift and pressure are found together in each step. An anticipator also opens above its high set
   point at any moment. Pressure reducers and sustainers pass no water backwards.
