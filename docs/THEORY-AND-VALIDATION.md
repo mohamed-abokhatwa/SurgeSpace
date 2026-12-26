@@ -71,6 +71,8 @@ pressure) with the step cut exactly at the level, rule-based controls with EPANE
 full/empty tank handling. Water quality by Lagrangian segments (EPANET's method): age, trace, first-order bulk and
 wall reactions with mass transfer (Sherwood number), completely mixed tanks, boosters and source concentrations.
 
+Tanks: a full tank whose valve shuts lets in only what leaves it, an empty one gives only what reaches it; with an overflow the surplus spills over its weir. A filling pipe is a node of its own that never lets water back; from above, it discharges at the level of its end; a float valve closes along its law between two levels. In a surge run a full tank always spills (valves at tanks are slower than the surge) and air follows the water into the pipe of an empty one. The steady state is solved directly (sparse LDLᵀ factors of the node matrix); the 24 h of the network ky4 (959 junctions) agree with EPANET 2.2 within 0.02 m.
+
 ## 5. Validation (run in continuous integration unless a script is named)
 | Check | Reference | Result |
 |---|---|---|

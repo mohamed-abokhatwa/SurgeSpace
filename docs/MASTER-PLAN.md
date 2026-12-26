@@ -109,6 +109,15 @@ Goal: look and feel like a large professional application and be simple to follo
 - [x] S11.3 "Not proven yet" instead of a green light; protection proven with length, time step, uncertain inputs and tank size
 - [x] S11.4 Yardstick: half-hour runs of random systems, compared at every point
 
+### Phase 12 — The gaps to the market leader closed (26 Dec 2026, branch `v3-program`, not released)
+- [x] S12.1 Direct solver for steady state and daily operation; full and empty tanks right
+- [x] S12.2 One tank form with a second (filling) pipe and a float valve; read from model databases
+- [x] S12.3 Pump symbol: volute casing
+- [x] S12.4 Several profiles, on screen and in the report
+- [x] S12.5 Every scenario of a database as a case; elements out of use per case; cases put together from parts of others
+- [x] S12.6 Drawings under the model with their layers: DWG, DXF, GIS, KML, pictures, PDF
+- [x] S12.7 Electricity: efficiency by flow, prices by the hour, cost of a day and a year
+
 ### Phase 1 — Engines to professional grade
 - [x] Engine choice: wave engine (method of characteristics, column separation) and rigid-column engine (mass oscillation, slow events) — checked against Jaeger's surge-tank formula and against each other
 - [x] S1.1 Four-quadrant pumps: generic characteristic from the pump curve, or the manufacturer's Suter data; reverse flow and reverse rotation

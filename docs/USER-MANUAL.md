@@ -283,7 +283,8 @@ the day colours the drawing hour by hour with the tank levels.
 ## 5. Daily operation (extended period) and water quality
 
 Results dock → Daily operation.
-- **Tanks:** turn reservoirs into storage tanks (levels above the bottom, diameter).
+- **Tanks:** place a Tank (key G) or set the type of a reservoir to Tank. Its form has the levels, the diameter or a table of volumes, the overflow, and a filling pipe of its own: into the water or from above, with or without a float valve.
+- **Electricity:** price of a kWh, prices by the hour, the charge for the highest power and the efficiency of each pump by its flow give the energy and the cost of a day and a year.
 - **Patterns:** demand multipliers per step (a typical residential day is offered); assign them to junctions or set
   a default pattern.
 - **Controls:** switch pumps, pipes and valves at a time, every day at a clock time, or when a tank level or a node
@@ -306,6 +307,15 @@ Results dock → Live data.
   level as a source's head during a surge run, and calibrate roughness (all pipes or per material) and demand.
 
 > **Worked examples:** [surge and SCADA](https://abokhatwa.com/transient-analysis-scada.html) (what a historian records of a pump trip, and the vessel air alarm) and [field validation of a surge model](https://abokhatwa.com/surge-model-field-validation.html).
+
+### Drawings and maps under the model
+The **Maps** tab of the left panel takes DWG, DXF, shapefiles (with .dbf and .prj, or a zip), GeoJSON, Google Earth files (KML, KMZ), pictures and PDF sheets. Each can be shown or hidden, layer by layer, in one colour or in its own. A drawing lies where its coordinates say; one that lies elsewhere is put over the model and can be lined up with two points. Drawings belong to the project, not to a case, and change no result.
+
+### Several cases
+- A case can leave elements and devices out of use: they stay on the drawing, faint, and nothing is calculated with them (right-click, or *In use* at the top of Properties).
+- *Combine cases* makes a case from parts of others (the demands of one, the protection of another). A shared part follows its source until it is edited.
+- A model database with several scenarios can be opened with all of them as cases.
+- *Profiles* above the long section keeps several routes; ticked ones are shown side by side or on one chart, and printed in the report.
 
 ## 7. Reports and exchange
 
