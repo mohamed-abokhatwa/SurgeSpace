@@ -1204,7 +1204,7 @@ export default function App() {
             <RS icon="setup" label="Run setup" onClick={() => setDialog('setup')} />
             <RS icon="catalogue" label="Catalogues" onClick={() => setDialog('catalogues')} />
           </div></RG>
-          <RG cap="AI">
+          <RG cap="AI" cls="ai">
             <RB icon="ai" label="Copilot" on={showRight && right === 'ai'} onClick={() => (showRight && right === 'ai' ? setRight('props') : openCopilot())} title="AI copilot: build, review, protect, explain and report in plain words" />
             <RB icon="find" label="Review" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'review')!)} title="AI review of the model before running" />
           </RG>
@@ -1246,7 +1246,7 @@ export default function App() {
             <RibbonDrop icon={<Ic name="export" size={20} />} label="Export" items={exportItems} />
             <RB icon="report" label="Report" onClick={openReport} disabled={!result} />
           </RG>
-          <RG cap="AI">
+          <RG cap="AI" cls="ai">
             <RB icon="chat" label="Explain" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'explain')!)} disabled={!result} title="AI explains the results in plain language" />
           </RG>
         </>}
@@ -1263,7 +1263,7 @@ export default function App() {
             ]} title="Genetic algorithm over full surge runs" />
             <RB icon="uncertainty" label="Uncertainty" on={bottom === 'uncertainty'} onClick={() => openTab('uncertainty')} />
           </RG>
-          <RG cap="AI">
+          <RG cap="AI" cls="ai">
             <RB icon="shield" label="AI design" onClick={() => aiTask(AI_TASKS.find((t) => t.id === 'protect')!)} title="AI designs the surge protection by running the options" />
             <RB icon="ai" label="Autopilot" onClick={startAutopilot} title="Every case, every option, ranked by cost" />
           </RG>

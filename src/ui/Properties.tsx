@@ -83,7 +83,7 @@ function Hero({ kind, id, sub, chips, warn, tag }: { kind: Parameters<typeof ElI
         <span className="ph-icon"><ElIcon kind={kind} size={26} /></span>
         <div className="ph-name"><b>{id}</b><span>{sub}</span></div>{tag}
       </div>
-      {chips.length > 0 && <div className={`ph-chips n${chips.length}`}>{chips.map(([l, v]) => <div key={l} className="ph-chip"><span>{l}</span><b>{v}</b></div>)}</div>}
+      {chips.length > 0 && <div className={`ph-chips n${chips.filter(([, v]) => v.length <= 10).length}`}>{chips.map(([l, v]) => <div key={l} className={`ph-chip ${v.length > 10 ? 'wide' : ''}`}><span>{l}</span><b>{v}</b></div>)}</div>}
       {warn && <div className="ph-warn" role="alert">{warn}</div>}
     </div>
   );
