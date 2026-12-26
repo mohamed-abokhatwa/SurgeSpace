@@ -4,6 +4,7 @@ import type { Network, TransientEvent, EventKind } from '../engine/types';
 import { PairsField } from './ValveEditors';
 import { valveKind, EL } from '../app/elements';
 import { tr } from '../app/i18n';
+import { ElIcon } from './Icons';
 import { pumpRatedQ, pumpTorqueQuadratic } from '../engine/hydraulics';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
@@ -33,7 +34,7 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
   const cands = isPump ? net.pumps.map((p) => ({ id: p.id, sub: 'pump' })) : net.valves.filter((v) => !v.orifice && (ev.turbineOp ? !!v.turbine : true)).map((v) => ({ id: v.id, sub: EL[valveKind(v)].short }));
   const k = KINDS.find((x) => `${x.kind}${x.mode ? ':' + x.mode : ''}` === keyOf(ev));
   return (
-    <div className="op-card">
+    <div className="op-card sheet">
       <div className="op-head">
         <span className="op-num">{index + 1}</span>
         <select value={keyOf(ev)} onChange={(e) => {
@@ -43,28 +44,28 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
           const targets = pump === isPump && !!turb === !!ev.turbineOp ? ev.targets : pump ? net.pumps.filter((p) => p.on).map((p) => p.id) : turb ? net.valves.filter((v) => v.turbine).map((v) => v.id) : net.valves.filter((v) => !v.turbine).slice(0, 1).map((v) => v.id);
           set({ kind, pumpMode: pump ? (mode as TransientEvent['pumpMode']) : undefined, torque: mode === 'torque' ? ev.torque ?? [[0, ratedTorque(net, targets[0])], [10, 0]] : undefined, turbineOp: turb, targets, duration: ev.duration ?? 5, curve: mode === 'speed' ? [[0, 1], [20, 0]] : pump || isPump ? undefined : ev.curve, finalOpening: turb === 'rejection' ? 0 : turb === 'acceptance' ? 1 : ev.finalOpening });
         }}>
-          {KINDS.map((x) => <option key={x.label} value={`${x.kind}${x.mode ? ':' + x.mode : ''}`}>{x.label}</option>)}
+          {KINDS.map((x) => <option key={x.label} value={`${x.kind}${x.mode ? ':' + x.mode : ''}`}>{tr(x.label)}</option>)}
         </select>
-        {onRemove && <button className="btn ghost small" onClick={onRemove} aria-label="Remove operation" title="Remove">×</button>}
+        {onRemove && <button className="btn ghost small" onClick={onRemove} aria-label={tr('Remove')} title={tr('Remove')}>×</button>}
       </div>
-      {k && <p className="hint" style={{ margin: '4px 0 8px' }}>{k.hint}</p>}
-      <div className="field"><span>{isPump ? 'Pumps' : 'Valves'}</span></div>
+      {k && <p className="op-say">{tr(k.hint)}</p>}
+      <div className="op-pick"><span>{tr(isPump ? 'Pumps' : 'Valves')}</span>
       <div className="chips">
         {cands.map((c) => {
           const on = ev.targets.includes(c.id);
-          return <button key={c.id} className={`chip ${on ? 'on' : ''}`} onClick={() => set({ targets: on ? ev.targets.filter((x) => x !== c.id) : [...ev.targets, c.id] })}>{c.id} <em>{c.sub}</em></button>;
+          return <button key={c.id} className={`chip ${on ? 'on' : ''}`} onClick={() => set({ targets: on ? ev.targets.filter((x) => x !== c.id) : [...ev.targets, c.id] })}>{c.id} {c.sub !== 'pump' && <em>{c.sub}</em>}</button>;
         })}
-        {!cands.length && <span className="muted small">No {isPump ? 'pumps' : 'valves'} in the model — add one with the drawing tools.</span>}
-      </div>
-      <div className="grid2" style={{ marginTop: 8 }}>
-        <label className="field"><span>Starts at <em className="unit">s</em></span><input type="number" step="0.1" value={ev.start} onChange={(e) => set({ start: num(e.target.value) || 0 })} /></label>
-        {isPump && (ev.pumpMode === 'ramp' || ev.pumpMode === 'start') && <label className="field"><span>Ramp time <em className="unit">s</em></span><input type="number" step="0.5" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
+        {!cands.length && <span className="muted small">{tr(isPump ? 'No pumps in the model yet.' : 'No valves in the model yet.')}</span>}
+      </div></div>
+      <div className="grid2">
+        <label className="field"><span>{tr('Starts at')} <em className="unit">s</em></span><input type="number" step="0.1" value={ev.start} onChange={(e) => set({ start: num(e.target.value) || 0 })} /></label>
+        {isPump && (ev.pumpMode === 'ramp' || ev.pumpMode === 'start') && <label className="field"><span>{tr('Ramp time')} <em className="unit">s</em></span><input type="number" step="0.5" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
         {isPump && (() => { const g = net.pumps.filter((p) => p.group && p.group.units > 1 && ev.targets.includes(p.id)), top = Math.max(0, ...g.map((p) => p.group!.running ?? p.group!.units)); return g.length > 0 && ev.pumpMode !== 'start' && <label className="field"><span>{tr('Pumps of the group')}</span><select value={ev.units ?? ''} onChange={(e) => set({ units: e.target.value ? Number(e.target.value) : undefined })}><option value="">{tr('All that run')}</option>{Array.from({ length: top - 1 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>; })()}
         {!isPump && (
-          <label className="field"><span>Movement</span>
+          <label className="field"><span>{tr('Movement')}</span>
             <select value={ev.curve ? 'curve' : 'stroke'} onChange={(e) => set({ curve: e.target.value === 'curve' ? [[0, ev.kind === 'valveClose' ? 1 : 0], [(ev.duration ?? 5) / 2, 0.2], [ev.duration ?? 5, ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)]] : undefined })}>
-              <option value="stroke">Stroke time and law</option>
-              <option value="curve">Operating curve (time, stroke)</option>
+              <option value="stroke">{tr('Stroke time')}</option>
+              <option value="curve">{tr('Table over time')}</option>
             </select>
           </label>
         )}
@@ -76,15 +77,15 @@ function OperationCard({ net, ev, index, onChange, onRemove }: { net: Network; e
         {ev.when && <label className="field"><span>{tr('Measured at')}</span><input list="op-nodes" value={ev.when.node} onChange={(e) => set({ when: { ...ev.when!, node: e.target.value } })} aria-invalid={!net.nodes.some((n) => n.id === ev.when!.node)} /></label>}
         {ev.when && <label className="field"><span>{tr('Delay after that')} <em className="unit">s</em></span><input type="number" step="1" min={0} value={ev.when.delay ?? 0} onChange={(e) => set({ when: { ...ev.when!, delay: Math.max(0, num(e.target.value) || 0) } })} /></label>}
         {ev.kind === 'valveClose' && !ev.turbineOp && <label className="field"><span>{tr('Pause at upstream pressure')} <em className="unit">m</em></span><input type="number" step="1" value={ev.hold ?? ''} placeholder={tr('no pilot')} title={tr('A pressure-limiting pilot: the valve stops closing while the pressure in front of it is at or above this value.')} onChange={(e) => set({ hold: e.target.value === '' ? undefined : num(e.target.value) })} /></label>}
-        {!isPump && !ev.curve && <label className="field"><span>Stroke time <em className="unit">s</em></span><input type="number" step="0.1" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
-        {!isPump && !ev.curve && <label className="field"><span>Final stroke <em className="unit">0–1</em></span><input type="number" step="0.05" min={0} max={1} value={ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)} onChange={(e) => set({ finalOpening: num(e.target.value) })} /></label>}
+        {!isPump && !ev.curve && <label className="field"><span>{tr('Stroke time')} <em className="unit">s</em></span><input type="number" step="0.1" value={ev.duration ?? 5} onChange={(e) => set({ duration: num(e.target.value) || 0 })} /></label>}
+        {!isPump && !ev.curve && <label className="field"><span>{tr('Final stroke')} <em className="unit">0–1</em></span><input type="number" step="0.05" min={0} max={1} value={ev.finalOpening ?? (ev.kind === 'valveClose' ? 0 : 1)} onChange={(e) => set({ finalOpening: num(e.target.value) })} /></label>}
         {!isPump && !ev.curve && (
-          <label className="field"><span>Stroke law</span>
+          <label className="field"><span>{tr('Stroke law')}</span>
             <select value={ev.exponent ?? 1} onChange={(e) => set({ exponent: num(e.target.value) })}>
-              <option value={0.5}>Fast start (0.5)</option>
-              <option value={1}>Linear (1)</option>
-              <option value={2}>Slow end (2)</option>
-              <option value={3}>Very slow end (3)</option>
+              <option value={0.5}>{tr('Fast at first')}</option>
+              <option value={1}>{tr('Even')}</option>
+              <option value={2}>{tr('Slow at the end')}</option>
+              <option value={3}>{tr('Very slow at the end')}</option>
             </select>
           </label>
         )}
@@ -111,16 +112,16 @@ export function OperationsPanel({ net, setNet }: { net: Network; setNet: SetNet 
   // timeline sketch
   const T = Math.max(net.settings.duration, 1);
   return (
-    <div>
-      <p className="hint" style={{ marginTop: 0 }}>Add every pump and valve action of the scenario. Several operations of the same pump or valve follow each other in time: stop, then start again.</p>
-      {shown.length === 0 && <div className="empty small" style={{ padding: 16 }}>No operations: the run checks the steady state only.</div>}
+    <div className="ops">
+      <p className="ops-say">{tr('What happens during the run. Several operations of one pump or valve follow each other in time: stop, then start again.')}</p>
+      {shown.length === 0 && <div className="empty small" style={{ padding: 16 }}>{tr('No operations: the run checks the steady state only.')}</div>}
       {shown.map((ev, i) => (
         <OperationCard key={i} net={net} ev={ev} index={i} onChange={(e) => write(shown.map((x, k) => (k === i ? e : x)))} onRemove={() => write(shown.filter((_, k) => k !== i))} />
       ))}
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-        <button className="btn small" onClick={() => add('pumpTrip')} disabled={!net.pumps.length}>+ Pump operation</button>
-        <button className="btn small" onClick={() => add('valveClose')} disabled={!net.valves.some((v) => !v.turbine)}>+ Valve operation</button>
-        <button className="btn small" onClick={() => write([...shown, { kind: 'valveClose', turbineOp: 'rejection', targets: net.valves.filter((v) => v.turbine).map((v) => v.id), start: 1, duration: 8, exponent: 1, finalOpening: 0 }])} disabled={!net.valves.some((v) => v.turbine)}>+ Turbine operation</button>
+      <div className="op-add" role="group" aria-label={tr('Add an operation')}>
+        <button type="button" onClick={() => add('pumpTrip')} disabled={!net.pumps.length} title={net.pumps.length ? tr('Add a pump operation') : tr('No pumps in the model yet.')}><ElIcon kind="pump" size={20} />+ {tr('Pump')}</button>
+        <button type="button" onClick={() => add('valveClose')} disabled={!net.valves.some((v) => !v.turbine)} title={net.valves.some((v) => !v.turbine) ? tr('Add a valve operation') : tr('No valves in the model yet.')}><ElIcon kind="lineValve" size={20} />+ {tr('Valve')}</button>
+        <button type="button" onClick={() => write([...shown, { kind: 'valveClose', turbineOp: 'rejection', targets: net.valves.filter((v) => v.turbine).map((v) => v.id), start: 1, duration: 8, exponent: 1, finalOpening: 0 }])} disabled={!net.valves.some((v) => v.turbine)} title={net.valves.some((v) => v.turbine) ? tr('Add a turbine operation') : tr('No turbine in the model yet.')}><ElIcon kind="turbine" size={20} />+ {tr('Turbine')}</button>
       </div>
       {shown.length > 0 && (
         <div className="op-timeline" aria-label="Operations timeline">
@@ -138,9 +139,8 @@ export function OperationsPanel({ net, setNet }: { net: Network; setNet: SetNet 
           <div className="op-axis"><span>0 s</span><span>{(T / 2).toFixed(0)} s</span><span>{T} s</span></div>
         </div>
       )}
-      <div className="label">Run length</div>
-      <div className="grid2">
-        <label className="field"><span>Simulation time <em className="unit">s</em></span><input type="number" value={net.settings.duration} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, duration: Math.max(num(e.target.value) || 1, 0.1) } }))} /></label>
+      <div className="sheet">
+        <label className="field"><span>{tr('Run length')} <em className="unit">s</em></span><input type="number" value={net.settings.duration} onChange={(e) => setNet((n) => ({ ...n, settings: { ...n.settings, duration: Math.max(num(e.target.value) || 1, 0.1) } }))} /></label>
       </div>
     </div>
   );

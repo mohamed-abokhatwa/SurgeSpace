@@ -54,7 +54,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
   return (
     <Modal title="Run Setup" onClose={onClose} wide icon={<Ic name="setup" />} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
       <Tabs tabs={[['run', 'Run'], ['liquid', 'Liquid & site'], ['accuracy', 'Accuracy'], ['checks', 'Design limits'], ['units', 'Units'], ['defaults', 'Element defaults']]} value={tab} onChange={setTab} />
-      <div className="modal-pane">
+      <div className="modal-pane sheet">
         {tab === 'run' && (
           <>
             <RunLength s={s} set={set} result={result ?? null} />
@@ -84,7 +84,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
                 <button className="btn small" onClick={() => setNet((n) => { try { const { heads, flows } = solveSteady({ ...n, settings: { ...n.settings, start: undefined } }); return fillStart(n, { heads: Object.fromEntries(heads), flows: Object.fromEntries(flows) }); } catch { return n; } }, 'Start from the steady state')}>{tr('Fill in the calculated steady state')}</button>
                 {k.problems.map((x) => <p key={x} className="hint bad">{x}</p>)}{k.notes.map((x) => <p key={x} className="hint">{x}</p>)}
               </div>); })()}
-            <label className="row small" style={{ marginTop: 12 }}><input type="checkbox" checked={s.unsteadyFriction} onChange={(e) => set({ unsteadyFriction: e.target.checked })} /> Unsteady friction (Brunone–Vítkovský with Vardy’s coefficient) — realistic wave damping</label>
+            <label className="row small" style={{ marginTop: 12 }}><input type="checkbox" checked={s.unsteadyFriction} onChange={(e) => set({ unsteadyFriction: e.target.checked })} /> {tr('Unsteady friction (Brunone–Vítkovský, Vardy’s coefficient): real damping of the waves')}</label>
             <label className="row small" style={{ marginTop: 6 }}><input type="checkbox" checked={s.pressureDependentDemand} onChange={(e) => set({ pressureDependentDemand: e.target.checked })} /> Pressure-dependent demands during the run (orifice law)</label>
             <div className="grid2" style={{ marginTop: 10 }}>
               <label className="field"><span>Demand model (steady state and daily operation)</span>

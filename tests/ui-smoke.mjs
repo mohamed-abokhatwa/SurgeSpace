@@ -56,6 +56,7 @@ try {
   if (await p.locator('.unfold').count()) await p.locator('.unfold').click(); // folded to a strip while results show on a laptop
   await p.locator('.explorer').getByText('Pumps', { exact: true }).click();
   await p.locator('.explorer').getByText('PU1', { exact: true }).first().click(); await p.waitForTimeout(300);
+  t('the boxes of the property sheet stand under each other', await p.evaluate(() => { const l = new Set(), r = new Set(); for (const f of document.querySelectorAll('.props .field:not(.wide)')) { const i = f.querySelector('input, select'); if (!i || !i.offsetWidth) continue; const q = i.getBoundingClientRect(); l.add(Math.round(q.left)); r.add(Math.round(q.right)); } return l.size === 1 && r.size === 1; }));
   const rows = await p.locator('.props .curve-tbl tbody tr').count();
   await p.locator('.props .curve-tbl input[data-c="1-1"]').fill('76');
   await p.locator('.props .curve-tbl input[data-c="1-1"]').press('Tab'); await p.waitForTimeout(200);
@@ -121,7 +122,7 @@ try {
   await p.reload(); await p.waitForTimeout(2500);
   t('Arabic interface is right to left', (await p.evaluate(() => document.documentElement.dir)) === 'rtl');
   t('start page in Arabic', (await p.evaluate(() => document.querySelector('.start')?.textContent ?? '')).includes('الطيار الآلي'));
-  await p.locator('.start-go').click(); await p.waitForTimeout(300);
+  await p.locator('.start-go').click(); await p.waitForTimeout(300); await p.waitForFunction(() => !document.querySelector('.run-screen'), null, { timeout: 60000 }); await p.waitForTimeout(1500); // the example that opens by itself has run
   t('stages in Arabic', (await p.locator('.stagebar').textContent()).includes('البناء'));
   await p.locator('.stage').nth(1).click(); await p.waitForTimeout(200);
   await p.locator('.dtab').first().click(); await p.waitForTimeout(300);

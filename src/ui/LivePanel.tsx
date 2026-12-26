@@ -39,13 +39,13 @@ export function LivePanel({ net, setNet, eps, onToast }: { net: Network; setNet:
   const cmp = hist && eps ? compareWithData(net, eps, hist, maps) : [];
   return (
     <div className="grid2" style={{ alignItems: 'start' }}>
-      <div>
-        <div className="label" style={{ marginTop: 0 }}>Live source</div>
+      <div className="sheet">
+        <div className="label">Live source</div>
         <div className="grid2">
-          <label className="field"><span>Source</span><select value={src.kind} onChange={(e) => setSrc({ ...src, kind: e.target.value as LiveSource['kind'], url: e.target.value === 'bridge' ? 'ws://localhost:8765' : 'wss://' })}><option value="mqtt">MQTT broker (WebSocket)</option><option value="bridge">SurgeSpace data bridge (OPC UA, Modbus)</option></select></label>
+          <label className="field"><span>Source</span><select value={src.kind} onChange={(e) => setSrc({ ...src, kind: e.target.value as LiveSource['kind'], url: e.target.value === 'bridge' ? 'ws://localhost:8765' : 'wss://' })}><option value="mqtt">MQTT broker</option><option value="bridge">Data bridge: OPC UA, Modbus</option></select></label>
           <label className="field"><span>Address</span><input className="mono" value={src.url} onChange={(e) => setSrc({ ...src, url: e.target.value })} placeholder={src.kind === 'mqtt' ? 'wss://broker:8884/mqtt' : 'ws://localhost:8765'} /></label>
           {src.kind === 'mqtt' && <>
-            <label className="field"><span>Topics (comma separated)</span><input className="mono" value={(src.topics ?? []).join(', ')} onChange={(e) => setSrc({ ...src, topics: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} /></label>
+            <label className="field"><span>Topics, with commas</span><input className="mono" value={(src.topics ?? []).join(', ')} onChange={(e) => setSrc({ ...src, topics: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} /></label>
             <label className="field"><span>User name</span><input value={src.username ?? ''} onChange={(e) => setSrc({ ...src, username: e.target.value || undefined })} autoComplete="off" /></label>
             <label className="field"><span>Password (not saved)</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" /></label>
           </>}

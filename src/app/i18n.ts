@@ -73,7 +73,7 @@ function loadPanels(): Promise<void> {
 }
 const SKIP = 'TEXTAREA, INPUT, CODE, PRE, SCRIPT, STYLE, .md, .no-tr, [contenteditable]';
 const original = new WeakMap<Node, string>();
-const originalTitle = new WeakMap<Element, string>();
+const originalTitle = new WeakMap<Element, string>(), originalPh = new WeakMap<Element, string>();
 /** The Arabic for a whole interface string, keeping a trailing colon or ellipsis and surrounding spaces. */
 export function trText(s: string): string | null {
   const m = /^(\s*)(.*?)(\s*)$/s.exec(s);
@@ -100,7 +100,8 @@ function translateNode(n: Node) {
     return;
   }
   if (n.nodeType !== 1) return;
-  const el = n as Element;
+  const el = n as Element, ph = el.getAttribute('placeholder');
+  if (ph) { if (lang === 'ar') { const t = trText(ph); if (t) { originalPh.set(el, ph); el.setAttribute('placeholder', t); } } else { const o = originalPh.get(el); if (o && trText(o) === ph) el.setAttribute('placeholder', o); } }
   if (el.matches(SKIP)) return;
   const title = el.getAttribute('title');
   if (title) {
@@ -121,7 +122,7 @@ export function startPanelTranslation(root: HTMLElement) {
       else m.addedNodes.forEach(translateNode);
     }
   });
-  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title'] });
+  observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder'] });
   const run = () => { if (lang === 'ar') void loadPanels().then(() => translateNode(root)); else translateNode(root); };
   run();
   subs.add(run);

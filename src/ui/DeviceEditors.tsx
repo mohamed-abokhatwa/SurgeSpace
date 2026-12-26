@@ -5,7 +5,9 @@ import type { DeviceKey } from '../engine/active';
 import type { ReactNode } from 'react';
 import { CurveEditor } from './CurveEditor';
 import { DipTankEditor } from './DipTankEditor';
-import { deviceDefaults } from '../app/elements';
+import { deviceDefaults, type ElementKind } from '../app/elements';
+import { ElIcon } from './Icons';
+import { Group } from './PropGroup';
 import { airValveModel, orificeCurve, vesselGeometry, waterDepthOf } from '../engine/devices';
 import type { TransientResult } from '../engine/transient';
 import type { AirValve, AirValveType, NetNode, OpenTank, ReliefValve, SurgeAnticipationValve, SurgeVessel, VesselShape } from '../engine/types';
@@ -32,25 +34,6 @@ export function Num({ label, value, onChange, scale = 1, step, list, digits = 3,
     </label>
   );
 }
-export function Section({ title, on, onAdd, onRemove, children, hint, use }: { title: string; on: boolean; onAdd: () => void; onRemove: () => void; children: ReactNode; hint?: string; /** Does it work in this case? */ use?: { on: boolean; set: (v: boolean) => void } }) {
-  return (
-    <details className="dev" open={on}>
-      <summary><span>{title}</span>{on ? use && !use.on ? <span className="pill">{tr('out of use')}</span> : <span className="pill good">in model</span> : <span className="muted">none</span>}</summary>
-      {on ? (
-        <div className="dev-body">
-          {children}
-          <div className="row" style={{ gap: 6 }}>{use && <button className="btn small" onClick={() => use.set(!use.on)} title={tr('It stays in the model with its data; only the run goes without it')}>{use.on ? tr('Take out of use') : tr('Put in use')}</button>}<button className="btn small ghost" onClick={onRemove}>Remove</button></div>
-        </div>
-      ) : (
-        <div className="dev-body">
-          {hint && <p className="muted" style={{ margin: 0 }}>{hint}</p>}
-          <button className="btn small" onClick={onAdd}>+ Add {title.toLowerCase()}</button>
-        </div>
-      )}
-    </details>
-  );
-}
-
 const DN_LIST = [25, 50, 80, 100, 150, 200, 250, 300];
 const SMALL_LIST = [1.6, 2.4, 3, 5, 8, 12];
 export function DeviceDatalists() {
@@ -83,7 +66,7 @@ function VesselEditor({ n, setNode, steadyHead }: { n: NetNode; setNode: SetNode
         {v.shape !== 'sphere' && <Num label="Diameter (m)" value={v.diameter} optional onChange={(x) => set({ diameter: x })} />}
         <Num label="Bottom level (m)" value={v.bottomElev} optional onChange={(x) => set({ bottomElev: x })} />
       </div>
-      <p className="muted dev-note">{g.shape === 'vertical' ? `Ø ${fmt(g.D, 2)} m × ${fmt(g.L, 2)} m high` : g.shape === 'horizontal' ? `Ø ${fmt(g.D, 2)} m × ${fmt(g.L, 2)} m long` : `Ø ${fmt(g.D, 2)} m`} · bottom at {fmt(bottom, 2)} m{waterDepth !== undefined ? ` · water ${fmt(waterDepth, 2)} m deep at start` : ''}</p>
+      <p className="muted dev-note">{g.shape === 'vertical' ? `Ø ${fmt(g.D, 2)} m × ${fmt(g.L, 2)} m ${tr('high')}` : g.shape === 'horizontal' ? `Ø ${fmt(g.D, 2)} m × ${fmt(g.L, 2)} m ${tr('long')}` : `Ø ${fmt(g.D, 2)} m`} · {tr('bottom at')} {fmt(bottom, 2)} m{waterDepth !== undefined ? ` · ${tr('water at the start')} ${fmt(waterDepth, 2)} m` : ''}</p>
       <div className="grid2">
         <label className="field"><span>Gas given as</span>
           <select value={v.gasInput ?? 'volume'} onChange={(e) => {
@@ -101,7 +84,7 @@ function VesselEditor({ n, setNode, steadyHead }: { n: NetNode; setNode: SetNode
         <Num label="Polytropic n" value={v.n} step={0.05} onChange={(x) => set({ n: Math.min(Math.max(x ?? 1.2, 1), 1.4) })} />
         <Num label="Dip tube height (m)" value={v.dipTubeHeight} optional onChange={(x) => set({ dipTubeHeight: x })} />
       </div>
-      <label className="row dev-check"><input type="checkbox" checked={!!v.bladder} onChange={(e) => set({ bladder: e.target.checked })} /> Bladder / diaphragm (gas never reaches the pipe)</label>
+      <label className="row dev-check"><input type="checkbox" checked={!!v.bladder} onChange={(e) => set({ bladder: e.target.checked })} /> {tr('Bladder: gas never reaches the pipe')}</label>
       {steadyHead !== undefined && v.gasInput === 'precharge' && (v.prechargeHead ?? 0) >= steadyHead - bottom && <p className="dev-warn">The pre-charge is at or above the operating pressure (≈{fmt(steadyHead - bottom, 1)} m): the tank would hold no water.</p>}
       <div className="label">Connection</div>
       <div className="grid2">
@@ -109,17 +92,17 @@ function VesselEditor({ n, setNode, steadyHead }: { n: NetNode; setNode: SetNode
         <Num label="Length (m)" value={v.connLength} optional onChange={(x) => set({ connLength: x })} />
         <label className="field"><span>Inflow path</span>
           <select value={v.inlet ?? 'orifice'} onChange={(e) => set({ inlet: e.target.value as 'orifice' | 'checkBypass', bypassDiameter: v.bypassDiameter ?? v.connDiameter / 3 })}>
-            <option value="orifice">Connection (K in)</option>
-            <option value="checkBypass">Non-return valve + bypass</option>
+            <option value="orifice">Connection, K in</option>
+            <option value="checkBypass">Check valve + bypass</option>
           </select>
         </label>
-        <Num label="K out (to pipe)" value={v.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
+        <Num label="K out, to the pipe" value={v.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
         {v.inlet === 'checkBypass' ? (
           <>
             <Num label="Bypass Ø (mm)" value={v.bypassDiameter} scale={1000} digits={0} onChange={(x) => set({ bypassDiameter: Math.max(x ?? 0.01, 0.005) })} />
             <Num label="Bypass K" value={v.bypassK ?? 1} step={0.1} onChange={(x) => set({ bypassK: Math.max(x ?? 1, 0) })} />
           </>
-        ) : <Num label="K in (to tank)" value={v.kIn} step={0.1} onChange={(x) => set({ kIn: Math.max(x ?? 0, 0) })} />}
+        ) : <Num label="K in, to the tank" value={v.kIn} step={0.1} onChange={(x) => set({ kIn: Math.max(x ?? 0, 0) })} />}
       </div>
     </>
   );
@@ -135,9 +118,9 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
   const usesSmall = type !== 'vacuumBreaker' && type !== 'curve';
   return (
     <>
-      <label className="row dev-check"><input type="checkbox" checked={!!a.treatAsJunction} onChange={(e) => set({ treatAsJunction: e.target.checked })} /> Treat as junction (keep the valve but leave it out of the run)</label>
+      {a.treatAsJunction && <label className="row"><input type="checkbox" checked onChange={() => set({ treatAsJunction: false })} /> {tr('Left out of the run (imported as a plain junction)')}</label>}
       <div className="grid2">
-        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Type</span>
+        <label className="field wide"><span>Type</span>
           <select value={type} onChange={(e) => set({ type: e.target.value as AirValveType })}>
             <option value="double">Double-acting (air in and out)</option>
             <option value="threeStage">Three-stage, anti-slam</option>
@@ -148,11 +131,11 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         </label>
         {usesIn && <Num label="Inflow orifice (mm)" value={a.inDiameter} scale={1000} list="dn-sizes" digits={1} onChange={(x) => set({ inDiameter: Math.max(x ?? 0.05, 0.001) })} />}
         {usesOut && <Num label={type === 'threeStage' ? 'Large outflow orifice (mm)' : 'Outflow orifice (mm)'} value={a.outDiameter} scale={1000} list="dn-sizes" digits={1} onChange={(x) => set({ outDiameter: Math.max(x ?? 0.01, 0.0005) })} />}
-        {usesSmall && <Num label={type === 'double' ? 'Small orifice (mm, optional)' : 'Small orifice (mm)'} value={a.smallDiameter ?? (type === 'double' ? undefined : Math.max(a.outDiameter / 10, 0.002))} scale={1000} list="small-sizes" digits={1} optional={type === 'double'} onChange={(x) => set({ smallDiameter: x })} />}
+        {usesSmall && <Num label={type === 'double' ? 'Small orifice (mm)' : 'Small orifice (mm)'} value={a.smallDiameter ?? (type === 'double' ? undefined : Math.max(a.outDiameter / 10, 0.002))} scale={1000} list="small-sizes" digits={1} optional={type === 'double'} onChange={(x) => set({ smallDiameter: x })} />}
         {type === 'threeStage' && <Num label="Switch overpressure (m)" value={a.switchHead ?? 0.3} step={0.05} onChange={(x) => set({ switchHead: Math.max(x ?? 0.3, 0.001) })} />}
         {type === 'threeStage' && <Num label="Or switch at this air volume (L)" value={a.switchVolume} scale={1000} digits={1} onChange={(x) => set({ switchVolume: x && x > 0 ? x : undefined })} />}
-        <Num label="Air already there before the event (L)" value={a.initialAir} scale={1000} digits={1} onChange={(x) => set({ initialAir: x && x > 0 ? x : undefined })} />
-        {type !== 'vacuumBreaker' && type !== 'releaseOnly' && type !== 'curve' && <Num label="Outlet closes slowly in (s)" value={a.closeTime} step={0.1} onChange={(x) => set({ closeTime: x && x > 0 ? x : undefined })} />}
+        <Num label="Air there at the start (L)" value={a.initialAir} scale={1000} digits={1} optional onChange={(x) => set({ initialAir: x && x > 0 ? x : undefined })} />
+        {type !== 'vacuumBreaker' && type !== 'releaseOnly' && type !== 'curve' && <Num label="Outlet closes slowly in (s)" value={a.closeTime} step={0.1} optional onChange={(x) => set({ closeTime: x && x > 0 ? x : undefined })} />}
         {type !== 'curve' && <Num label="Cd inflow" value={a.cdIn ?? 0.6} step={0.05} onChange={(x) => set({ cdIn: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
         {type !== 'curve' && type !== 'vacuumBreaker' && <Num label="Cd outflow" value={a.cdOut ?? 0.6} step={0.05} onChange={(x) => set({ cdOut: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
       </div>
@@ -161,7 +144,7 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <>
           <CurveEditor title="Air inflow (vacuum)" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.inCurve} onChange={(c) => set({ inCurve: c })} height={130} />
           <CurveEditor title="Air outflow" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.outCurve} onChange={(c) => set({ outCurve: c })} height={130} />
-          <label className="row small"><input type="checkbox" checked={!!a.slamCurve} onChange={(e) => set(e.target.checked ? { slamCurve: (a.outCurve ?? []).map(([p, q]): [number, number] => [p, +(q * 0.1).toFixed(1)]), switchHead: a.switchHead ?? 0.3 } : { slamCurve: undefined })} /> Anti-slam: closes to a small orifice when air leaves fast</label>
+          <label className="row"><input type="checkbox" checked={!!a.slamCurve} onChange={(e) => set(e.target.checked ? { slamCurve: (a.outCurve ?? []).map(([p, q]): [number, number] => [p, +(q * 0.1).toFixed(1)]), switchHead: a.switchHead ?? 0.3 } : { slamCurve: undefined })} /> Anti-slam: closes to a small orifice when air leaves fast</label>
           {a.slamCurve && <><Num label="Switch overpressure (m)" value={a.switchHead ?? 0.3} step={0.05} onChange={(x) => set({ switchHead: Math.max(x ?? 0.3, 0.001) })} />
             <CurveEditor title="Air outflow after the switch" xLabel="Pressure difference (kPa)" yLabel="Free air flow (Nm³/h)" value={a.slamCurve} onChange={(c) => set({ slamCurve: c })} height={130} /></>}
           <button className="btn small" onClick={() => {
@@ -211,7 +194,7 @@ function TankEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
   return (
     <>
       <div className="grid2">
-        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Kind</span>
+        <label className="field wide"><span>Kind</span>
           <select value={t.oneWay ? 'oneway' : t.differential ? 'diff' : 'open'} onChange={(e) => { const k = e.target.value; set({ oneWay: k === 'oneway', differential: k === 'diff' ? (t.differential ?? { riserDiameter: Math.max(t.diameter / 3, 0.3), portArea: Math.PI / 4 * (t.diameter / 3) ** 2 * 0.1, portCd: 0.6 }) : undefined }); }}>
             <option value="open">Open surge tank (standpipe)</option>
             <option value="diff">Differential surge tank (riser and chamber)</option>
@@ -237,9 +220,10 @@ function TankEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <Num label="K out" value={t.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
       </div>
       {!t.oneWay && (
-        <label className="field" style={{ marginTop: 6 }}><span>Variable plan area (optional): water level m, area m² — one pair per line</span>
+        <div>
+          <div className="label" style={{ marginBottom: 7 }}>{tr('Area that changes with the level (optional)')}</div>
           <CurveEditor xLabel="Level (m)" yLabel="Area (m²)" minPoints={2} value={t.areaCurve} onChange={(rows) => { const ok = rows.filter((r) => r[1] > 0); set({ areaCurve: ok.length >= 2 ? ok : undefined }); }} />
-        </label>
+        </div>
       )}
       <p className="muted dev-note">{t.oneWay ? 'A non-return valve lets water flow only from the tank into the pipe, when the pipe head falls below the tank level. Keep the water level below the steady head.' : t.differential ? 'The riser follows the pipe head directly; the chamber fills and empties through the ports, whose loss damps the oscillation. The riser overflows into the chamber. Graphs show both levels.' : 'Open to air; the water level starts at the steady head and moves with the surge. Water above the top spills.'}</p>
     </>
@@ -260,13 +244,13 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <Num label="Opening time (s)" value={s.openTime} onChange={(x) => set({ openTime: Math.max(x ?? 1, 0.01) })} />
         {s.closeOn !== 'pressure' && <Num label="Held open (s)" value={s.holdTime} onChange={(x) => set({ holdTime: Math.max(x ?? 0, 0) })} />}
         <Num label="Closing time (s)" value={s.closeTime} onChange={(x) => set({ closeTime: Math.max(x ?? 10, 0.01) })} />
-        <label className="field" style={{ gridColumn: '1 / -1' }}><span>Starts to close</span>
+        <label className="field wide"><span>Starts to close</span>
           <select value={s.closeOn ?? 'time'} onChange={(e) => set({ closeOn: e.target.value === 'pressure' ? 'pressure' : undefined })}>
             <option value="time">After the time it is held open</option>
             <option value="pressure">When the pressure is back above the low set point</option>
           </select>
         </label>
-        <label className="field" style={{ gridColumn: '1 / -1' }}><span>May open again</span>
+        <label className="field wide"><span>May open again</span>
           <select value={s.again ?? 'closed'} onChange={(e) => set({ again: e.target.value === 'closed' ? undefined : (e.target.value as SurgeAnticipationValve['again']) })}>
             <option value="closed">As soon as it has closed</option>
             <option value="recovered">When the pressure has recovered</option>
@@ -279,48 +263,31 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
   );
 }
 
+interface Device { key: DeviceKey; kind: ElementKind; title: string; hint: string; on: boolean; add: () => Partial<NetNode>; edit: () => ReactNode }
+function devicesAt(n: NetNode, setNode: SetNode, result: TransientResult | null): Device[] {
+  const H0 = result?.steady.heads[n.id], p0 = H0 !== undefined ? H0 - n.elev : undefined;
+  return [
+    { key: 'vessel', kind: 'airVessel', title: 'Air vessel', on: !!n.vessel && !n.vessel.dipTube, hint: 'Closed tank with an air cushion (surge vessel), with or without a bladder.', add: () => ({ vessel: { volume: 10, gasVolume: 5, n: 1.2, connDiameter: 0.3, kIn: 2.5, kOut: 0.5 } }), edit: () => <VesselEditor n={n} setNode={setNode} steadyHead={H0} /> },
+    { key: 'vessel', kind: 'dipTank', title: 'Dipping-tube tank', on: !!n.vessel?.dipTube, hint: 'Tank open to the air through a tube that hangs in it: no compressor.', add: () => deviceDefaults('dipTank', n), edit: () => <DipTankEditor key={n.id} n={n} setNode={setNode} /> },
+    { key: 'airValve', kind: 'airValve', title: 'Air valve', on: !!n.airValve, hint: 'Admits air when the pressure drops below atmospheric, and releases it again.', add: () => ({ airValve: { inDiameter: 0.1, outDiameter: 0.025, type: 'double' } }), edit: () => <AirValveEditor key={n.id} n={n} setNode={setNode} /> },
+    { key: 'tank', kind: n.tank?.oneWay ? 'feedTank' : 'standpipe', title: 'Standpipe or feed tank', on: !!n.tank, hint: 'Open standpipe, or a one-way feed tank with a non-return valve.', add: () => ({ tank: { diameter: 2, bottomElev: n.elev, topElev: Math.ceil((H0 ?? n.elev + 20) + 10), connDiameter: 0.3, kIn: 1, kOut: 1 } }), edit: () => <TankEditor n={n} setNode={setNode} /> },
+    { key: 'sav', kind: 'anticipator', title: 'Anticipator valve', on: !!n.sav, hint: 'Opens on the low-pressure wave so the returning up-surge is discharged.', add: () => ({ sav: { diameter: 0.15, cd: 0.6, lowSet: Math.max(Math.round((p0 ?? 30) * 0.8), 1), openTime: 2, holdTime: 10, closeTime: 30 } }), edit: () => <SavEditor n={n} setNode={setNode} /> },
+    { key: 'relief', kind: 'relief', title: 'Pressure relief valve', on: !!n.relief, hint: 'Opens above its set pressure and discharges to air.', add: () => ({ relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7, openTime: 0.5, closeTime: 2 } }), edit: () => <ReliefEditor n={n} setNode={setNode} /> },
+    { key: 'outlet', kind: n.outlet?.trigger === 'pressure' ? 'burstDisc' : 'blowoff', title: 'Blow-off', on: !!n.outlet, hint: 'Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure.', add: () => ({ outlet: { diameter: 0.1, cd: 0.6, trigger: 'time', time: 1, openTime: 0.5 } }), edit: () => <OutletEditor n={n} setOutlet={(p) => setNode(n.id, (x) => ({ ...x, outlet: { ...x.outlet!, ...p } }))} /> },
+  ];
+}
+/** The devices a junction has, each a section with its data. */
 export function DeviceEditors({ n, setNode, result }: { n: NetNode; setNode: SetNode; result: TransientResult | null }) {
-  const H0 = result?.steady.heads[n.id];
-  const p0 = H0 !== undefined ? H0 - n.elev : undefined;
-  const use = (k: DeviceKey) => ({ on: !n.idle?.includes(k), set: (v: boolean) => setNode(n.id, (x) => { const idle = [...(x.idle ?? []).filter((q) => q !== k), ...(v ? [] : [k])]; return { ...x, idle: idle.length ? idle : undefined }; }) });
-  return (
-    <div className="devices">
-      <DeviceDatalists />
-      <Section title="Dipping-tube tank" use={use('vessel')} on={!!n.vessel?.dipTube} hint="Tank open to the air through a tube that hangs in it: no compressor."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, ...deviceDefaults('dipTank', x) }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
-        <DipTankEditor key={n.id} n={n} setNode={setNode} />
-      </Section>
-      <Section title="Air vessel" use={use('vessel')} on={!!n.vessel && !n.vessel.dipTube} hint="Closed tank with an air cushion (surge vessel), with or without a bladder."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, vessel: { volume: 10, gasVolume: 5, n: 1.2, connDiameter: 0.3, kIn: 2.5, kOut: 0.5 } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
-        <VesselEditor n={n} setNode={setNode} steadyHead={H0} />
-      </Section>
-      <Section title="Air valve" use={use('airValve')} on={!!n.airValve} hint="Admits air when the pressure drops below atmospheric, and releases it again."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, airValve: { inDiameter: 0.1, outDiameter: 0.025, type: 'double' } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, airValve: undefined }))}>
-        <AirValveEditor key={n.id} n={n} setNode={setNode} />
-      </Section>
-      <Section title="Standpipe or feed tank" use={use('tank')} on={!!n.tank} hint="Open standpipe, or a one-way feed tank with a non-return valve."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, tank: { diameter: 2, bottomElev: n.elev, topElev: Math.ceil((H0 ?? n.elev + 20) + 10), connDiameter: 0.3, kIn: 1, kOut: 1 } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, tank: undefined }))}>
-        <TankEditor n={n} setNode={setNode} />
-      </Section>
-      <Section title="Anticipator valve" use={use('sav')} on={!!n.sav} hint="Opens on the low-pressure wave so the returning up-surge is discharged."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, sav: { diameter: 0.15, cd: 0.6, lowSet: Math.max(Math.round((p0 ?? 30) * 0.8), 1), openTime: 2, holdTime: 10, closeTime: 30 } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, sav: undefined }))}>
-        <SavEditor n={n} setNode={setNode} />
-      </Section>
-      <Section title="Pressure relief valve" use={use('relief')} on={!!n.relief} hint="Opens above its set pressure and discharges to air."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7, openTime: 0.5, closeTime: 2 } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, relief: undefined }))}>
-        <ReliefEditor n={n} setNode={setNode} />
-      </Section>
-      <Section title="Blow-off" use={use('outlet')} on={!!n.outlet} hint="Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure."
-        onAdd={() => setNode(n.id, (x) => ({ ...x, outlet: { diameter: 0.1, cd: 0.6, trigger: 'time', time: 1, openTime: 0.5 } }))}
-        onRemove={() => setNode(n.id, (x) => ({ ...x, outlet: undefined }))}>
-        <OutletEditor n={n} setOutlet={(p) => setNode(n.id, (x) => ({ ...x, outlet: { ...x.outlet!, ...p } }))} />
-      </Section>
-    </div>
-  );
+  const has = devicesAt(n, setNode, result).filter((d) => d.on); if (!has.length) return null;
+  const work = (k: DeviceKey, v: boolean) => setNode(n.id, (x) => { const idle = [...(x.idle ?? []).filter((q) => q !== k), ...(v ? [] : [k])]; return { ...x, idle: idle.length ? idle : undefined }; });
+  return <><DeviceDatalists />{has.map((d) => { const on = !n.idle?.includes(d.key); return (
+    <Group key={d.title} title={tr(d.title)} icon={<ElIcon kind={d.kind} size={18} />} right={on ? undefined : <span className="pill">{tr('out of use')}</span>}>
+      {d.edit()}
+      <div className="dev-foot"><label className="row" title={tr('It stays in the model with its data; only the run goes without it')}><input type="checkbox" checked={on} onChange={(e) => work(d.key, e.target.checked)} /> {tr('In use')}</label><button className="btn small ghost" onClick={() => setNode(n.id, (x) => ({ ...x, [d.key]: undefined }))}>{tr('Remove')}</button></div>
+    </Group>); })}</>;
+}
+/** What can be added to a junction. */
+export function AddDevice({ n, setNode, result }: { n: NetNode; setNode: SetNode; result: TransientResult | null }) {
+  const all = devicesAt(n, setNode, result), free = all.filter((d) => !d.on && !(d.key === 'vessel' && n.vessel));
+  return <Group title={tr(all.some((d) => d.on) ? 'Add another protection' : 'Add surge protection')}><div className="dev-add">{free.map((d) => <button key={d.title} type="button" title={tr(d.hint)} onClick={() => setNode(n.id, (x) => ({ ...x, ...d.add() }))}><ElIcon kind={d.kind} size={20} /><span>{tr(d.title)}</span></button>)}</div></Group>;
 }

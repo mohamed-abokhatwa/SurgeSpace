@@ -5,7 +5,8 @@ import { defaultTank, tankBase, tankProblems, tankVolume } from '../engine/tanks
 import { tr } from '../app/i18n';
 import { fmtQ, useUnits } from '../app/units';
 import { isAssumed } from '../app/guess';
-import { Group, QNum } from './Properties';
+import { QNum } from './Properties';
+import { Group } from './PropGroup';
 import { PairsField } from './ValveEditors';
 
 export function TankForm({ n, net, set }: { n: NetNode; net: Network; set: (p: Partial<NetNode>) => void }) {
@@ -28,7 +29,7 @@ export function TankForm({ n, net, set }: { n: NetNode; net: Network; set: (p: P
           <QNum label={tr('Lowest in operation')} q="elevation" value={at(s.minLevel)} digits={2} onChange={(v) => v !== undefined && put({ minLevel: r3(v - base) })} />
           <QNum label={tr('Bottom')} q="elevation" value={base} digits={2} onChange={(v) => v !== undefined && bottom(v)} />
         </div>
-        <label className="field"><span>{tr('Shape')}</span><select value={shape} onChange={(e) => put({ volumeCurve: e.target.value === 'table' ? [0, s.maxLevel / 2, s.maxLevel].map((l) => [r3(l), r3(tankVolume(s, l) - tankVolume(s, 0))] as [number, number]) : undefined, minVolume: undefined })}><option value="round">{tr('Same area at every level')}</option><option value="table">{tr('Table of levels and volumes')}</option></select></label>
+        <label className="field wide"><span>{tr('Shape')}</span><select value={shape} onChange={(e) => put({ volumeCurve: e.target.value === 'table' ? [0, s.maxLevel / 2, s.maxLevel].map((l) => [r3(l), r3(tankVolume(s, l) - tankVolume(s, 0))] as [number, number]) : undefined, minVolume: undefined })}><option value="round">{tr('Same area at every level')}</option><option value="table">{tr('Table of levels and volumes')}</option></select></label>
         {shape === 'round' ? <div className="grid2">
           <QNum label={tr('Inside diameter')} q="length" assumed={isAssumed(n, 'storage')} value={s.diameter} digits={2} onChange={(v) => v !== undefined && v > 0 && put({ diameter: v, minVolume: undefined })} />
           <QNum label={tr('or plan area')} q="area" value={(Math.PI / 4) * s.diameter ** 2} digits={2} onChange={(v) => v !== undefined && v > 0 && put({ diameter: Math.round(Math.sqrt((4 * v) / Math.PI) * 1e5) / 1e5, minVolume: undefined })} />
@@ -36,14 +37,14 @@ export function TankForm({ n, net, set }: { n: NetNode; net: Network; set: (p: P
         <p className="hint">{tr('Volume')} <b>{fmtQ(size, 'volume', 0, units)}</b>, {tr('of which between the lowest and highest level')} <b>{fmtQ(use, 'volume', 0, units)}</b>.</p>
       </Group>
       <Group title={tr('Filling')}>
-        <label className="field"><span>{tr('Pipe that fills the tank')}</span><select value={inlet?.pipe ?? ''} onChange={(e) => (e.target.value ? putIn({ pipe: e.target.value }) : putIn(null))}>
-          <option value="">{tr('No separate one: every pipe can fill and empty it')}</option>
+        <label className="field wide"><span>{tr('Pipe that fills the tank')}</span><select value={inlet?.pipe ?? ''} onChange={(e) => (e.target.value ? putIn({ pipe: e.target.value }) : putIn(null))}>
+          <option value="">{tr('None: every pipe fills and empties it')}</option>
           {pipes.map((p) => <option key={p.id} value={p.id}>{p.id} ({tr('from')} {other(p.id)})</option>)}
           {inlet && !pipes.some((p) => p.id === inlet.pipe) && <option value={inlet.pipe}>{inlet.pipe}?</option>}
         </select></label>
         {!pipes.length && <p className="hint">{tr('Connect the pipes first. A second pipe can then be chosen here as the one that fills the tank.')}</p>}
         {inlet && <>
-          <label className="field"><span>{tr('It ends')}</span><select value={inlet.top === undefined ? 'low' : 'top'} onChange={(e) => putIn({ top: e.target.value === 'top' ? r3(Math.min(s.maxLevel, Math.max(s.initLevel + 0.3, s.maxLevel - 0.3))) : undefined })}><option value="low">{tr('in the water')}</option><option value="top">{tr('above the water, and falls into the tank')}</option></select></label>
+          <label className="field wide"><span>{tr('It ends')}</span><select value={inlet.top === undefined ? 'low' : 'top'} onChange={(e) => putIn({ top: e.target.value === 'top' ? r3(Math.min(s.maxLevel, Math.max(s.initLevel + 0.3, s.maxLevel - 0.3))) : undefined })}><option value="low">{tr('in the water')}</option><option value="top">{tr('above the water, and falls into the tank')}</option></select></label>
           {inlet.top !== undefined && <QNum label={tr('Level of the pipe end (its highest point)')} q="elevation" value={at(inlet.top)} digits={2} onChange={(v) => v !== undefined && putIn({ top: r3(v - base) })} />}
           <label className="row dev-check"><input type="checkbox" checked={!!f} onChange={(e) => putIn({ float: e.target.checked ? { start: r3(Math.max(s.maxLevel - 1, (s.minLevel + s.maxLevel) / 2)), closed: r3(s.maxLevel - 0.1), diameter: pipes.find((p) => p.id === inlet.pipe)?.diameter, kOpen: 5, law: 'area' } : undefined })} /> {tr('Float (altitude) valve that closes as the tank fills')}</label>
           {f && <div className="grid2">
@@ -58,7 +59,7 @@ export function TankForm({ n, net, set }: { n: NetNode; net: Network; set: (p: P
         <QNum label={tr('Water coming in from elsewhere')} q="flow" value={s.inflow ?? 0} onChange={(v) => put({ inflow: v || undefined })} />
       </Group>
       <Group title={tr('When it is full')} open={!!s.overflow || !!s.weir}>
-        <label className="field"><span>{tr('In a day of operation')}</span><select value={s.overflow ? 'spill' : 'shut'} onChange={(e) => put({ overflow: e.target.value === 'spill' || undefined })}><option value="shut">{tr('its valve lets in only what leaves')}</option><option value="spill">{tr('it overflows')}</option></select></label>
+        <label className="field wide"><span>{tr('In a day of operation')}</span><select value={s.overflow ? 'spill' : 'shut'} onChange={(e) => put({ overflow: e.target.value === 'spill' || undefined })}><option value="shut">{tr('its valve lets in only what leaves')}</option><option value="spill">{tr('it overflows')}</option></select></label>
         <label className="row dev-check"><input type="checkbox" checked={!!s.weir} onChange={(e) => put({ weir: e.target.checked ? { coefficient: 1.8, length: r3(Math.min(2, Math.PI * Math.max(s.diameter, 0.3))) } : undefined })} /> {tr('Overflow weir: the water stands above it while it spills')}</label>
         {s.weir && <div className="grid2"><QNum label={tr('Weir length')} q="length" value={s.weir.length} digits={2} onChange={(v) => v !== undefined && v > 0 && put({ weir: { ...s.weir!, length: v } })} /><label className="field"><span>{tr('Weir coefficient')}</span><input type="number" step="any" min={0} value={s.weir.coefficient} onChange={(e) => put({ weir: { ...s.weir!, coefficient: Math.max(0.1, Number(e.target.value) || 1.8) } })} /></label></div>}
         <p className="hint">{tr('In a surge run a full tank always overflows: valves at tanks are too slow to follow it. An empty one lets air follow the water into its pipe.')}</p>

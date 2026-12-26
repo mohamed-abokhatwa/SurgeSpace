@@ -48,8 +48,8 @@ export function DipTankEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) 
       <div className="grid2">
         <Num label="Diameter (mm)" value={v.connDiameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ connDiameter: Math.max(x ?? 0.1, 0.01) })} />
         <Num label="Length (m)" value={v.connLength} optional onChange={(x) => set({ connLength: x })} />
-        <Num label="K out (to pipe)" value={v.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
-        <Num label="K in (to tank)" value={v.kIn} step={0.1} onChange={(x) => set({ kIn: Math.max(x ?? 0, 0) })} />
+        <Num label="K out, to the pipe" value={v.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
+        <Num label="K in, to the tank" value={v.kIn} step={0.1} onChange={(x) => set({ kIn: Math.max(x ?? 0, 0) })} />
       </div>
       <div className="label">{tr('Calculation sheet')}</div>
       <table className="dip-t"><tbody>
@@ -68,7 +68,7 @@ export function DipTankEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) 
       {s.notes.map((x) => <p key={x} className="dev-warn">{tr(x)}</p>)}
       <details className="dip-more"><summary>{tr('Air volume and gas law')}</summary>
         <div className="grid2">
-          <label className="field"><span>{tr('Air at the start')}</span><select value={s.gasGiven ? 'volume' : 'auto'} onChange={(e) => set(e.target.value === 'volume' ? { gasInput: 'volume', gasVolume: +(s.gas0 ?? s.chamber * 0.1).toFixed(4) } : { gasInput: undefined })}><option value="auto">{tr('Calculated (no compressor)')}</option><option value="volume">{tr('Given')}</option></select></label>
+          <label className="field"><span>{tr('Air at the start')}</span><select value={s.gasGiven ? 'volume' : 'auto'} onChange={(e) => set(e.target.value === 'volume' ? { gasInput: 'volume', gasVolume: +(s.gas0 ?? s.chamber * 0.1).toFixed(4) } : { gasInput: undefined })}><option value="auto">{tr('Calculated')}</option><option value="volume">{tr('Given')}</option></select></label>
           {s.gasGiven && <Num label="Air volume (m³)" value={v.gasVolume} digits={4} onChange={(x) => set({ gasVolume: Math.min(Math.max(x ?? 0, 0), v.volume) })} />}
           <Num label="Polytropic n" value={v.n} step={0.05} onChange={(x) => set({ n: Math.min(Math.max(x ?? 1.2, 1), 1.4) })} />
         </div>
