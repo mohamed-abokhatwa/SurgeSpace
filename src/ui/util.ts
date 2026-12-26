@@ -96,6 +96,33 @@ export function findPath(net: Network, a: string, b: string): Hop[] | null {
   return path;
 }
 
+/** The way through several nodes, one after the other. Neighbours that a pipe joins directly are joined by it, also where a shorter way exists. */
+export function findRoute(net: Network, path: string[]): Hop[] | null {
+  if (path.length < 2) return null; if (path.length === 2) return findPath(net, path[0], path[1]);
+  const adj = buildAdj(net), out: Hop[] = [];
+  for (let k = 1; k < path.length; k++) { if (path[k] === path[k - 1]) continue; const next = (adj.get(path[k - 1]) ?? []).find((h) => h.to === path[k]), way = next ? [next] : findPath(net, path[k - 1], path[k]); if (!way) return null; out.push(...way); }
+  return out;
+}
+
+/** The nodes along pipes that were picked on the drawing, when they make one line. */
+export function routeOfLinks(net: Network, ids: string[]): string[] | null {
+  const want = new Set(ids), links = [...net.pipes, ...net.pumps, ...net.valves].filter((l) => want.has(l.id) && l.from !== l.to), at = new Map<string, { id: string; o: string }[]>(); if (!links.length) return null;
+  for (const l of links) { at.set(l.from, [...(at.get(l.from) ?? []), { id: l.id, o: l.to }]); at.set(l.to, [...(at.get(l.to) ?? []), { id: l.id, o: l.from }]); }
+  if ([...at.values()].some((x) => x.length > 2)) return null; const ends = [...at].filter(([, x]) => x.length === 1).map(([id]) => id); if (ends.length !== 2) return null;
+  const { dist } = dijkstra(net, defaultRoute(net)[0]); let cur = (dist.get(ends[0]) ?? 0) <= (dist.get(ends[1]) ?? 0) ? ends[0] : ends[1]; const out = [cur], used = new Set<string>();
+  for (;;) { const n = at.get(cur)!.find((x) => !used.has(x.id)); if (!n) break; used.add(n.id); cur = n.o; out.push(cur); }
+  return out.length === links.length + 1 ? out : null;
+}
+
+/** One route for every branch worth a look: from the source to the far ends, the longest first, as long as each adds something new. */
+export function branchRoutes(net: Network, most = 8): string[][] {
+  const start = defaultRoute(net)[0]; if (!start) return []; const { dist, prev } = dijkstra(net, start), deg = new Map<string, number>(), len = new Map(net.pipes.map((p) => [p.id, p.length])); for (const l of [...net.pipes.filter((p) => !p.closed), ...net.pumps, ...net.valves]) for (const id of [l.from, l.to]) deg.set(id, (deg.get(id) ?? 0) + 1);
+  const ends = net.nodes.filter((n) => n.id !== start && dist.has(n.id) && (n.kind === 'reservoir' || deg.get(n.id) === 1)).map((n) => n.id), seen = new Set<string>(), out: string[][] = [], whole = net.pipes.reduce((s, p) => s + p.length, 0);
+  const fresh = (id: string) => { let s = 0, cur = id; while (cur !== start) { const h = prev.get(cur)!; if (h.kind === 'pipe') { if (seen.has(h.id)) break; s += len.get(h.id) ?? 0; } cur = h.from; } return s; };
+  while (out.length < most && ends.length) { let best = -1, bd = 0; ends.forEach((id, k) => { const d = fresh(id); if (d > bd) { bd = d; best = k; } }); if (best < 0 || (out.length && bd < 0.03 * whole)) break; const id = ends.splice(best, 1)[0]; let cur = id; while (cur !== start) { const h = prev.get(cur)!; if (h.kind === 'pipe') seen.add(h.id); cur = h.from; } out.push([start, id]); }
+  return out;
+}
+
 /** Default profile route: from the source feeding the first pump (or the first reservoir) to the farthest node by length. */
 export function defaultRoute(net: Network): [string, string] {
   const src = net.nodes.find((n) => n.kind === 'reservoir');

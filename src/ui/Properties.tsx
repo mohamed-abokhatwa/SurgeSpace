@@ -146,8 +146,9 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
           <div className="grid3">
             <QNum label="X" q="length" value={n.x} digits={2} onChange={(v) => v !== undefined && set({ x: v })} />
             <QNum label="Y" q="length" value={n.y} digits={2} onChange={(v) => v !== undefined && set({ y: v })} />
-            <QNum label={n.storage?.base !== undefined ? 'Level of the pipe' : n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" assumed={isAssumed(n, 'elev')} value={n.elev} digits={3} onChange={(v) => {
+            <QNum label={n.storage ? tr('Level of the pipe') : n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" assumed={isAssumed(n, 'elev')} value={n.elev} digits={3} onChange={(v) => {
               if (v === undefined) return;
+              if (n.storage) { set({ elev: v, storage: { ...n.storage, base: tankBase(n) } }); return; } // the tank stays where it is: only its pipe moves
               // a source keeps its water above its bottom: raising the bottom past the water carries the water up with it
               if (n.kind === 'reservoir' && (n.head ?? n.elev) < v) set({ elev: v, head: v + Math.max((n.head ?? n.elev) - n.elev, 1) });
               else set({ elev: v });

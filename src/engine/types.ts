@@ -385,6 +385,9 @@ export interface EPSSettings {
   ruleStep?: number;
 }
 
+/** A saved long-section route: its ends, or every node on the way. `on`: shown with the others that are ticked, and printed in the report. */
+export interface Profile { name: string; path: string[]; on?: boolean }
+
 /** What electricity costs. */
 export interface Tariff {
   currency: string;
@@ -814,7 +817,7 @@ export interface Network {
   /** A protection design given in the project's documents (a supplier's sheet, an earlier report): tested with the others. */
   proposal?: { name: string; from: string; vessel: SurgeVessel };
   /** Saved long-section routes. */
-  profiles?: { name: string; path: string[] }[];
+  profiles?: Profile[];
   /** Background picture under the drawing (site plan, aerial photo, scanned drawing), placed by its corners. */
   background?: BackgroundImage;
   /** Extended-period simulation: patterns, controls and settings (daily operation, tank levels, water quality). */

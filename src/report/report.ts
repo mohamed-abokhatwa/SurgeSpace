@@ -7,7 +7,7 @@ import { airCheck } from '../engine/airMove';
 import { valveArea } from '../engine/devices';
 import type { TransientResult } from '../engine/transient';
 import { G, HB, HV, area, type CheckValveSpec, type Network } from '../engine/types';
-import { buildProfile } from '../ui/ProfileView';
+import { buildProfile, profileExtremes } from '../ui/ProfileView';
 import { defaultRoute } from '../ui/util';
 import { unitOf, type UnitPrefs } from '../app/units';
 import { mdToHtml } from '../ai/markdown';
@@ -178,15 +178,18 @@ export function buildReport(net: Network, r: TransientResult, checks: Check[], o
 
   // ── charts ──
   const route = opt.route ?? defaultRoute(net);
-  const prof = route[0] && route[1] ? buildProfile(net, r, route[0], route[1]) : null;
-  const profSvg = prof && prof.ch.length > 1 ? svgChart([
+  // the ticked profiles, each with its own section and extremes; the route on the screen when none is ticked
+  const ticked = (net.profiles ?? []).filter((p) => p.on), sections = (ticked.length ? ticked : [{ name: `${route[0]} → ${route[1]}`, path: route.filter(Boolean) as string[] }]).flatMap((p) => { const d = p.path.length > 1 ? buildProfile(net, r, p.path) : null; return d && d.ch.length > 1 ? [{ name: p.name, d }] : []; });
+  const section = (prof: (typeof sections)[number]['d'], from: string, to: string) => svgChart([
     { name: 'Pipe', color: '#6b7280', x: arrL(prof.ch), y: arrH(prof.z), width: 2 },
     { name: 'Pipe class', color: '#a855f7', x: arrL(prof.ch), y: arrH(prof.cls), dash: '6 4', width: 1 },
     { name: 'Steady HGL', color: '#2563eb', x: arrL(prof.ch), y: arrH(prof.steady) },
     { name: 'Max head', color: '#dc2626', x: arrL(prof.ch), y: arrH(prof.max) },
     { name: 'Min head', color: '#0891b2', x: arrL(prof.ch), y: arrH(prof.min) },
     { name: 'Vapour', color: '#9ca3af', x: arrL(prof.ch), y: arrH(prof.z.map((z) => z - HB + HV)), dash: '2 3', width: 1 },
-  ], { xLabel: `Chainage from ${route[0]} to ${route[1]} (${uL})`, yLabel: `Elevation / head (${uH})`, height: 320, markers: prof.markers.length < 25 ? prof.markers.map((m) => ({ ...m, x: m.x * fl.f })) : undefined }) : '';
+  ], { xLabel: `Chainage from ${from} to ${to} (${uL})`, yLabel: `Elevation / head (${uH})`, height: sections.length > 2 ? 250 : 320, markers: prof.markers.length < 25 ? prof.markers.map((m) => ({ ...m, x: m.x * fl.f })) : undefined });
+  const sectionRows = sections.map(({ name, d }) => { const x = profileExtremes(d, st.minPressure); return [name, Lx(x.length, 0), Px(x.highest, 1), Lx(x.highestAt, 0), Px(x.lowest, 1), Lx(x.lowestAt, 0), x.below > 0 ? Lx(x.below, 0) : '—']; });
+  const profSvg = sections.map(({ name, d }) => `<figure>${section(d, d.markers[0]?.label ?? '', d.end)}<figcaption>Pressure envelope along ${esc(name)}: pipe, steady hydraulic grade, maximum and minimum heads, pipe class and vapour pressure.</figcaption></figure>`).join('');
   const t = r.times;
   const keyNodes: string[] = [];
   const add = (id?: string) => { if (id && nodeById.get(id)?.kind === 'junction' && !keyNodes.includes(id) && r.nodeHead[id]) keyNodes.push(id); };
@@ -343,7 +346,7 @@ ${assumed.length ? `<div class="verdict bad"><div><b>Preliminary: ${assumed.leng
 ${table(['Item', 'Result'], summaryRows, { cls: 'kv' })}
 ${fails.length ? `<h3>To fix</h3><ul>${fails.map((c) => `<li><b>${esc(c.title)}</b>: ${esc(c.detail)}</li>`).join('')}</ul>` : '<p class="pass"><b>No check failed.</b></p>'}
 ${warns.length ? `<h3>Warnings</h3><ul>${warns.map((c) => `<li><b>${esc(c.title)}</b>: ${esc(c.detail)}</li>`).join('')}</ul>` : ''}
-${profSvg ? `<figure>${profSvg}<figcaption>Pressure envelope along ${esc(route[0])} → ${esc(route[1])}: pipe, steady hydraulic grade, maximum and minimum heads, pipe class and vapour pressure.</figcaption></figure>` : ''}
+${sections.length > 1 ? `<h3>Profiles</h3>${table(['Profile', `Length (${uL})`, `Highest pressure (${uP})`, `at (${uL})`, `Lowest pressure (${uP})`, `at (${uL})`, `Below the limit (${uL})`], sectionRows)}` : ''}${profSvg}
 
 ${opt.preview ? '<div class="foot">Preview: the title page and the summary. The full report continues with the method, input data, results for every node and pipe, devices, checks and time histories.</div></body></html>' : ''}<!--CUT-->
 <h2 class="page">2. Model and method</h2>

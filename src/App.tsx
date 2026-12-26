@@ -26,10 +26,11 @@ import type { WhatIfRun } from './ui/WhatIf';
 import { countAssumed, settle } from './app/guess';
 import { ProtectionPanel } from './ui/panels';
 import { PointHistory, ProfileView, type PipePoint } from './ui/ProfileView';
+import { ProfilePicker, ProfileSet } from './ui/ProfileSet';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
 import { initLicence, planLabel } from './license/licence';
 import { canTestAirValves } from './license/core';
-import { defaultRoute, download, findPath, pressureColor, PRESSURE_STOPS } from './ui/util';
+import { defaultRoute, findRoute, download, pressureColor, PRESSURE_STOPS } from './ui/util';
 import { MenuBar, ContextMenu, RibbonDrop, type Menu, type MenuItem } from './ui/MenuBar';
 import { Backstage } from './ui/Backstage';
 import { resultKpis } from './app/kpis';
@@ -240,7 +241,7 @@ export default function App() {
   playingRef.current = playing;
   const [speedSel, setSpeed] = useState(0); // 0 = chosen so the surge plays in about 20 s
   const [selected, setSelected] = useState<ElRef[]>([]);
-  const [route, setRoute] = useState<[string, string]>(() => defaultRoute(net));
+  const [route, setRoute] = useState<[string, string]>(() => defaultRoute(net)), [via, setVia] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
   const [left, setLeft] = useState<LeftTab>('explorer');
   const [bottom, setBottom] = useState<BottomTab>('profile');
@@ -446,10 +447,11 @@ export default function App() {
     const ids = new Set(net.nodes.map((n) => n.id));
     if (!routeByHand.current || !ids.has(route[0]) || !ids.has(route[1]) || route[0] === route[1]) { const d = defaultRoute(net); if (d[0] !== route[0] || d[1] !== route[1]) setRoute(d); }
   }, [net.nodes, net.pipes]); // eslint-disable-line react-hooks/exhaustive-deps
-  const routeSet = useMemo(() => {
-    const p = findPath(net, route[0], route[1]);
-    return new Set((p ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id));
-  }, [net, route]);
+  // the route on the screen: its two ends, with the nodes between them when a saved profile gives them
+  const routePath = useMemo(() => (via.length && via[0] === route[0] && via[via.length - 1] === route[1] && via.every((id) => net.nodes.some((n) => n.id === id)) ? via : [route[0], route[1]]), [route, via, net.nodes]);
+  const ticked = useMemo(() => (net.profiles ?? []).filter((p) => p.on), [net.profiles]), several = ticked.length > 1;
+  const openPath = (p: string[]) => { routeByHand.current = true; setVia(p.length > 2 ? p : []); setRoute([p[0], p[p.length - 1]]); annotate((n) => (n.profiles?.some((x) => x.on) ? { ...n, profiles: n.profiles.map((x) => ({ ...x, on: undefined })) } : n)); };
+  const routeSet = useMemo(() => new Set((several ? ticked.map((p) => p.path) : [routePath]).flatMap((p) => (findRoute(net, p) ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id))), [net, routePath, ticked, several]);
 
   const select = useCallback((refs: ElRef[], additive?: boolean) => {
     setSelected((cur) => {
@@ -1371,25 +1373,15 @@ export default function App() {
               <div style={{ flex: 1 }} />
               {(bottom === 'profile' || bottom === 'section' || bottom === 'filling') && dock !== 'min' && (
                 <div className="row small" style={{ gap: 6, paddingRight: 6 }}>
-                  <span className="muted">Route</span>
+                  {!(several && bottom === 'profile') && <><span className="muted">{tr('Route')}</span>
                   <select className="cell boxed" style={{ width: 110 }} value={route[0]} aria-label="Route from" onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select>
                   <span>→</span>
-                  <select className="cell boxed" style={{ width: 110 }} value={route[1]} aria-label="Route to" onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select>
+                  <select className="cell boxed" style={{ width: 110 }} value={route[1]} aria-label="Route to" onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select></>}
                   {caseRes.length > 1 && <select className="cell boxed" style={{ width: 150 }} value="" onChange={(e) => { const id = e.target.value; if (id) setOverlayIds((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id])); }} aria-label="Overlay cases" title="Show the envelopes of other cases on the profile (after Run all cases)">
                     <option value="">Overlay cases…</option>
                     {caseRes.filter((c) => c.id !== net.activeCase).map((c) => <option key={c.id} value={c.id}>{overlayIds.includes(c.id) ? '✓ ' : ''}{c.name}</option>)}
                   </select>}
-                  <select className="cell boxed" style={{ width: 130 }} value="" onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === '__save') { const name = `${route[0]} → ${route[1]}`; setNet((n) => ({ ...n, profiles: [...(n.profiles ?? []).filter((p) => p.name !== name), { name, path: [route[0], route[1]] }] }), 'Save profile'); }
-                    else if (v.startsWith('__del:')) { const name = v.slice(6); setNet((n) => ({ ...n, profiles: (n.profiles ?? []).filter((p) => p.name !== name) }), 'Delete profile'); }
-                    else { const p = net.profiles?.find((x) => x.name === v); if (p) routeByHand.current = true; if (p) setRoute([p.path[0], p.path[p.path.length - 1]]); }
-                  }} aria-label="Saved profiles">
-                    <option value="">Saved profiles…</option>
-                    {(net.profiles ?? []).map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                    <option value="__save">+ Save this route</option>
-                    {(net.profiles ?? []).map((p) => <option key={'d' + p.name} value={`__del:${p.name}`}>Delete “{p.name}”</option>)}
-                  </select>
+                  <ProfilePicker net={net} edit={annotate} route={routePath} picked={selected.filter((x) => x.type !== 'node').map((x) => x.id)} onOpen={openPath} />
                 </div>
               )}
               <div className="layouts" role="group" aria-label={tr('Layout')}>
@@ -1420,9 +1412,10 @@ export default function App() {
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
                         <Fill>{(h, w) => {
+                          if (several && profView === 'section') return <ProfileSet net={net} result={result} profiles={ticked} framePos={framePos} live={live} height={h} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} onOpen={openPath} />;
                           const side = w > 700 && !!histAt;
                           const main = profView === 'section'
-                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
+                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
                             : <PressureMap net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
                           return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={net} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
                         }}</Fill>

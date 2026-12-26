@@ -1,5 +1,6 @@
 // The data a surge study stands on, in one short sheet: water levels, pump duty, pipe and levels. Every value shows
 // whether it was entered or is still assumed; the same sheet is asked before a run that would use assumed values.
+import { nodeKind } from '../app/elements';
 import { dutyIndex } from '../engine/hydraulics';
 import { useEffect, useState } from 'react';
 import { DN_SIZES, PIPE_MATERIALS, PN_CLASSES } from '../app/catalogues';
@@ -48,7 +49,7 @@ export function KeyData({ net, setNet, onSelect, onSection }: { net: Network; se
     <div className="kd">
       {tanks.map((n) => (
         <section key={n.id} className="kd-row">
-          <button className="kd-h" onClick={() => onSelect([{ type: 'node', id: n.id }])}><ElIcon kind="reservoir" size={18} /><b>{n.label || n.id}</b><Dot on={!isAssumed(n, 'head')} /></button>
+          <button className="kd-h" onClick={() => onSelect([{ type: 'node', id: n.id }])}><ElIcon kind={nodeKind(n)} size={18} /><b>{n.label || n.id}</b><Dot on={!isAssumed(n, 'head')} /></button>
           <div className="kd-g">
             <CommitNum label="Water level" q="head" value={n.head ?? n.elev} assumed={isAssumed(n, 'head')} onCommit={(v) => setNode(n.id, { head: v }, 'head')} />
             <CommitNum label="Bottom level" q="elevation" value={n.elev} assumed={isAssumed(n, 'elev')} onCommit={(v) => setNode(n.id, { elev: v }, 'elev')} />
@@ -59,7 +60,7 @@ export function KeyData({ net, setNet, onSelect, onSection }: { net: Network; se
       {net.pumps.slice(0, 6).map((p) => { const q = p.curve[dutyIndex(p)] ?? [0, 0], g = isAssumed(p, 'curve'); return (
         <section key={p.id} className="kd-row">
           <button className="kd-h" onClick={() => onSelect([{ type: 'pump', id: p.id }])}><ElIcon kind="pump" size={18} /><b>{p.label || p.id}</b><Dot on={!g} /></button>
-          <PumpDuty key={g ? 'g' : 'k'} q={q[0]} h={q[1]} assumed={g} onSet={(a, b) => setPump(p.id, a, b)} />
+          <PumpDuty key={g ? 'g' : `k${q[0]}|${q[1]}`} q={q[0]} h={q[1]} assumed={g} onSet={(a, b) => setPump(p.id, a, b)} />
         </section>); })}
       {lead && (
         <section className="kd-row">

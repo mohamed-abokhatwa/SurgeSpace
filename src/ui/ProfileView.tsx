@@ -6,7 +6,7 @@ import { atVapour, cavityThreshold } from '../engine/results';
 import type { PipeEnvelope, TransientResult } from '../engine/transient';
 import { HB, HV, type Network } from '../engine/types';
 import { Chart, type Band, type Marker, type Note, type Series } from './Chart';
-import { findPath } from './util';
+import { findRoute } from './util';
 
 export interface ProfileData {
   ch: number[];
@@ -21,15 +21,23 @@ export interface ProfileData {
   cav: number[];
   markers: Marker[];
   pieces: { pipe: string; c0: number; L: number; reversed: boolean }[];
+  /** The last node. */
+  end: string;
 }
 
-export function buildProfile(net: Network, r: TransientResult, a: string, b: string, uEnv?: PipeEnvelope[]): ProfileData | null {
-  const path = findPath(net, a, b);
+/** The figures of a profile: its length, its highest and lowest pressure and where, and how much of it falls below the limit. */
+export function profileExtremes(d: ProfileData, limit: number) {
+  let iM = 0, im = 0, below = 0; d.z.forEach((z, i) => { if (d.max[i] - z > d.max[iM] - d.z[iM]) iM = i; if (d.min[i] - z < d.min[im] - d.z[im]) im = i; if (i && d.min[i] - z < limit && d.min[i - 1] - d.z[i - 1] < limit) below += d.ch[i] - d.ch[i - 1]; });
+  return { length: d.ch[d.ch.length - 1] ?? 0, highest: d.max[iM] - d.z[iM], highestAt: d.ch[iM], lowest: d.min[im] - d.z[im], lowestAt: d.ch[im], below, over: d.z.some((_, i) => d.max[i] > d.cls[i]) };
+}
+
+export function buildProfile(net: Network, r: TransientResult, nodes: string[], uEnv?: PipeEnvelope[]): ProfileData | null {
+  const path = findRoute(net, nodes);
   if (!path) return null;
-  const out: ProfileData = { ch: [], z: [], steady: [], max: [], min: [], cls: [], cav: [], markers: [], pieces: [] };
+  const out: ProfileData = { ch: [], z: [], steady: [], max: [], min: [], cls: [], cav: [], markers: [], pieces: [], end: nodes[nodes.length - 1] };
   if (uEnv) { out.uMax = []; out.uMin = []; }
   let c = 0;
-  out.markers.push({ x: 0, label: a });
+  out.markers.push({ x: 0, label: nodes[0] });
   for (const h of path) {
     if (h.kind === 'pipe') {
       const e = r.envelopes.find((x) => x.id === h.id);
@@ -69,10 +77,10 @@ const nearPeak = (v: ArrayLike<number>, sign: 1 | -1): number[] => {
   return peak.map((m, i) => { let q = m; for (let k = Math.max(0, i - 3); k <= Math.min(v.length - 1, i + 3); k++) if (sign * peak[k] < sign * q) q = peak[k]; return q; });
 };
 
-export function ProfileView({ net, result, a, b, framePos, uEnv, showNow, height, overlay, probe, onProbe, pin, onPin }: { net: Network; result: TransientResult; a: string; b: string; framePos: number; uEnv?: PipeEnvelope[]; showNow: boolean; height?: number; overlay?: { name: string; envelopes: PipeEnvelope[] }[]; probe?: PipePoint | null; onProbe?: (p: PipePoint | null) => void; pin?: PipePoint | null; onPin?: (p: PipePoint) => void }) {
+export function ProfileView({ net, result, path, framePos, uEnv, showNow, height, overlay, probe, onProbe, pin, onPin }: { net: Network; result: TransientResult; path: string[]; framePos: number; uEnv?: PipeEnvelope[]; showNow: boolean; height?: number; overlay?: { name: string; envelopes: PipeEnvelope[] }[]; probe?: PipePoint | null; onProbe?: (p: PipePoint | null) => void; pin?: PipePoint | null; onPin?: (p: PipePoint) => void }) {
   const [what, setWhat] = useState<'head' | 'pressure'>('head');
   const units = useUnits();
-  const prof = useMemo(() => buildProfile(net, result, a, b, uEnv), [net, result, a, b, uEnv]);
+  const prof = useMemo(() => buildProfile(net, result, path, uEnv), [net, result, path.join('\n'), uEnv]);
   // route samples for the live line: chainage and an index into each pipe's frame data
   const live = useMemo(() => {
     if (!prof || !result.times.length) return null; // an envelope-only result has no frames to play
@@ -116,7 +124,7 @@ export function ProfileView({ net, result, a, b, framePos, uEnv, showNow, height
       mn: nearPeak(live.runMin.subarray(f0 * n, f0 * n + n), -1),
     };
   }, [live, result, framePos]);
-  if (!prof) return <div className="empty">No route between {a} and {b}.</div>;
+  if (!prof) return <div className="empty">No route between {path[0]} and {path[path.length - 1]}.</div>;
   if (!prof.ch.length) return <div className="empty" />; // the model has just been replaced and its own result is on its way
   const vap = prof.z.map((z) => z - HB + HV);
   const minLim = net.settings.minPressure;
