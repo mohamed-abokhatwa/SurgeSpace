@@ -2,6 +2,8 @@
 // and ground elevations from terrain data for nodes and pipe long sections.
 import { useState } from 'react';
 import { BASEMAPS, browserTiles, buildBasemap, pointsAlong, terrainAt, toLatLon, type CRS } from '../app/geo';
+import { pictureDrop } from '../app/backdrop';
+import { tr } from '../app/i18n';
 import type { Network } from '../engine/types';
 import { Modal } from './Dialogs';
 import { Ic } from './Icons';
@@ -32,8 +34,8 @@ export function MapDialog({ net, setNet, onClose, onToast }: { net: Network; set
       c.width = bm.width; c.height = bm.height;
       c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(bm.rgba), bm.width, bm.height), 0, 0);
       const url = c.toDataURL('image/jpeg', 0.85);
-      setNet((n) => ({ ...n, crs, background: { src: url, ...ext, opacity: 0.75, visible: true, attribution: s.attribution } }), 'Basemap');
-      onToast([`${s.name} basemap placed under the model (zoom ${bm.zoom}). Opacity and visibility: View → Background picture.`]);
+      setNet((n) => ({ ...n, crs, backdrops: [pictureDrop(tr(s.name), url, ext, { id: 'basemap', opacity: 0.75, attribution: s.attribution }), ...(n.backdrops ?? []).filter((b) => b.id !== 'basemap')] }), 'Basemap');
+      onToast([`${s.name} basemap placed under the model (zoom ${bm.zoom}). Strength and visibility: Maps, beside the Library.`]);
       onClose();
     } catch (e) { onToast([(e as Error).message]); } finally { setBusy(null); }
   };

@@ -1,5 +1,6 @@
 // Project file format: a version number and an upgrade path, so files from older versions always open.
 import { asTank } from '../engine/tanks';
+import { pictureDrop } from './backdrop';
 import { defaultSettings, type Network } from '../engine/types';
 import { casesForFile, resolveCases } from './cases';
 
@@ -38,6 +39,9 @@ export function upgradeProject(raw: unknown): Network {
     p.cases = resolveCases(p.cases.map((c) => (c.model ? c : { ...c, model: undefined as never })));
     for (const c of p.cases) if (!c.model) throw new Error(`Case "${c.name}": its parent case is missing.`);
   }
+  // one background picture became a list of drawings
+  if (p.background?.src) { const b = p.background; p.backdrops = [pictureDrop(b.attribution ? 'Map' : 'Picture', b.src, { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, { opacity: b.opacity, on: b.visible, ...(b.attribution ? { id: 'basemap', attribution: b.attribution } : {}) }), ...(p.backdrops ?? [])]; }
+  delete p.background; for (const c of p.cases ?? []) { delete (c.model as Network).background; delete (c.model as Network).backdrops; }
   delete p.fileVersion;
   delete p.app;
   return p;

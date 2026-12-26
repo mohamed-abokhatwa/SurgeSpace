@@ -6,6 +6,8 @@ import { tankBase } from '../engine/tanks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PipeEnvelope, TransientResult } from '../engine/transient';
 import { HB, HV, area, type Network, type NetNode } from '../engine/types';
+import { placedBox } from '../app/backdrop';
+import { BackPicture } from './backdropDraw';
 import { pressureColor } from './util';
 import { EL, deviceDefaults, nodeDevices, valveKind, type ElementKind } from '../app/elements';
 import { addLink, addNode, addPipe, insertOnPipe, moveNodes, nearestFraction, nodeToSource, pipePath, placeLinkStandalone, placeSubmersible, replaceNodeWithLink, splitPipe, type ElRef, type ElementDefaults } from '../app/edit';
@@ -113,7 +115,7 @@ type Preview = { kind: 'node'; ids: string[]; dx: number; dy: number } | { kind:
 
 export function Canvas({
   net: netIn, ghosts, result, envelopes, framePos, mode, selected, onSelect, route, flowDashes, playing, sScale = 1,
-  tool, onEdit, view: vo, defaults, onCursor, fitKey, onContext, onToolEnd, colorFn, bottomInset = 0, probe, onProbe, tankFill,
+  tool, onEdit, view: vo, defaults, onCursor, fitKey, onContext, onToolEnd, colorFn, bottomInset = 0, probe, onProbe, tankFill, aim, look,
 }: {
   net: Network;
   /** The whole model, when some of it is out of use in this case: the rest is drawn faint and can still be picked. */
@@ -146,6 +148,10 @@ export function Canvas({
   onProbe?: (p: { pipe: string; s: number } | null) => void;
   /** Daily operation: storage tank fill (0–1) at the time shown. */
   tankFill?: (nodeId: string) => number | null;
+  /** The next click is a point asked for by a panel, not a selection. */
+  aim?: { label: string; onPoint: (p: { x: number; y: number }, node?: string) => void } | null;
+  /** Bring this part of the map into view (a new `key` each time). */
+  look?: { box: { x0: number; y0: number; x1: number; y1: number }; key: number };
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const cvs = useRef<HTMLCanvasElement>(null);
@@ -190,7 +196,7 @@ export function Canvas({
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const grow = (p: { x: number; y: number }) => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); };
     pos.forEach(grow);
-    if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 100; y1 = 100; }
+    if (!Number.isFinite(x0)) { const b = net.backdrops?.find((q) => q.on), q = b && placedBox(b); x0 = q?.x0 ?? 0; y0 = q ? -q.y1 : 0; x1 = q?.x1 ?? 100; y1 = q ? -q.y0 : 100; }
     const dias = net.pipes.map((p) => p.diameter).filter((d) => d > 0), dLo = dias.length ? dias.reduce((m, d) => Math.min(m, d)) : 1, dHi = dias.length ? dias.reduce((m, d) => Math.max(m, d)) : 1;
     const pipes: GeoPipe[] = net.pipes.flatMap((p) => {
       const a = pos.get(p.from), b = pos.get(p.to);
@@ -206,7 +212,7 @@ export function Canvas({
     const nodeClass = new Map<string, number>();
     for (const p of net.pipes) for (const id of [p.from, p.to]) nodeClass.set(id, Math.max(nodeClass.get(id) ?? 0, p.pressureClass ?? 100));
     return { pos, pipes, bounds: { x0, y0, x1, y1 }, typical: lens[lens.length >> 1] || 1, nodeClass };
-  }, [net.nodes, net.pipes]);
+  }, [net.nodes, net.pipes, net.nodes.length ? null : net.backdrops]);
 
   const idle = useMemo(() => {
     if (!ghosts) return null; const at = new Map(ghosts.nodes.map((n) => [n.id, { x: n.x, y: -n.y }])), used = new Set(net.nodes.map((n) => n.id)), on = new Set([...net.pipes, ...net.pumps, ...net.valves].map((x) => x.id)), now = new Map(net.nodes.map((n) => [n.id, n]));
@@ -244,15 +250,13 @@ export function Canvas({
     });
     return computeContours(pts);
   }, [contourBy, netIn.nodes, result]);
-  // background picture
-  const [bgImg, setBgImg] = useState<HTMLImageElement | null>(null);
-  const bgSrc = netIn.background?.src;
+  // drawings and pictures under the model
+  const drops = netIn.backdrops, backPic = useRef(new BackPicture()), dropTag = useMemo(() => ({ drops, theme }), [drops, theme]), settle = useRef(0), redraw = useRef<() => void>(() => undefined), [bgImg, setBgImg] = useState<Map<string, HTMLImageElement>>(new Map());
+  const srcKey = (drops ?? []).filter((b) => b.src).map((b) => b.id).join();
   useEffect(() => {
-    if (!bgSrc) { setBgImg(null); return; }
-    const im = new Image();
-    im.onload = () => setBgImg(im);
-    im.src = bgSrc;
-  }, [bgSrc]);
+    let live = true; const out = new Map<string, HTMLImageElement>(), done = () => { if (live) setBgImg(new Map(out)); }; done();
+    for (const b of drops ?? []) if (b.src) { const im = new Image(); im.onload = () => { out.set(b.id, im); done(); }; im.src = b.src; } return () => { live = false; };
+  }, [srcKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const envMap = useMemo(() => new Map((envelopes ?? result?.envelopes ?? []).map((e) => [e.id, e])), [envelopes, result]);
   const pumpGroups = useMemo(() => {
     const g = new Map<string, string[]>();
@@ -315,12 +319,13 @@ export function Canvas({
     }
 
     // background picture under everything else
-    const bg = net.background;
-    if (bg?.visible && bgImg) {
+    let credit = 0;
+    for (const bg of drops ?? []) {
+      const im = bg.on && bg.src ? bgImg.get(bg.id) : undefined; if (!im) continue; const q = placedBox(bg);
       ctx.globalAlpha = Math.max(0.05, Math.min(1, bg.opacity));
-      ctx.drawImage(bgImg, X(bg.x0), Y(-bg.y1), (bg.x1 - bg.x0) * s, (bg.y1 - bg.y0) * s);
+      ctx.drawImage(im, X(q.x0), Y(-q.y1), (q.x1 - q.x0) * s, (q.y1 - q.y0) * s);
       ctx.globalAlpha = 1;
-      if (bg.attribution) {
+      if (bg.attribution && !credit++) {
         ctx.font = '10px sans-serif';
         const tw = ctx.measureText(bg.attribution).width;
         ctx.fillStyle = theme.dark ? 'rgba(7,17,31,0.7)' : 'rgba(255,255,255,0.75)';
@@ -329,6 +334,7 @@ export function Canvas({
         ctx.fillText(bg.attribution, size.w - tw - 6, size.h - bottomInset - 5);
       }
     }
+    if (drops?.length && !backPic.current.draw(ctx, drops, { s, ox, oy, w, h, dpr }, { ink: theme.dark ? '#8fa3bd' : '#6b7a8d', dark: theme.dark }, dropTag, now)) { clearTimeout(settle.current); settle.current = window.setTimeout(() => redraw.current(), 170); }
     // notes on the drawing
     for (const a of net.annotations ?? []) {
       ctx.font = '12px sans-serif';
@@ -982,7 +988,7 @@ export function Canvas({
         ctx.font = '700 10px Inter, "IBM Plex Sans Arabic", system-ui'; ctx.textAlign = 'center'; ctx.fillText('N', nx, ny + 16); ctx.textAlign = 'left';
       }
     }
-  }, [theme, size, geo, result, envMap, sScale, lut, pumpGroups, net, editing, colorFn, bottomInset, bgImg, contours, contourBy, tankFill, idle]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [theme, size, geo, result, envMap, sScale, lut, pumpGroups, net, editing, colorFn, bottomInset, bgImg, drops, dropTag, contours, contourBy, tankFill, idle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const liveFrame = mode === 'surge' || mode === 'pressure' ? framePos : -1;
   useEffect(() => {
@@ -991,7 +997,13 @@ export function Canvas({
     const loop = () => { anim.current.needMore = false; draw(); if (continuous || anim.current.needMore) raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [draw, liveFrame, mode, selected, route, flowDashes, playing, result, vo, drawing, tool, probe]);
+  }, [draw, liveFrame, dropTag, mode, selected, route, flowDashes, playing, result, vo, drawing, tool, probe]);
+
+  redraw.current = draw;
+  useEffect(() => {
+    if (!look || size.w < 60) return; const b = look.box, k = Math.min((size.w - 80) / Math.max(b.x1 - b.x0, 1), (size.h - 120) / Math.max(b.y1 - b.y0, 1)); userMoved.current = true;
+    view.current = { s: k, ox: (b.x0 + b.x1) / 2 - size.w / 2 / k, oy: -(b.y0 + b.y1) / 2 - size.h / 2 / k }; draw();
+  }, [look]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── hit testing ──
   const pick = (sx: number, sy: number, only?: 'node' | 'pipe'): { ref: ElRef; u?: number; vertex?: number } | null => {
@@ -1252,6 +1264,7 @@ export function Canvas({
             return;
           }
           const base = { x: p.x, y: p.y, ox: view.current.ox, oy: view.current.oy, moved: false };
+          if (aim) { drag.current = { ...base, kind: 'pan' }; return; }
           if (tool === 'select' || e.button === 1) {
             const hit = e.button === 1 ? null : pick(p.x, p.y);
             if (hit?.vertex !== undefined && editing) { drag.current = { ...base, kind: 'vertex', pipe: hit.ref.id, vertex: hit.vertex }; return; }
@@ -1332,6 +1345,7 @@ export function Canvas({
           }
           setPv(null);
           if (d.moved) return;
+          if (aim) { const hit = pick(p.x, p.y, 'node'); aim.onPoint(toWorld(p.x, p.y), hit?.ref.id); return; }
           if (tool === 'select' || tool === 'pan') {
             if (tool === 'pan') return;
             const hit = pick(p.x, p.y);
@@ -1343,6 +1357,7 @@ export function Canvas({
         onPointerLeave={() => { setHover(null); cursor.current = null; onCursor?.(null); onProbe?.(null); }}
         onDoubleClick={(e) => {
           const p = local(e);
+          if (aim) return;
           if (drawing) { setDrawing(null); return; }
           const hit = pick(p.x, p.y);
           if (tool === 'select' && hit?.ref.type === 'pipe' && hit.u !== undefined && hit.vertex === undefined && editing) {
@@ -1366,6 +1381,7 @@ export function Canvas({
         <button className="btn small icon" onClick={() => zoomAt(size.w / 2, size.h / 2, 1 / 1.3)} aria-label="Zoom out" title="Zoom out">−</button>
         <button className="btn small icon" onClick={() => { fit(); draw(); }} aria-label="Zoom to fit" title="Zoom to fit (double-click empty space)">⤢</button>
       </div>
+      {aim && <div className="tool-hint">{aim.label} <span className="muted">Esc</span></div>}
       {drawing && (
         <div className="tool-hint">
           {drawing.kind === 'pipe' ? (drawing.from ? <>Drawing from <b>{drawing.from}</b>: click a node, a pipe or empty space · <b>Shift+click</b> adds a bend · <b>Esc</b> or right-click to stop</> : 'Click a node or empty space to start the pipe')

@@ -6,7 +6,7 @@ import { verdictOpen } from './engine/results';
 import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis';
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
-import { allEvents, defaultSettings, type Network } from './engine/types';
+import { allEvents, defaultSettings, type Network, type Backdrop } from './engine/types';
 import { call, replaceRun, callParallel, cancelAll, runStudy, verifyRun } from './ui/client';
 import { TrustCard, TrustChip } from './ui/Trust';
 import { Logo } from './ui/Logo';
@@ -14,6 +14,7 @@ import { trustNow, type Trust } from './verify/trust';
 import { openReceipt, receiptFromNotes } from './app/receipt';
 import { Canvas, colorByPipes, surgeScale, type ColorBy, type ContourBy, type ColorMode, type Tool, type ValueLabel, type ViewOpts } from './ui/Canvas';
 import { Timeline } from './ui/Timeline';
+import { keepSession, lastSessionText } from './app/autosave';
 import { surgeTrace } from './app/surgeEnd';
 import { Fill } from './ui/Chart';
 import { KeyData } from './ui/KeyData';
@@ -67,7 +68,7 @@ import { PressureMap } from './ui/PressureMap';
 import { addRecent, type RecentEntry } from './app/recent';
 import { bootDone, bootStep } from './app/boot';
 
-type LeftTab = 'explorer' | 'operations' | 'library';
+type LeftTab = 'explorer' | 'operations' | 'library' | 'backdrops';
 /** The workflow stages: each shows its own tools, panels and results. */
 export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
 const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
@@ -109,7 +110,7 @@ const WizardDialog = lazyNamed(() => import('./ui/WizardDialog'), 'WizardDialog'
 const IntakeWorkspace = lazyNamed(() => import('./ui/IntakeWorkspace'), 'IntakeWorkspace');
 const AutopilotWorkspace = lazyNamed(() => import('./ui/AutopilotWorkspace'), 'AutopilotWorkspace');
 const EPSPanel = lazyNamed(() => import('./ui/EPSPanel'), 'EPSPanel');
-const BackgroundDialog = lazyNamed(() => import('./ui/Dialogs'), 'BackgroundDialog');
+const BackdropPanel = lazyNamed(() => import('./ui/BackdropPanel'), 'BackdropPanel');
 const CataloguesDialog = lazyNamed(() => import('./ui/Dialogs'), 'CataloguesDialog');
 const FindDialog = lazyNamed(() => import('./ui/Dialogs'), 'FindDialog');
 const HealthDialog = lazyNamed(() => import('./ui/Dialogs'), 'HealthDialog');
@@ -145,7 +146,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = 'receipt' | 'whatHappens' | 'data' | null | 'background' | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
+type Dialog = 'receipt' | 'whatHappens' | 'data' | null | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const blankModel = (): Network => ({
   name: 'Untitled model', description: '', nodes: [], pipes: [], pumps: [], valves: [],
@@ -191,15 +192,17 @@ export default function App() {
     setHistTick((k) => k + 1);
   }, []);
   const undo = useCallback(() => {
-    const prev = past.current.pop();
-    if (!prev) return;
+    const old = past.current.pop();
+    if (!old) return;
+    const prev = { ...old, backdrops: netRef.current.backdrops };
     future.current.push(netRef.current);
     netRef.current = prev;
     setNetRaw(prev); setStale(true); lastEdit.current = { label: '', t: 0 }; setHistTick((k) => k + 1);
   }, []);
   const redo = useCallback(() => {
-    const nx = future.current.pop();
-    if (!nx) return;
+    const later = future.current.pop();
+    if (!later) return;
+    const nx = { ...later, backdrops: netRef.current.backdrops };
     past.current.push(netRef.current);
     netRef.current = nx;
     setNetRaw(nx); setStale(true); lastEdit.current = { label: '', t: 0 }; setHistTick((k) => k + 1);
@@ -244,7 +247,7 @@ export default function App() {
   const [selected, setSelected] = useState<ElRef[]>([]);
   const [route, setRoute] = useState<[string, string]>(() => defaultRoute(net)), [via, setVia] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
-  const [left, setLeft] = useState<LeftTab>('explorer');
+  const [left, setLeft] = useState<LeftTab>('explorer'), [look, setLook] = useState<{ box: { x0: number; y0: number; x1: number; y1: number }; key: number }>(), [aim, setAim] = useState<{ label: string; onPoint: (p: { x: number; y: number }, node?: string) => void } | null>(null);
   const [bottom, setBottom] = useState<BottomTab>('profile');
   const [dock, setDock] = useState<'normal' | 'max' | 'min'>('normal');
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -309,7 +312,7 @@ export default function App() {
   // autosave (recover from File menu)
   useEffect(() => {
     if (isExample.current) return;
-    const t = setTimeout(() => { writeLS('surgespace.autosave', projectJson({ ...net, copilot: copilotRef.current, cases: net.cases ? syncActive(net) : undefined })); setSavedAt(Date.now()); }, 1500);
+    const t = setTimeout(() => { const full = { ...net, copilot: copilotRef.current, cases: net.cases ? syncActive(net) : undefined }; void keepSession(projectJson(full), () => projectJson({ ...full, cases: undefined, activeCase: undefined, backdrops: undefined })).then((ok) => setSavedAt(ok ? Date.now() : null)); }, 1500);
     return () => clearTimeout(t);
   }, [net]);
 
@@ -393,6 +396,8 @@ export default function App() {
   const trust = useMemo(() => (result && checked?.result === result && checked.trust ? trustNow(net, result, checked.trust) : null), [checked, result, net]), verifying = !!result && checked?.result === result && !checked.trust;
   /** Notes about the model that do not touch the calculation: the results stay valid. */
   const annotate = useCallback((f: (n: Network) => Network) => setNetRaw((n) => { const x = f(n); netRef.current = x; return x; }), []);
+  /** Drawings under the model: they change nothing that is calculated, so the results stay. */
+  const setDrops = (f: (d: Backdrop[]) => Backdrop[], _label?: string, crs?: Network['crs']) => annotate((n) => { const d = f(n.backdrops ?? []); return { ...n, backdrops: d.length ? d : undefined, ...(crs && !n.crs ? { crs } : {}) }; });
   useEffect(() => { const f = () => setDialog('about'); window.addEventListener('surgespace:about', f); return () => window.removeEventListener('surgespace:about', f); }, []); // the macOS menu
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; run(); } }, [run]);
@@ -689,7 +694,7 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [tourInvite, setTourInvite] = useState(() => !readLS('surgespace.tour'));
   const endTour = () => { setTourOn(false); setTourInvite(false); writeLS('surgespace.tour', 'seen'); };
-  const recover = () => { const s = readLS('surgespace.autosave'); if (!s) { setToast(['Nothing autosaved on this device yet.']); return; } try { load(upgradeProject(JSON.parse(s))); setToast(['Recovered the last autosaved model.']); } catch { setToast(['The autosave could not be read.']); } };
+  const recover = async () => { const s = await lastSessionText(); if (!s) { setToast(['Nothing autosaved on this device yet.']); return; } try { load(upgradeProject(JSON.parse(s))); setToast(['Recovered the last autosaved model.']); } catch { setToast(['The autosave could not be read.']); } };
   const exportInp = () => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.') && void import('./engine/inp').then(({ toInp }) => download(`${safeName(net.name)}.inp`, toInp(net)));
   const exportEnv = () => {
     if (!result || !allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')) return;
@@ -766,7 +771,7 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); setDialog('find'); return; }
       if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); newProject(); return; }
       if (mod) return;
-      if (e.key === 'Escape') { if (tool !== 'select') setTool('select'); else setSelected([]); return; }
+      if (e.key === 'Escape') { if (aim) { setAim(null); return; } if (tool !== 'select') setTool('select'); else setSelected([]); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
       if (result && e.code === 'Space') { e.preventDefault(); togglePlay(); return; }
       if (result && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -863,7 +868,7 @@ export default function App() {
       { label: 'Snap to grid', checked: viewOpts.snap, action: () => setViewOpts((v) => ({ ...v, snap: !v.snap })) },
       { label: 'Element IDs', checked: viewOpts.ids, action: () => setViewOpts((v) => ({ ...v, ids: !v.ids })) },
       { label: 'Map and terrain (basemap, elevations)…', action: () => setDialog('map') },
-      { label: 'Background picture…', checked: !!net.background?.visible, action: () => setDialog('background') },
+      { label: 'Backgrounds (CAD, GIS, pictures)…', checked: !!net.backdrops?.some((b) => b.on), action: () => { setShowLeft(true); setLeft('backdrops'); } },
       { label: 'Classic drawing style', checked: !viewOpts.fresh, action: () => setViewOpts((v) => { writeLS('surgespace.look', v.fresh ? 'classic' : 'new'); return { ...v, fresh: !v.fresh }; }) },
       { label: 'North arrow', checked: viewOpts.north, action: () => setViewOpts((v) => ({ ...v, north: !v.north })) },
       { label: 'Value labels', sub: valueLabels.map(([k, l]) => ({ label: l, checked: viewOpts.values === k, action: () => setViewOpts((v) => ({ ...v, values: k })) })) },
@@ -1272,11 +1277,13 @@ export default function App() {
               <button className={`ptab ${left === 'explorer' ? 'on' : ''}`} onClick={() => setLeft('explorer')}>{tr('Explorer')}</button>
               <button className={`ptab ${left === 'operations' ? 'on' : ''}`} onClick={() => setLeft('operations')}>{tr('Operations')}{net.event.kind !== 'none' ? <span className="badge">{1 + (net.extraEvents?.length ?? 0)}</span> : null}</button>
               <button className={`ptab ${left === 'library' ? 'on' : ''}`} onClick={() => setLeft('library')}>{tr('Library')}</button>
+              <button className={`ptab ${left === 'backdrops' ? 'on' : ''}`} onClick={() => setLeft('backdrops')} title={tr('Drawings and maps under the model')}>{tr('Maps')}</button>
               <button className="fold" onClick={() => { folded.current = false; setShowLeft(false); }} title={tr('Fold this pane')} aria-label={tr('Fold this pane')}>‹</button>
             </div>
             <div className="pane-body">
               {left === 'explorer' && <Explorer net={net} selected={selected} onSelect={select} />}
               {left === 'operations' && <OperationsPanel net={net} setNet={setNet} />}
+              {left === 'backdrops' && <Suspense fallback={LOADING}><BackdropPanel net={net} setDrops={setDrops} onToast={setToast} onShow={(box) => setLook((l) => ({ box, key: (l?.key ?? 0) + 1 }))} aim={aim} setAim={setAim} onMap={() => setDialog('map')} /></Suspense>}
               {left === 'library' && <Suspense fallback={LOADING}><LibraryPanel net={net} setNet={setNet} selected={selected} onToast={setToast} /></Suspense>}
             </div>
           </>}
@@ -1316,7 +1323,7 @@ export default function App() {
           <div className="canvas-wrap">
             <Canvas ghosts={act === net ? undefined : net} net={act} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
               route={routeSet} flowDashes={flowDashes} playing={playing} sScale={sScale} tool={tool} onEdit={edit} view={viewOpts} defaults={defaults}
-              onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
+              onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} aim={aim} look={look} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
             <div className="map-tools">
               <div className="seg" role="group" aria-label="Map view">
                 <button className={`seg-btn ${mode === 'plain' || !result ? 'on' : ''}`} onClick={() => { setMode('plain'); setPlaying(false); }}>Design</button>
@@ -1541,7 +1548,6 @@ export default function App() {
       {dialog === 'health' && <HealthDialog net={net} onClose={() => setDialog(null)} onGo={goTo} setNet={setNet} />}
       {dialog === 'project' && <ProjectDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}
       {(dialog === 'help' || dialog === 'keys' || dialog === 'about') && <HelpDialog onClose={() => setDialog(null)} initial={dialog === 'keys' ? 'keys' : dialog === 'about' ? 'about' : 'guide'} version={__APP_VERSION__} />}
-      {dialog === 'background' && <BackgroundDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}
       {dialog === 'find' && <FindDialog net={net} onClose={() => setDialog(null)} onGo={goTo} onSelect={(r) => setSelected(r)} setNet={setNet} result={result} />}
       </Suspense>
       {dialog === 'data' && (

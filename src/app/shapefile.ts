@@ -7,15 +7,15 @@ export interface NamedFile { name: string; data: Uint8Array }
 type Feature = GeoJSON['features'][number];
 const view = (d: Uint8Array) => new DataView(d.buffer, d.byteOffset, d.byteLength);
 
-/** Shapes of a .shp file: points and polylines, with their height where there is one. Other kinds give null, in their place in the row order. */
-export function readShp(d: Uint8Array): (Feature['geometry'] | null)[] {
+/** Shapes of a .shp file: points and polylines, with their height where there is one. Other kinds give null, in their place in the row order; with `areas`, the outlines of areas come as lines too. */
+export function readShp(d: Uint8Array, areas = false): (Feature['geometry'] | null)[] {
   const v = view(d), out: (Feature['geometry'] | null)[] = []; if (d.length < 100 || v.getInt32(0) !== 9994) throw new Error('This is not a shapefile (.shp).');
   for (let o = 100; o + 12 <= d.length; ) {
     const len = v.getInt32(o + 4) * 2, a = o + 8, end = Math.min(a + len, d.length), type = v.getInt32(a, true), base = type % 10, z = type > 10 && type < 20; o = a + len; if (len < 4) { out.push(null); continue; }
     const xy = (p: number) => [v.getFloat64(p, true), v.getFloat64(p + 8, true)], real = (h: number) => Number.isFinite(h) && h > -1e30;
     if (base === 1) { const c = xy(a + 4); if (z && a + 28 <= end) { const h = v.getFloat64(a + 20, true); if (real(h)) c.push(h); } out.push({ type: 'Point', coordinates: c }); }
     else if (base === 8) { const n = v.getInt32(a + 36, true), c = Array.from({ length: n }, (_, i) => xy(a + 40 + 16 * i)); if (z) c.forEach((q, i) => { const p = a + 40 + 16 * n + 16 + 8 * i; if (p + 8 <= end && real(v.getFloat64(p, true))) q.push(v.getFloat64(p, true)); }); out.push({ type: 'MultiPoint', coordinates: c }); }
-    else if (base === 3) {
+    else if (base === 3 || (areas && base === 5)) {
       const parts = v.getInt32(a + 36, true), n = v.getInt32(a + 40, true), at = Array.from({ length: parts }, (_, i) => v.getInt32(a + 44 + 4 * i, true)), p0 = a + 44 + 4 * parts, pts = Array.from({ length: n }, (_, i) => xy(p0 + 16 * i)), z0 = p0 + 16 * n + 16;
       if (z) pts.forEach((q, i) => { if (z0 + 8 * i + 8 <= end) { const h = v.getFloat64(z0 + 8 * i, true); if (real(h)) q.push(h); } });
       out.push({ type: 'MultiLineString', coordinates: at.map((s, i) => pts.slice(s, at[i + 1] ?? n)) });
@@ -54,7 +54,7 @@ export async function unzip(d: Uint8Array): Promise<NamedFile[]> {
   let o = v.getUint32(e + 16, true); const n = v.getUint16(e + 10, true), td = new TextDecoder();
   for (let i = 0; i < n && v.getUint32(o, true) === 0x02014b50; i++) {
     const how = v.getUint16(o + 10, true), size = v.getUint32(o + 20, true), nl = v.getUint16(o + 28, true), xl = v.getUint16(o + 30, true), cl = v.getUint16(o + 32, true), at = v.getUint32(o + 42, true), name = td.decode(d.subarray(o + 46, o + 46 + nl)); o += 46 + nl + xl + cl;
-    if (name.endsWith('/') || !/\.(shp|dbf|prj|cpg)$/i.test(name) || /(^|\/)(\._|__MACOSX)/.test(name)) continue; const s = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), raw = d.slice(s, s + size);
+    if (name.endsWith('/') || !/\.(shp|dbf|prj|cpg|kml|geojson)$/i.test(name) || /(^|\/)(\._|__MACOSX)/.test(name)) continue; const s = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), raw = d.slice(s, s + size);
     if (how !== 0 && how !== 8) throw new Error(`${name} is packed in a way this reader does not know.`);
     out.push({ name, data: how === 0 ? raw : new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) });
   }

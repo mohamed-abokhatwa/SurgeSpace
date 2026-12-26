@@ -8,7 +8,9 @@ import { GROUPS, ownWhatChanged, shareGroups, type Group } from './alternatives'
 import { clock, networkAt } from '../engine/eps';
 
 type Model = Omit<Network, 'cases' | 'activeCase'>;
-const strip = (n: Network): Model => { const { cases: _c, activeCase: _a, ...m } = n; void _c; void _a; return structuredClone(m); };
+const strip = (n: Network): Model => { const { cases: _c, activeCase: _a, backdrops: _b, ...m } = n; void _c; void _a; void _b; return structuredClone(m); };
+/** The project with this case open. Drawings under the model belong to the project. */
+const open = (n: Network, c: ModelCase, cases: ModelCase[]): Network => ({ ...structuredClone(c.model), ...(n.backdrops ? { backdrops: n.backdrops } : {}), cases, activeCase: c.id }) as Network;
 const newId = () => Math.random().toString(36).slice(2, 9);
 const LISTS = ['nodes', 'pipes', 'pumps', 'valves'] as const;
 type ListKey = (typeof LISTS)[number];
@@ -123,7 +125,7 @@ export function switchCase(n: Network, id: string): Network {
   const cases = syncActive(n);
   const target = cases.find((c) => c.id === id);
   if (!target) return n;
-  return { ...structuredClone(target.model), cases, activeCase: id } as Network;
+  return open(n, target, cases);
 }
 /** New case from the current one. With inherit, it is a child that keeps only its own changes. */
 export function addCase(n: Network, name: string, inherit = false): Network {
@@ -145,19 +147,19 @@ export function casesForFile(cases: ModelCase[] | undefined): ModelCase[] | unde
 /** Share a group of data with another case, or (with no case) make it this case's own. The case need not be the one being edited. */
 export function shareWith(n: Network, id: string, g: Group, from: string | null): Network {
   const cases = syncActive(n).map((c) => { if (c.id !== id) return c; const share = { ...c.share }; if (from) share[g] = from; else delete share[g]; return { ...c, share: Object.keys(share).length ? share : undefined }; });
-  const next = shareGroups(cases), act = next.find((c) => c.id === n.activeCase); return act && id === n.activeCase ? ({ ...structuredClone(act.model), cases: next, activeCase: n.activeCase } as Network) : { ...n, cases: next };
+  const next = shareGroups(cases), act = next.find((c) => c.id === n.activeCase); return act && id === n.activeCase ? open(n, act, next) : { ...n, cases: next };
 }
 /** A new case put together from others: each group from the case chosen for it. The groups stay shared with their sources. */
 export function combineCases(n: Network, name: string, base: string, from: Partial<Record<Group, string>>): Network {
   const cases = syncActive(ensureCases(n)), b = cases.find((c) => c.id === base) ?? cases[0], id = newId(), share: Partial<Record<Group, string>> = {}; for (const g of GROUPS) { const s = from[g.key]; if (s && cases.some((c) => c.id === s)) share[g.key] = s; }
-  const next = shareGroups([...cases, { id, name, model: structuredClone(b.model), ...(Object.keys(share).length ? { share } : {}) }]), act = next[next.length - 1]; return { ...structuredClone(act.model), cases: next, activeCase: id } as Network;
+  const next = shareGroups([...cases, { id, name, model: structuredClone(b.model), ...(Object.keys(share).length ? { share } : {}) }]), act = next[next.length - 1]; return open(n, act, next);
 }
 /** Delete a case; its children become complete copies first. */
 export function deleteCase(n: Network, id: string): Network {
   let cases = syncActive(n).map((c) => (c.parent === id ? { ...c, parent: undefined, diff: undefined } : c)).filter((c) => c.id !== id).map((c) => (c.share && Object.values(c.share).includes(id) ? { ...c, share: Object.fromEntries(Object.entries(c.share).filter(([, x]) => x !== id)) as ModelCase['share'] } : c));
   if (!cases.length) return n;
   cases = resolveCases(cases);
-  if (id === n.activeCase) return { ...structuredClone(cases[0].model), cases, activeCase: cases[0].id } as Network;
+  if (id === n.activeCase) return open(n, cases[0], cases);
   return { ...n, cases };
 }
 

@@ -822,6 +822,8 @@ export interface Network {
   profiles?: Profile[];
   /** Background picture under the drawing (site plan, aerial photo, scanned drawing), placed by its corners. */
   background?: BackgroundImage;
+  /** Drawings, GIS layers and pictures under the model. They belong to the project: all cases have the same. */
+  backdrops?: Backdrop[];
   /** Extended-period simulation: patterns, controls and settings (daily operation, tank levels, water quality). */
   patterns?: TimePattern[];
   controls?: SimpleControl[];
@@ -849,6 +851,20 @@ export interface Network {
   scada?: { source?: { kind: 'mqtt' | 'bridge'; url: string; topics?: string[]; username?: string }; tags: { tag: string; element: string; quantity: 'pressure' | 'head' | 'flow' | 'level' | 'status' | 'speed'; scale?: number; offset?: number }[] };
 }
 
+/** A file shown under the model: a CAD drawing or GIS data as light vectors (app/backdrop.ts), or a picture. */
+export interface Backdrop {
+  id: string; name: string; kind: 'cad' | 'gis' | 'picture'; on: boolean; opacity: number;
+  /** Where the file itself says it lies, m; then moved by dx, dy and scaled about its lower-left corner. */
+  x0: number; y0: number; x1: number; y1: number; dx: number; dy: number; scale: number;
+  layers?: BackdropLayer[];
+  /** Lines in one colour, or (`own`) in the colours of the drawing. */
+  color?: string; own?: boolean;
+  /** Hide the drawing's texts. */
+  noText?: boolean;
+  /** A picture as a data URL, with its credit line. */
+  src?: string; attribution?: string;
+}
+export interface BackdropLayer { name: string; on: boolean; color?: string; count: number; /** Packed lines and points, from the lower-left corner. */ lines?: string; dots?: string; /** x, y, height, angle (degrees), words. */ texts?: [number, number, number, number, string][] }
 export interface BackgroundImage {
   /** Image as a data URL. */
   src: string;

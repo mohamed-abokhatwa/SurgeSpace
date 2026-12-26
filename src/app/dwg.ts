@@ -5,6 +5,9 @@
 
 const SAVE_AS = 'In AutoCAD use SAVEAS and choose DXF or a 2018 drawing, then add that file.';
 
+import { aciColor, arcPoints, bulged, ellipsePoints, splinePoints, type CadSource } from './backdrop';
+import { plainText } from './intake';
+
 class Bits {
   p: number;
   d: Uint8Array;
@@ -27,7 +30,7 @@ class Bits {
     return v.getFloat64(0, true);
   }
   /** Extrusion and thickness: read past. */
-  be() { if (!this.b()) { this.bd(); this.bd(); this.bd(); } }
+  be() { if (this.b()) return false; this.bd(); this.bd(); return this.bd() < 0; }
   bt() { if (!this.b()) this.bd(); }
   h() { const x = this.rc(), n = x & 15; let v = 0; for (let i = 0; i < n; i++) v = v * 256 + this.rc(); return { code: x >> 4, v }; }
 }
@@ -183,9 +186,10 @@ function objectMap(m: Uint8Array): Map<number, number> {
 }
 
 type P2 = [number, number];
-interface Ent { type: 'LINE' | 'LWPOLYLINE' | 'TEXT' | 'INSERT'; layer: number; space: number | null; pts: P2[]; z?: number[]; text?: string; h?: number; rot?: number; closed?: boolean; block?: number }
+interface Ent { type: 'LINE' | 'LWPOLYLINE' | 'TEXT' | 'INSERT' | 'CURVE' | 'POLY' | 'VERTEX' | 'POINT'; b?: number[]; own?: number; scale?: [number, number]; grid?: [number, number, number, number]; layer: number; space: number | null; pts: P2[]; z?: number[]; text?: string; h?: number; rot?: number; closed?: boolean; block?: number }
 
-export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, string>; blocks: Map<number, string> } {
+/** With `full`, everything a drawing shows as lines is read: arcs, circles, ellipses, splines, old polylines, the scale and angle of blocks. */
+export function readEntities(d: Uint8Array, full = false): { ents: Ent[]; layers: Map<number, string>; blocks: Map<number, string>; look: Map<number, { color?: string; off?: boolean }>; bases: Map<number, P2> } {
   const ver = String.fromCharCode(...d.slice(0, 6)), V = { AC1015: 2000, AC1018: 2004, AC1021: 2007, AC1024: 2010, AC1027: 2013, AC1032: 2018 }[ver];
   if (!V) throw new Error(ver);
   let src: Part = { length: d.length, get: (at, n) => d.subarray(at, at + n) }, map: Uint8Array;
@@ -193,7 +197,7 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
     let at = 0, size = 0; for (let k = 0, n = u32(d, 0x15); k < n; k++) if (d[0x19 + 9 * k] === 2) { at = u32(d, 0x1a + 9 * k); size = u32(d, 0x1e + 9 * k); }
     map = d.subarray(at, at + size);
   } else { const sec = V === 2007 ? sections2007(d) : sections(d), h = sec('AcDb:Handles'); map = h.get(0, h.length); src = sec('AcDb:AcDbObjects'); }
-  const ents: Ent[] = [], layers = new Map<number, string>(), blocks = new Map<number, string>();
+  const ents: Ent[] = [], layers = new Map<number, string>(), blocks = new Map<number, string>(), look = new Map<number, { color?: string; off?: boolean }>(), bases = new Map<number, P2>();
   const cp = new TextDecoder({ 28: 'windows-1250', 29: 'windows-1251', 30: 'windows-1252', 33: 'windows-1254', 34: 'windows-1253', 35: 'windows-1255', 36: 'windows-1256' }[d[0x13] | (d[0x14] << 8)] ?? 'windows-1252');
   const found: { own: number; e: Ent }[] = [];
   for (const [own, start] of [...objectMap(map)].sort((a, b) => a[1] - b[1])) { // in the order of the file: each page is opened once
@@ -206,7 +210,7 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       const r = new Bits(objs, i * 8); let type: number, hAt: number;
       if (V >= 2010) { const c = r.bb(); type = c === 0 ? r.rc() : c === 1 ? r.rc() + 0x1f0 : r.rs(); hAt = i * 8 + size * 8 - hbits; } else { type = r.bs(); hAt = i * 8 + r.rl(); }
       const table = type === 51 || type === 49;
-      if (!table && ![1, 7, 19, 44, 77].includes(type)) continue;
+      if (!table && !(full ? FULL : BASIC).has(type)) continue;
       objs = r.d = src.get(start, i + size + 4);
       // texts lie apart, at the end of the data (2007 on)
       let str: Bits | null = null;
@@ -216,7 +220,7 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       }
       const text = () => { if (V >= 2007) { if (!str) return ''; const n = str.bs(); let s = ''; for (let q = 0; q < n; q++) s += String.fromCharCode(str.rs()); return s; } const n = r.bs(), u = new Uint8Array(n); for (let q = 0; q < n; q++) u[q] = r.rc(); return cp.decode(u).replace(/\0+$/, ''); };
       r.h(); for (let n = r.bs(); n; n = r.bs()) { r.h(); r.p += n * 8; }
-      if (table) { r.bl(); if (V >= 2004) r.b(); (type === 51 ? layers : blocks).set(own, text().replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, c: string) => String.fromCharCode(parseInt(c, 16)))); continue; }
+      if (table) { r.bl(); if (V >= 2004) r.b(); if (V >= 2013) r.b(); (type === 51 ? layers : blocks).set(own, text().replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, c: string) => String.fromCharCode(parseInt(c, 16)))); if (full && type === 49) { if (V < 2007) { r.b(); r.bs(); r.b(); } else r.bs(); r.b(); r.b(); r.b(); r.b(); r.b(); if (V >= 2004) r.bl(); const x = r.bd(), y = r.bd(); if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) < 1e12 && Math.abs(y) < 1e12) bases.set(own, [x, y]); } if (full && type === 51) try { if (V < 2007) { r.b(); r.bs(); r.b(); } else r.bs(); const v = r.bs(); let c: string | undefined; const n = r.bs(); if (V >= 2004) { const rgb = r.bl(); c = rgb >>> 24 === 0xc2 ? `#${(rgb & 0xffffff).toString(16).padStart(6, '0')}` : aciColor(rgb & 255); } else c = aciColor(Math.abs(n << 16 >> 16)); look.set(own, { color: c, off: (v & 1) === 1 || (v & 2) === 2 }); } catch { /* the look of a layer is not needed */ } continue; }
       if (r.b()) r.p += (V >= 2010 ? r.bll() : r.rl()) * 8;
       const mode = r.bb(), react = r.bl(), noX = V >= 2004 ? r.b() : 0; if (V >= 2013) r.b();
       const noLinks = V < 2004 ? r.b() : 1;
@@ -228,28 +232,42 @@ export function readEntities(d: Uint8Array): { ents: Ent[]; layers: Map<number, 
       const e: Ent = { type: 'LINE', layer: 0, space: null, pts: [] };
       if (type === 19) { const flat = r.b(), x = r.rd(), x2 = r.dd(x), y = r.rd(), y2 = r.dd(y); e.pts = [[x, y], [x2, y2]]; if (!flat) { const z = r.rd(); e.z = [z, r.dd(z)]; } }
       else if (type === 77) {
-        e.type = 'LWPOLYLINE'; const f = r.bs(); if (f & 4) r.bd(); if (f & 8) { const z = r.bd(); e.z = [z]; } if (f & 2) r.bd(); if (f & 1) { r.bd(); r.bd(); r.bd(); }
-        const n = r.bl(); if (f & 16) r.bl(); if (f & 1024) r.bl(); if (f & 32) r.bl();
+        e.type = 'LWPOLYLINE'; const f = r.bs(); let flip = false; if (f & 4) r.bd(); if (f & 8) { const z = r.bd(); e.z = [z]; } if (f & 2) r.bd(); if (f & 1) { r.bd(); r.bd(); flip = r.bd() < 0; }
+        const n = r.bl(), nb = f & 16 ? r.bl() : 0; if (f & 1024) r.bl(); if (f & 32) r.bl();
         if (n > 200000) continue;
         let p: P2 = [0, 0]; for (let q = 0; q < n; q++) { p = q ? [r.dd(p[0]), r.dd(p[1])] : [r.rd(), r.rd()]; e.pts.push(p); }
-        e.closed = !!(f & 512);
+        e.closed = !!(f & 512); if (full && nb && nb < 200000) { e.b = []; for (let q = 0; q < nb; q++) e.b.push(r.bd()); } if (full && flip) { e.pts = e.pts.map(([x, y]) => [-x, y]); e.b = e.b?.map((q) => -q); }
       } else if (type === 1) {
         e.type = 'TEXT'; const f = r.rc(); if (!(f & 1)) r.rd(); const x = r.rd(), y = r.rd(); if (!(f & 2)) { r.dd(x); r.dd(y); } r.be(); r.bt();
         if (!(f & 4)) r.rd(); e.rot = f & 8 ? 0 : r.rd(); e.h = r.rd(); if (!(f & 16)) r.rd(); e.pts = [[x, y]]; e.text = text();
       } else if (type === 44) {
         e.type = 'TEXT'; e.pts = [[r.bd(), r.bd()]]; r.bd(); r.bd(); r.bd(); r.bd(); const dx = r.bd(), dy = r.bd(); r.bd(); r.bd(); if (V >= 2007) r.bd(); e.h = r.bd(); e.rot = Math.atan2(dy, dx); r.bs(); r.bs(); r.bd(); r.bd(); e.text = text();
-      } else { e.type = 'INSERT'; e.pts = [[r.bd(), r.bd()]]; }
+      } else if (type === 17 || type === 18) {
+        e.type = 'CURVE'; const x = r.bd(), y = r.bd(); r.bd(); const R = r.bd(); r.bt(); const flip = r.be(), p = type === 17 ? (() => { const a = r.bd(); return arcPoints(x, y, R, a, r.bd()); })() : arcPoints(x, y, R, 0, 2 * Math.PI); e.pts = flip ? p.map(([q, w]) => [-q, w]) : p; if (!(R > 0)) e.pts = [];
+      } else if (type === 35) {
+        e.type = 'CURVE'; const x = r.bd(), y = r.bd(); r.bd(); const mx = r.bd(), my = r.bd(); r.bd(); r.bd(); r.bd(); const flip = r.bd() < 0, k = r.bd(), a = r.bd(); e.pts = ellipsePoints(x, y, mx, my, flip ? -k : k, a, r.bd());
+      } else if (type === 36) {
+        e.type = 'CURVE'; let how = r.bl(); if (V >= 2013) { const fl = r.bl(); r.bl(); if (fl & 1) how = 2; } const deg = r.bl();
+        if (how === 2) { r.bd(); for (let q = 0; q < 6; q++) r.bd(); const n = r.bl(); if (n > 50000) continue; for (let q = 0; q < n; q++) { e.pts.push([r.bd(), r.bd()]); r.bd(); } }
+        else { r.b(); r.b(); r.b(); r.bd(); r.bd(); const nk = r.bl(), nc = r.bl(), w = r.b(); if (nk > 50000 || nc > 50000) continue; const kn: number[] = [], ws: number[] = [], c: P2[] = []; for (let q = 0; q < nk; q++) kn.push(r.bd()); for (let q = 0; q < nc; q++) { c.push([r.bd(), r.bd()]); r.bd(); if (w) ws.push(r.bd()); } e.pts = splinePoints(deg, kn, c, ws); }
+      } else if (type === 27) { e.type = 'POINT'; e.pts = [[r.bd(), r.bd()]]; }
+      else if (type === 15 || type === 16) { e.type = 'POLY'; e.b = []; e.own = own; if (type === 15) { const f = r.bs(); e.closed = !!(f & 1); if (f & 80) continue; } else { r.rc(); e.closed = !!(r.rc() & 1); } }
+      else if (type === 10 || type === 11) { e.type = 'VERTEX'; const f = r.rc(); if (f & 16) continue; e.pts = [[r.bd(), r.bd()]]; r.bd(); if (type === 10) { const w = r.bd(); if (w >= 0) r.bd(); e.b = [r.bd()]; } }
+      else {
+        e.type = 'INSERT'; e.pts = [[r.bd(), r.bd()]];
+        if (full) { r.bd(); const k = r.bb(); let x = 1, y = 1; if (k === 0) { x = r.rd(); y = r.dd(x); r.dd(x); } else if (k === 1) { y = r.dd(1); r.dd(1); } else if (k === 2) x = y = r.rd(); e.rot = r.bd(); r.bd(); r.bd(); if (r.bd() < 0) { e.pts = [[-e.pts[0][0], e.pts[0][1]]]; x = -x; e.rot = -e.rot; } e.scale = [x, y]; r.b(); if (type === 8) { const nc = r.bs(), nr = r.bs(), dc = r.bd(), dr = r.bd(); e.grid = [nc, nr, dc, dr]; } }
+      }
       // the handle part: owner, reactors, dictionary, colour, layer … and the block of an insert at its end
       const q = new Bits(objs, hAt), next = () => refOf(q.h(), own);
       if (mode === 0) e.space = next(); else e.space = mode === 2 ? -2 : -1;
       for (let j = 0; j < react; j++) q.h(); if (!noX) q.h(); if (!noLinks) { q.h(); q.h(); } if (colourRef) q.h();
       e.layer = next();
-      if (type === 7) { for (let j = 0; j < extra; j++) q.h(); e.block = next(); }
+      if (type === 7 || type === 8) { for (let j = 0; j < extra; j++) q.h(); e.block = next(); }
       found.push({ own, e });
     } catch { /* one object that cannot be read does not stop the drawing */ }
   }
   for (const f of found.sort((a, b) => a.own - b.own)) ents.push(f.e);
-  return { ents, layers, blocks };
+  return { ents, layers, blocks, look, bases };
 }
 
 /** The model space of a drawing as a small DXF (lines, polylines, texts, block positions, layers). */
@@ -267,6 +285,24 @@ export function dwgToDxf(d: Uint8Array): string {
   }
   out.push(0, 'ENDSEC', 0, 'EOF');
   return out.join('\n');
+}
+
+const BASIC = new Set([1, 7, 19, 44, 77]), FULL = new Set([1, 7, 8, 10, 11, 15, 16, 17, 18, 19, 27, 35, 36, 44, 77]);
+/** The whole drawing for showing: the model space with its blocks (app/backdrop.ts). */
+export function dwgDrawing(d: Uint8Array): CadSource {
+  const { ents, layers, blocks, look, bases } = readEntities(d, true), out: CadSource = { model: [], blocks: new Map(), layers: new Map() }; for (const [h, n] of layers) out.layers.set(n, look.get(h) ?? {});
+  const model = new Set([...blocks].filter(([, n]) => /^\*model_space$/i.test(n)).map(([h]) => h)), paper = new Set([...blocks].filter(([, n]) => /^\*paper_space/i.test(n)).map(([h]) => h)), poly = new Map(ents.filter((e) => e.type === 'POLY').map((e) => [e.own!, e]));
+  for (const e of ents) if (e.type === 'VERTEX') { const q = poly.get(e.space ?? -9); if (q) { q.pts.push(...e.pts); q.b!.push(e.b?.[0] ?? 0); } }
+  const good = (p: P2[]) => p.every((q) => Number.isFinite(q[0]) && Number.isFinite(q[1]) && Math.abs(q[0]) < 1e12 && Math.abs(q[1]) < 1e12);
+  for (const e of ents) {
+    if (e.type === 'VERTEX' || !e.pts.length || !good(e.pts) || e.space === -1 || paper.has(e.space ?? -9)) continue;
+    const layer = layers.get(e.layer) ?? '0', at = e.pts[0]; let to = out.model; if (e.space !== -2 && !model.has(e.space ?? -9)) { const k = String(e.space); let b = out.blocks.get(k); if (!b) out.blocks.set(k, (b = { base: bases.get(e.space ?? -9) ?? [0, 0], prims: [] })); to = b.prims; }
+    if (e.type === 'TEXT') { if (e.text) to.push({ layer, text: { x: at[0], y: at[1], h: e.h ?? 1, rot: ((e.rot ?? 0) * 180) / Math.PI, s: plainText(e.text) } }); }
+    else if (e.type === 'POINT') to.push({ layer, dot: at });
+    else if (e.type === 'INSERT') { const g = e.grid; to.push({ layer, insert: { block: String(e.block), x: at[0], y: at[1], sx: e.scale?.[0] ?? 1, sy: e.scale?.[1] ?? 1, rot: e.rot ?? 0, ...(g ? { cols: g[0], rows: g[1], dc: g[2], dr: g[3] } : {}) } }); }
+    else if (e.pts.length > 1) to.push({ layer, line: e.b || e.closed ? bulged(e.pts, e.b ?? [], !!e.closed) : e.pts });
+  }
+  return out;
 }
 
 export function readDwg(data: Uint8Array, name: string): string {

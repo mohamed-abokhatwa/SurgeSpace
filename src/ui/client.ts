@@ -53,11 +53,13 @@ function getWorker(): Worker | null {
   return worker;
 }
 
+/** Pictures and drawings under the model stay here: the engine has no use for them, and they are heavy. */
+const lean = <T extends object>(r: T): T => { const n = (r as { net?: Network }).net; return n?.backdrops || n?.background ? { ...r, net: { ...n, backdrops: undefined, background: undefined } } : r; };
 type Req = JobRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
 
 export function call<T = any>(req: Req, onProgress?: (m: string, data?: any) => void): Promise<T> {
   const id = ++seq;
-  const full = { ...req, id } as JobRequest;
+  const full = { ...lean(req), id } as JobRequest;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, onProgress, req: full });
     const w = getWorker();
@@ -82,7 +84,7 @@ export function verifyRun(net: Network, result: TransientResult): Promise<Trust>
     checker = w; const end = () => { w.terminate(); if (checker === w) checker = null; };
     w.onmessage = (ev) => { const m = ev.data; if (m.type === 'progress') return; end(); if (m.type === 'error') reject(new Error(m.message)); else resolve(m.trust as Trust); };
     w.onerror = () => { end(); call<{ trust: Trust }>(req).then((o) => resolve(o.trust), reject); };
-    w.postMessage({ ...req, id: ++seq });
+    w.postMessage({ ...lean(req), id: ++seq });
   });
 }
 /** Stop a long job (sizing, uncertainty) by restarting the engine. */
@@ -116,7 +118,7 @@ export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number,
       finish(m.type === 'error' ? new Error(m.message) : (m as T));
     };
     w.onerror = () => finish(new Error('Engine error'));
-    w.postMessage({ ...reqs[k], id });
+    w.postMessage({ ...lean(reqs[k]), id });
   });
   const lane = async () => {
     let w: Worker | null = null;
