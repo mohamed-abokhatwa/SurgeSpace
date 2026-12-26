@@ -4,6 +4,7 @@
 // flows into every child that has not changed that same property. In memory every case also carries its resolved
 // model, so it can be run and compared directly; the file stores only the differences for child cases.
 import type { CaseDiff, ModelCase, Network } from '../engine/types';
+import { GROUPS, ownWhatChanged, shareGroups, type Group } from './alternatives';
 import { clock, networkAt } from '../engine/eps';
 
 type Model = Omit<Network, 'cases' | 'activeCase'>;
@@ -94,7 +95,7 @@ export function resolveCases(cases: ModelCase[]): ModelCase[] {
     done.set(c.id, out);
     return out;
   };
-  return cases.map((c) => visit(c, new Set()));
+  return shareGroups(cases.map((c) => visit(c, new Set())));
 }
 
 /** Make sure the project has a case list with the current model as the active case. */
@@ -109,13 +110,13 @@ export function ensureCases(n: Network): Network {
 export function syncActive(n: Network): ModelCase[] {
   const cur = strip(n);
   let cases = (n.cases ?? []).map((c) => (c.id === n.activeCase ? { ...c, model: cur } : c));
+  cases = cases.map((c) => (c.id === n.activeCase ? ownWhatChanged(c, cases) : c));
   const act = cases.find((c) => c.id === n.activeCase);
   if (act?.parent) {
     const parent = resolveCases(cases).find((c) => c.id === act.parent);
     if (parent) cases = cases.map((c) => (c.id === act.id ? { ...c, diff: diffModel(parent.model, cur) } : c));
   }
-  if (!cases.some((c) => c.parent)) return cases;
-  // children follow their parents, except the case being edited, which is what the user sees
+  // children follow their parents, and cases what they share, except the case being edited, which is what the user sees
   return resolveCases(cases).map((c) => (c.id === n.activeCase ? { ...c, model: cur } : c));
 }
 export function switchCase(n: Network, id: string): Network {
@@ -139,11 +140,21 @@ export function detachCase(n: Network, id: string): Network {
 }
 /** Cases for saving: child cases keep only their differences. */
 export function casesForFile(cases: ModelCase[] | undefined): ModelCase[] | undefined {
-  return cases?.map((c) => (c.parent && c.diff ? ({ id: c.id, name: c.name, notes: c.notes, parent: c.parent, diff: c.diff } as ModelCase) : c));
+  return cases?.map((c) => (c.parent && c.diff ? ({ id: c.id, name: c.name, notes: c.notes, parent: c.parent, diff: c.diff, ...(c.share ? { share: c.share } : {}) } as ModelCase) : c));
+}
+/** Share a group of data with another case, or (with no case) make it this case's own. The case need not be the one being edited. */
+export function shareWith(n: Network, id: string, g: Group, from: string | null): Network {
+  const cases = syncActive(n).map((c) => { if (c.id !== id) return c; const share = { ...c.share }; if (from) share[g] = from; else delete share[g]; return { ...c, share: Object.keys(share).length ? share : undefined }; });
+  const next = shareGroups(cases), act = next.find((c) => c.id === n.activeCase); return act && id === n.activeCase ? ({ ...structuredClone(act.model), cases: next, activeCase: n.activeCase } as Network) : { ...n, cases: next };
+}
+/** A new case put together from others: each group from the case chosen for it. The groups stay shared with their sources. */
+export function combineCases(n: Network, name: string, base: string, from: Partial<Record<Group, string>>): Network {
+  const cases = syncActive(ensureCases(n)), b = cases.find((c) => c.id === base) ?? cases[0], id = newId(), share: Partial<Record<Group, string>> = {}; for (const g of GROUPS) { const s = from[g.key]; if (s && cases.some((c) => c.id === s)) share[g.key] = s; }
+  const next = shareGroups([...cases, { id, name, model: structuredClone(b.model), ...(Object.keys(share).length ? { share } : {}) }]), act = next[next.length - 1]; return { ...structuredClone(act.model), cases: next, activeCase: id } as Network;
 }
 /** Delete a case; its children become complete copies first. */
 export function deleteCase(n: Network, id: string): Network {
-  let cases = syncActive(n).map((c) => (c.parent === id ? { ...c, parent: undefined, diff: undefined } : c)).filter((c) => c.id !== id);
+  let cases = syncActive(n).map((c) => (c.parent === id ? { ...c, parent: undefined, diff: undefined } : c)).filter((c) => c.id !== id).map((c) => (c.share && Object.values(c.share).includes(id) ? { ...c, share: Object.fromEntries(Object.entries(c.share).filter(([, x]) => x !== id)) as ModelCase['share'] } : c));
   if (!cases.length) return n;
   cases = resolveCases(cases);
   if (id === n.activeCase) return { ...structuredClone(cases[0].model), cases, activeCase: cases[0].id } as Network;

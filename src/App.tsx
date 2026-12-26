@@ -1,3 +1,4 @@
+import { activeNet, mergeActive } from './engine/active';
 import type { AirRunState } from './ui/AirView';
 import type { AirWhatIf } from './engine/airMove';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
@@ -38,7 +39,7 @@ import { ElIcon, Ic, type ActionIcon } from './ui/Icons';
 import type { DipLimits, DipSizing } from './app/dipTank';
 import { DipContext } from './ui/DipTankEditor';
 import { ELEMENTS, EL, deviceDefaults, nodeDevices, removeDevice, type ElementKind } from './app/elements';
-import { DEFAULTS, deleteElements, duplicateNodes, insertOnPipe, lengthsFromDrawing, reversePipe, splitPipe, addNode, type ElRef, type ElementDefaults } from './app/edit';
+import { setUse, DEFAULTS, deleteElements, duplicateNodes, insertOnPipe, lengthsFromDrawing, reversePipe, splitPipe, addNode, type ElRef, type ElementDefaults } from './app/edit';
 import { fmtQ, setUnits, uLabel, toShow, useUnits } from './app/units';
 import { Properties } from './ui/Properties';
 import { OperationsPanel } from './ui/Operations';
@@ -396,6 +397,8 @@ export default function App() {
   const first = useRef(true);
   useEffect(() => { if (first.current) { first.current = false; run(); } }, [run]);
 
+  /** The model without what is out of use in this case: what results are about. */
+  const act = useMemo(() => activeNet(net), [net]);
   const trace = useMemo(() => (result ? surgeTrace(result) : null), [result]);
   const fEnd = result && trace ? (wholeRun ? result.times.length - 1 : trace.fEnd) : 0;
   const speed = speedSel || (result ? [0.25, 0.5, 1, 2, 4, 8, 16].reduce((a, b) => (Math.abs(Math.log(result.times[fEnd] / 20 / b)) < Math.abs(Math.log(result.times[fEnd] / 20 / a)) ? b : a), 1) : 1);
@@ -451,7 +454,7 @@ export default function App() {
   const routePath = useMemo(() => (via.length && via[0] === route[0] && via[via.length - 1] === route[1] && via.every((id) => net.nodes.some((n) => n.id === id)) ? via : [route[0], route[1]]), [route, via, net.nodes]);
   const ticked = useMemo(() => (net.profiles ?? []).filter((p) => p.on), [net.profiles]), several = ticked.length > 1;
   const openPath = (p: string[]) => { routeByHand.current = true; setVia(p.length > 2 ? p : []); setRoute([p[0], p[p.length - 1]]); annotate((n) => (n.profiles?.some((x) => x.on) ? { ...n, profiles: n.profiles.map((x) => ({ ...x, on: undefined })) } : n)); };
-  const routeSet = useMemo(() => new Set((several ? ticked.map((p) => p.path) : [routePath]).flatMap((p) => (findRoute(net, p) ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id))), [net, routePath, ticked, several]);
+  const routeSet = useMemo(() => new Set((several ? ticked.map((p) => p.path) : [routePath]).flatMap((p) => (findRoute(act, p) ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id))), [act, routePath, ticked, several]);
 
   const select = useCallback((refs: ElRef[], additive?: boolean) => {
     setSelected((cur) => {
@@ -484,7 +487,7 @@ export default function App() {
   /** The same operation with the air that came in moving along the pipes. */
   const doAirRuns = async (restart?: number) => {
     if (!allowed(lic.features.uncertainty, 'Runs with moving air are part of SurgeSpace Pro.') || !result) return;
-    const n = net, base = { duration: result.settle?.duration ?? n.settings.duration, dt: result.dt }; setAirRun({ net: n, out: null, msg: tr('Running…') });
+    const n = act, base = { duration: result.settle?.duration ?? n.settings.duration, dt: result.dt }; setAirRun({ net: n, out: null, msg: tr('Running…') });
     try { const out = await call<{ air: AirWhatIf }>({ type: 'airMoves', net: n, base, restart }, (m) => setAirRun((x) => (x && !x.out ? { ...x, msg: m } : x))); setAirRun({ net: n, out: out.air }); } catch (e) { setAirRun(null); setToast([(e as Error).message]); }
   };
   /** Design, test and compare the protection; each design shows as soon as it is tested. */
@@ -502,7 +505,7 @@ export default function App() {
     finally { setStudyBusy(false); }
   };
   const applyDesign = (o: ProtectionOption) => {
-    setNet((n) => { const gov = study?.scenarios.find((x) => x.governing) ?? study?.scenarios[0], ev = gov && o.events?.[gov.id]; return { ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves, ...(ev ? { event: ev[0], extraEvents: ev.length > 1 ? ev.slice(1) : undefined } : {}) }; }, `Use ${o.name}`);
+    setNet((n) => { const gov = study?.scenarios.find((x) => x.governing) ?? study?.scenarios[0], ev = gov && o.events?.[gov.id]; return { ...n, ...mergeActive(n, o.net), ...(ev ? { event: ev[0], extraEvents: ev.length > 1 ? ev.slice(1) : undefined } : {}) }; }, `Use ${o.name}`);
     setSelected([]); void run(undefined, false, true);
   };
   const doCases = async (list: Scenario[]) => {
@@ -970,7 +973,8 @@ export default function App() {
       { label: 'Zoom to fit', action: () => setFitKey((k) => k + 1) },
       { label: 'Select all', action: selectAll },
     ];
-    const common: MenuItem[] = [{ label: 'Delete', shortcut: 'Del', action: () => edit((n) => deleteElements(n, [r]), [], 'Delete') }];
+    const isOff = !!(r.type === 'node' ? net.nodes : r.type === 'pipe' ? net.pipes : r.type === 'pump' ? net.pumps : net.valves).find((x) => x.id === r.id)?.off;
+    const common: MenuItem[] = [{ label: isOff ? 'Put in use' : 'Take out of use', action: () => edit((n) => setUse(n, selected.some((x) => x.type === r.type && x.id === r.id) ? selected : [r], isOff), [r], isOff ? 'Put in use' : 'Take out of use') }, { label: 'Delete', shortcut: 'Del', action: () => edit((n) => deleteElements(n, [r]), [], 'Delete') }];
     if (r.type === 'node') {
       const n = net.nodes.find((x) => x.id === r.id);
       if (!n) return common;
@@ -1050,7 +1054,7 @@ export default function App() {
   const mItem = (m: string, l: string) => menus.find((x) => x.label === m)?.items.find((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label === l);
   const exportItems = menus[0].items.filter((i): i is Exclude<MenuItem, 'sep'> => i !== 'sep' && i.label.startsWith('Export'));
   const showKpis = (stage === 'results' || stage === 'protect') && !!result;
-  const kpi = useMemo(() => (result ? resultKpis(net, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kpi = useMemo(() => (result ? resultKpis(act, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What to do next, in the title bar: run, fix what fails, or report. */
   const centerRef = useRef<HTMLElement>(null);
   const transport = !!result && stage !== 'build' && net.pipes.length > 0 && !(dock === 'max' && bottom !== 'profile' && bottom !== 'graphs' && bottom !== 'forces') && bottom !== 'filling';
@@ -1077,7 +1081,7 @@ export default function App() {
       <KeyData net={net} setNet={setNet} onSelect={setSelected} onSection={openSection} />
     </div>
   ) : result && kpi && !stale && stage !== 'build' ? (
-    <Suspense fallback={LOADING}><ResultBrief unsure={open} net={net} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : open ? proveIt() : goStage('report'))} nextLabel={fails ? tr('Compare protection') : open ? tr('Take more time to prove it') : tr('Go to the report')} /></Suspense>
+    <Suspense fallback={LOADING}><ResultBrief unsure={open} net={act} result={result} kpi={kpi} fails={fails} onChecks={() => { setBottom('checks'); setDock((d) => (d === 'min' ? 'normal' : d)); if (!DOCK_TABS[stage].includes('checks')) setStage('results'); }} onShow={showCheck} onNext={() => (fails ? fixCheck({ kind: 'compare', label: '' }) : open ? proveIt() : goStage('report'))} nextLabel={fails ? tr('Compare protection') : open ? tr('Take more time to prove it') : tr('Go to the report')} /></Suspense>
   ) : undefined;
   const modelErrors = useMemo(() => (result || home || !net.pipes.length ? [] : healthCheck(net).filter((i) => i.level === 'error')), [net, result, home]);
   const nextStep: { label: string; go: () => void; tone: 'go' | 'bad' | 'ok' } | null = home ? null
@@ -1310,7 +1314,7 @@ export default function App() {
             </div>
           )}
           <div className="canvas-wrap">
-            <Canvas net={net} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
+            <Canvas ghosts={act === net ? undefined : net} net={act} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
               route={routeSet} flowDashes={flowDashes} playing={playing} sScale={sScale} tool={tool} onEdit={edit} view={viewOpts} defaults={defaults}
               onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
             <div className="map-tools">
@@ -1336,7 +1340,7 @@ export default function App() {
               <button className={`btn small ${viewOpts.snap ? 'on' : ''}`} title="Snap to grid" aria-pressed={viewOpts.snap} onClick={() => setViewOpts((v) => ({ ...v, snap: !v.snap }))}><Ic name="magnet" size={16} /></button>
               <button className={`btn small ${viewOpts.ids ? 'on' : ''}`} title="Element IDs" aria-pressed={viewOpts.ids} onClick={() => setViewOpts((v) => ({ ...v, ids: !v.ids }))}><Ic name="labels" size={16} /></button>
             </div>
-            {runProg && <RunScreen net={net} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
+            {runProg && <RunScreen net={act} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
             {busy && !runProg && <div className="progress"><div className="card"><span className="spinner" />{busy}{(busy.includes('Sizing') || busy.includes('case') || busy.includes('Uncertainty')) && <button className="btn small" style={{ marginLeft: 10 }} onClick={() => { cancelAll(); setBusy(null); }}>Cancel</button>}</div></div>}
             {!net.nodes.length && !busy && (tool === 'select' || tool === 'pan') && (
               <div className="empty-canvas card">
@@ -1398,12 +1402,12 @@ export default function App() {
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
                   <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Alternatives you keep in the project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
-                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={net} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
+                {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={act} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
-                {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={net} route={route} /></Suspense>}
-                {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={net} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
-                {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={net} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
-                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, nodes: o.net.nodes, pipes: o.net.pipes, pumps: o.net.pumps, valves: o.net.valves }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
+                {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={route} /></Suspense>}
+                {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={act} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
+                {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={act} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
@@ -1412,18 +1416,18 @@ export default function App() {
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
                         <Fill>{(h, w) => {
-                          if (several && profView === 'section') return <ProfileSet net={net} result={result} profiles={ticked} framePos={framePos} live={live} height={h} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} onOpen={openPath} />;
+                          if (several && profView === 'section') return <ProfileSet net={act} result={result} profiles={ticked} framePos={framePos} live={live} height={h} probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} onOpen={openPath} />;
                           const side = w > 700 && !!histAt;
                           const main = profView === 'section'
-                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={net} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
-                            : <PressureMap net={net} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
-                          return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={net} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
+                            ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={act} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
+                            : <PressureMap net={act} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
+                          return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={act} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
                         }}</Fill>
                       </div>
                     )}
-                    {bottom === 'graphs' && <GraphsView net={net} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} tEnd={result.times[fEnd]} building={playing} others={otherRuns} off={runsOff} setOff={setRunsOff} onKeep={keepRun} kept={!!keptRun} />}
-                    {bottom === 'checks' && !stale && <TrustCard trust={trust} busy={verifying} net={net} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
-                    {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={net} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
+                    {bottom === 'graphs' && <GraphsView net={act} result={result} items={graphs} setItems={setGraphs} selected={selected} tNow={tNow} tEnd={result.times[fEnd]} building={playing} others={otherRuns} off={runsOff} setOff={setRunsOff} onKeep={keepRun} kept={!!keptRun} />}
+                    {bottom === 'checks' && !stale && <TrustCard trust={trust} busy={verifying} net={act} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
+                    {bottom === 'checks' && <Suspense fallback={LOADING}><ChecksPanel net={act} result={result} checks={checks} onShow={showCheck} onFix={fixCheck} /></Suspense>}
                     {bottom === 'uncertainty' && (
                       <div>
                         <p className="small muted" style={{ marginTop: 0 }}>Inputs are never exact. SurgeSpace re-runs the case with wave speed ±10 %, valve stroke ±20 % or pump inertia ±15 %, and, when the water column separates, at half the time step, with quasi-steady friction and with less free gas (the collapse peaks depend on these modelling choices), then reports the worst case and the range. The profile and drawing show the worst-case envelope once this has run.</p>
@@ -1467,7 +1471,7 @@ export default function App() {
             <div className="player">
               <button className="btn primary play" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'} title="Space">{playing ? '❚❚' : '▶'}</button>
               <div className="play-now"><b>{tNow.toFixed(2)} s</b><span>{tr('of')} {result.times[fEnd].toFixed(0)} s</span></div>
-              <Timeline net={net} result={result} trace={trace} fEnd={fEnd} framePos={framePos} onSeek={(f) => { setFramePos(f); setPlaying(false); if (!live) setMode('surge'); }} />
+              <Timeline net={act} result={result} trace={trace} fEnd={fEnd} framePos={framePos} onSeek={(f) => { setFramePos(f); setPlaying(false); if (!live) setMode('surge'); }} />
               <div className="play-peaks">
                 <button className="up" title="Jump to the highest rise" onClick={() => { setFramePos(trace.fMax); setPlaying(false); if (!live) setMode('surge'); }}>▲ +{fmtQ(trace.rise[trace.fMax], 'head', 1, units)} <span>{result.times[trace.fMax].toFixed(1)} s</span></button>
                 <button className="dn" title="Jump to the deepest drop" onClick={() => { setFramePos(trace.fMin); setPlaying(false); if (!live) setMode('surge'); }}>▼ {fmtQ(trace.drop[trace.fMin], 'head', 1, units)} <span>{result.times[trace.fMin].toFixed(1)} s</span></button>

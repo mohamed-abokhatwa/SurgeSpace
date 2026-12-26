@@ -112,10 +112,12 @@ type DrawState =
 type Preview = { kind: 'node'; ids: string[]; dx: number; dy: number } | { kind: 'vertex'; pipe: string; vertex: number; dx: number; dy: number } | null;
 
 export function Canvas({
-  net: netIn, result, envelopes, framePos, mode, selected, onSelect, route, flowDashes, playing, sScale = 1,
+  net: netIn, ghosts, result, envelopes, framePos, mode, selected, onSelect, route, flowDashes, playing, sScale = 1,
   tool, onEdit, view: vo, defaults, onCursor, fitKey, onContext, onToolEnd, colorFn, bottomInset = 0, probe, onProbe, tankFill,
 }: {
   net: Network;
+  /** The whole model, when some of it is out of use in this case: the rest is drawn faint and can still be picked. */
+  ghosts?: Network;
   result: TransientResult | null;
   envelopes?: PipeEnvelope[];
   framePos: number;
@@ -206,6 +208,11 @@ export function Canvas({
     return { pos, pipes, bounds: { x0, y0, x1, y1 }, typical: lens[lens.length >> 1] || 1, nodeClass };
   }, [net.nodes, net.pipes]);
 
+  const idle = useMemo(() => {
+    if (!ghosts) return null; const at = new Map(ghosts.nodes.map((n) => [n.id, { x: n.x, y: -n.y }])), used = new Set(net.nodes.map((n) => n.id)), on = new Set([...net.pipes, ...net.pumps, ...net.valves].map((x) => x.id)), now = new Map(net.nodes.map((n) => [n.id, n]));
+    const links = (['pipe', 'pump', 'valve'] as const).flatMap((type) => (type === 'pipe' ? ghosts.pipes : type === 'pump' ? ghosts.pumps : ghosts.valves).flatMap((l) => { const a = at.get(l.from), b = at.get(l.to); return on.has(l.id) || !a || !b ? [] : [{ type, id: l.id, pts: [a, ...(('vertices' in l && l.vertices) || []).map((v) => ({ x: v.x, y: -v.y })), b] }]; }));
+    return { links, nodes: ghosts.nodes.filter((n) => !used.has(n.id)).map((n) => ({ id: n.id, ...at.get(n.id)!, source: n.kind === 'reservoir' })), devices: ghosts.nodes.flatMap((n) => { const m = now.get(n.id); if (!m || m === n) return []; const has = new Set(devicesOf(m)); return devicesOf(n).filter((k) => !has.has(k)).map((kind) => ({ kind, ...at.get(n.id)! })); }) };
+  }, [ghosts, net]);
   const view = useRef({ ox: 0, oy: 0, s: 1 });
   const fitted = useRef(false);
   const fit = useCallback(() => {
@@ -650,6 +657,14 @@ export function Canvas({
       ctx.restore();
     }
 
+    // what this case leaves out: faint, under the rest
+    if (idle) {
+      ctx.save(); ctx.lineCap = 'round'; const P = (q: { x: number; y: number }) => [X(q.x), Y(q.y)] as const;
+      for (const l of idle.links) { const isS = sel(l.type, l.id); ctx.beginPath(); l.pts.forEach((q, i) => (i ? ctx.lineTo(...P(q)) : ctx.moveTo(...P(q)))); ctx.setLineDash([2, 5]); ctx.strokeStyle = isS ? theme.sel : theme.muted; ctx.globalAlpha = isS ? 0.9 : 0.5; ctx.lineWidth = Math.max(1.4, baseW * 0.6); ctx.stroke(); ctx.setLineDash([]); if (l.type !== 'pipe') { const [ax, ay] = P(l.pts[0]), [bx, by] = P(l.pts[1]); ctx.beginPath(); ctx.arc((ax + bx) / 2, (ay + by) / 2, 6, 0, Math.PI * 2); ctx.fillStyle = theme.panel; ctx.fill(); ctx.stroke(); } }
+      for (const n of idle.nodes) { const isS = sel('node', n.id), [x, y] = P(n); ctx.globalAlpha = isS ? 0.95 : 0.5; ctx.strokeStyle = isS ? theme.sel : theme.muted; ctx.lineWidth = 1.3; ctx.beginPath(); if (n.source) ctx.rect(x - 7, y - 5, 14, 10); else ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.fillStyle = theme.panel; ctx.fill(); ctx.stroke(); }
+      if (fresh) for (const d of idle.devices) { const [x, y] = P(d), u = Math.max(8.5, Math.min(12, baseW * 2.9)); ctx.globalAlpha = 0.4; ctx.save(); ctx.translate(x + u * 1.6, y - 3); ctx.lineWidth = 1.2; drawDevice(ctx, d.kind, u * 0.85, { off: true }, ink); ctx.restore(); }
+      ctx.restore(); ctx.globalAlpha = 1;
+    }
     // nodes and devices
     const many = net.nodes.length > 400;
     const showIds = opt.ids && (net.nodes.length < 120 || geo.typical * s > 60);
@@ -967,7 +982,7 @@ export function Canvas({
         ctx.font = '700 10px Inter, "IBM Plex Sans Arabic", system-ui'; ctx.textAlign = 'center'; ctx.fillText('N', nx, ny + 16); ctx.textAlign = 'left';
       }
     }
-  }, [theme, size, geo, result, envMap, sScale, lut, pumpGroups, net, editing, colorFn, bottomInset, bgImg, contours, contourBy, tankFill]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [theme, size, geo, result, envMap, sScale, lut, pumpGroups, net, editing, colorFn, bottomInset, bgImg, contours, contourBy, tankFill, idle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const liveFrame = mode === 'surge' || mode === 'pressure' ? framePos : -1;
   useEffect(() => {
@@ -1006,6 +1021,11 @@ export function Canvas({
       const sp = p.pts.map((q) => ({ x: X(q.x), y: Y(q.y) }));
       const nf = nearestFraction(sp, { x: sx, y: sy });
       if (nf.d < bd) { bd = nf.d; best = { ref: { type: 'pipe', id: p.id }, u: nf.u }; }
+    }
+    // then what is out of use
+    if (!best && !only && idle) {
+      for (const n of idle.nodes) if (Math.hypot(X(n.x) - sx, Y(n.y) - sy) < 9) return { ref: { type: 'node', id: n.id } };
+      for (const l of idle.links) { const nf = nearestFraction(l.pts.map((q) => ({ x: X(q.x), y: Y(q.y) })), { x: sx, y: sy }); if (nf.d < bd) { bd = nf.d; best = { ref: { type: l.type, id: l.id } }; } }
     }
     return best;
   };

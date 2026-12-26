@@ -1,5 +1,6 @@
 // Reading results: design checks, turbine speeds and pipe forces (no engine runs, so the interface can load it
 // without the solvers).
+import { activeNet } from './active';
 import { runTooShort, type PipeEnvelope, type TransientResult } from './transient';
 import { drainsAfterStop } from './drain';
 import { airCheck } from './airMove';
@@ -61,7 +62,8 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
   return out;
 }
 
-export function designChecks(net: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
+export function designChecks(whole: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
+  const net = activeNet(whole);
   const out: Check[] = [];
   const minLim = net.settings.minPressure;
   // a class the import put in because the file held none proves nothing

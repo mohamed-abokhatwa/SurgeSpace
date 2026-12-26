@@ -1,5 +1,7 @@
 // Editors for the surge protection devices at a junction: hydropneumatic tank, air valve, open surge tank,
 // one-way tank, surge anticipation valve, pressure relief valve and discharge to atmosphere / rupture disk.
+import { tr } from '../app/i18n';
+import type { DeviceKey } from '../engine/active';
 import type { ReactNode } from 'react';
 import { CurveEditor } from './CurveEditor';
 import { DipTankEditor } from './DipTankEditor';
@@ -30,14 +32,14 @@ export function Num({ label, value, onChange, scale = 1, step, list, digits = 3,
     </label>
   );
 }
-export function Section({ title, on, onAdd, onRemove, children, hint }: { title: string; on: boolean; onAdd: () => void; onRemove: () => void; children: ReactNode; hint?: string }) {
+export function Section({ title, on, onAdd, onRemove, children, hint, use }: { title: string; on: boolean; onAdd: () => void; onRemove: () => void; children: ReactNode; hint?: string; /** Does it work in this case? */ use?: { on: boolean; set: (v: boolean) => void } }) {
   return (
     <details className="dev" open={on}>
-      <summary><span>{title}</span>{on ? <span className="pill good">in model</span> : <span className="muted">none</span>}</summary>
+      <summary><span>{title}</span>{on ? use && !use.on ? <span className="pill">{tr('out of use')}</span> : <span className="pill good">in model</span> : <span className="muted">none</span>}</summary>
       {on ? (
         <div className="dev-body">
           {children}
-          <button className="btn small ghost" onClick={onRemove}>Remove</button>
+          <div className="row" style={{ gap: 6 }}>{use && <button className="btn small" onClick={() => use.set(!use.on)} title={tr('It stays in the model with its data; only the run goes without it')}>{use.on ? tr('Take out of use') : tr('Put in use')}</button>}<button className="btn small ghost" onClick={onRemove}>Remove</button></div>
         </div>
       ) : (
         <div className="dev-body">
@@ -280,40 +282,41 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
 export function DeviceEditors({ n, setNode, result }: { n: NetNode; setNode: SetNode; result: TransientResult | null }) {
   const H0 = result?.steady.heads[n.id];
   const p0 = H0 !== undefined ? H0 - n.elev : undefined;
+  const use = (k: DeviceKey) => ({ on: !n.idle?.includes(k), set: (v: boolean) => setNode(n.id, (x) => { const idle = [...(x.idle ?? []).filter((q) => q !== k), ...(v ? [] : [k])]; return { ...x, idle: idle.length ? idle : undefined }; }) });
   return (
     <div className="devices">
       <DeviceDatalists />
-      <Section title="Dipping-tube tank" on={!!n.vessel?.dipTube} hint="Tank open to the air through a tube that hangs in it: no compressor."
+      <Section title="Dipping-tube tank" use={use('vessel')} on={!!n.vessel?.dipTube} hint="Tank open to the air through a tube that hangs in it: no compressor."
         onAdd={() => setNode(n.id, (x) => ({ ...x, ...deviceDefaults('dipTank', x) }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
         <DipTankEditor key={n.id} n={n} setNode={setNode} />
       </Section>
-      <Section title="Air vessel" on={!!n.vessel && !n.vessel.dipTube} hint="Closed tank with an air cushion (surge vessel), with or without a bladder."
+      <Section title="Air vessel" use={use('vessel')} on={!!n.vessel && !n.vessel.dipTube} hint="Closed tank with an air cushion (surge vessel), with or without a bladder."
         onAdd={() => setNode(n.id, (x) => ({ ...x, vessel: { volume: 10, gasVolume: 5, n: 1.2, connDiameter: 0.3, kIn: 2.5, kOut: 0.5 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, vessel: undefined }))}>
         <VesselEditor n={n} setNode={setNode} steadyHead={H0} />
       </Section>
-      <Section title="Air valve" on={!!n.airValve} hint="Admits air when the pressure drops below atmospheric, and releases it again."
+      <Section title="Air valve" use={use('airValve')} on={!!n.airValve} hint="Admits air when the pressure drops below atmospheric, and releases it again."
         onAdd={() => setNode(n.id, (x) => ({ ...x, airValve: { inDiameter: 0.1, outDiameter: 0.025, type: 'double' } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, airValve: undefined }))}>
         <AirValveEditor key={n.id} n={n} setNode={setNode} />
       </Section>
-      <Section title="Standpipe or feed tank" on={!!n.tank} hint="Open standpipe, or a one-way feed tank with a non-return valve."
+      <Section title="Standpipe or feed tank" use={use('tank')} on={!!n.tank} hint="Open standpipe, or a one-way feed tank with a non-return valve."
         onAdd={() => setNode(n.id, (x) => ({ ...x, tank: { diameter: 2, bottomElev: n.elev, topElev: Math.ceil((H0 ?? n.elev + 20) + 10), connDiameter: 0.3, kIn: 1, kOut: 1 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, tank: undefined }))}>
         <TankEditor n={n} setNode={setNode} />
       </Section>
-      <Section title="Anticipator valve" on={!!n.sav} hint="Opens on the low-pressure wave so the returning up-surge is discharged."
+      <Section title="Anticipator valve" use={use('sav')} on={!!n.sav} hint="Opens on the low-pressure wave so the returning up-surge is discharged."
         onAdd={() => setNode(n.id, (x) => ({ ...x, sav: { diameter: 0.15, cd: 0.6, lowSet: Math.max(Math.round((p0 ?? 30) * 0.8), 1), openTime: 2, holdTime: 10, closeTime: 30 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, sav: undefined }))}>
         <SavEditor n={n} setNode={setNode} />
       </Section>
-      <Section title="Pressure relief valve" on={!!n.relief} hint="Opens above its set pressure and discharges to air."
+      <Section title="Pressure relief valve" use={use('relief')} on={!!n.relief} hint="Opens above its set pressure and discharges to air."
         onAdd={() => setNode(n.id, (x) => ({ ...x, relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7, openTime: 0.5, closeTime: 2 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, relief: undefined }))}>
         <ReliefEditor n={n} setNode={setNode} />
       </Section>
-      <Section title="Blow-off" on={!!n.outlet} hint="Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure."
+      <Section title="Blow-off" use={use('outlet')} on={!!n.outlet} hint="Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure."
         onAdd={() => setNode(n.id, (x) => ({ ...x, outlet: { diameter: 0.1, cd: 0.6, trigger: 'time', time: 1, openTime: 0.5 } }))}
         onRemove={() => setNode(n.id, (x) => ({ ...x, outlet: undefined }))}>
         <OutletEditor n={n} setOutlet={(p) => setNode(n.id, (x) => ({ ...x, outlet: { ...x.outlet!, ...p } }))} />

@@ -1,3 +1,4 @@
+import { activeNet } from '../engine/active';
 import { tankProblems } from '../engine/tanks';
 import { dutyIndex, estimateInertia } from '../engine/hydraulics';
 // Model Health Check: finds problems before a run (broken links, missing data, implausible values), with the
@@ -24,7 +25,8 @@ export function siteLevel(net: Network): number | null {
 const seenHigh = new WeakMap<Network, HighEnd | null>();
 const highEnd = (n: Network) => { if (!seenHigh.has(n)) seenHigh.set(n, endAtHighPoint(n)); return seenHigh.get(n) ?? null; };
 
-export function healthCheck(net: Network): Issue[] {
+export function healthCheck(whole: Network): Issue[] {
+  const net = activeNet(whole);
   const out: Issue[] = [];
   const nodeIds = new Map<string, number>();
   net.nodes.forEach((n) => nodeIds.set(n.id, (nodeIds.get(n.id) ?? 0) + 1));

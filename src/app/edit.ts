@@ -382,3 +382,9 @@ export function joinTank(net: Network, tankId: string): { net: Network; at: stri
   const level = !j.guess?.includes('elev') && tank.guess?.includes('elev'); // the level of the line there is known
   return { at: j.id, net: { ...net, nodes: net.nodes.filter((n) => n.id !== j.id).map((n) => (n.id === tankId ? { ...n, x: j.x, y: j.y, ...(level ? { elev: j.elev, guess: n.guess!.filter((g) => g !== 'elev').length ? n.guess!.filter((g) => g !== 'elev') : undefined } : {}) } : n)), pipes: net.pipes.map(re), pumps: net.pumps.map(re), valves: net.valves.map(re) } };
 }
+
+/** Take elements out of use in this case, or put them back (engine/active.ts). */
+export function setUse(net: Network, refs: ElRef[], on: boolean): Network {
+  const has = new Set(refs.map((r) => `${r.type}:${r.id}`)), f = <T extends { id: string; off?: boolean }>(l: T[], type: ElRef['type']) => (l.some((x) => has.has(`${type}:${x.id}`) && !!x.off === on) ? l.map((x) => { if (!has.has(`${type}:${x.id}`)) return x; const y = { ...x }; if (on) delete y.off; else y.off = true; return y; }) : l);
+  return { ...net, nodes: f(net.nodes, 'node'), pipes: f(net.pipes, 'pipe'), pumps: f(net.pumps, 'pump'), valves: f(net.valves, 'valve') };
+}

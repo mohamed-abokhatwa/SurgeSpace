@@ -17,6 +17,8 @@ import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from '../app/ca
 import { ElIcon } from './Icons';
 import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
+import { anyOff } from '../engine/active';
+import { setUse } from '../app/edit';
 import { defaultTank, tankBase } from '../engine/tanks';
 import { TankForm } from './TankEditor';
 import { FRICTION, materialRough } from '../app/friction';
@@ -47,6 +49,16 @@ export function Group({ title, children, right, open = true }: { title: string; 
       <div className="pgroup-body">{children}</div>
     </details>
   );
+}
+/** Is this element part of the case being edited? */
+export function UseSwitch({ net, setNet, refs }: { net: Network; setNet: SetNet; refs: ElRef[] }) {
+  const has = new Set(refs.map((r) => `${r.type}:${r.id}`)), all = [...net.nodes.map((x) => ({ k: `node:${x.id}`, off: x.off })), ...net.pipes.map((x) => ({ k: `pipe:${x.id}`, off: x.off })), ...net.pumps.map((x) => ({ k: `pump:${x.id}`, off: x.off })), ...net.valves.map((x) => ({ k: `valve:${x.id}`, off: x.off }))].filter((x) => has.has(x.k)), on = all.filter((x) => !x.off).length;
+  const one = refs.length === 1 && refs[0].type !== 'node' ? [...net.pipes, ...net.pumps, ...net.valves].find((l) => l.id === refs[0].id) : undefined, dead = one && !one.off ? [one.from, one.to].filter((id) => net.nodes.find((n) => n.id === id)?.off) : [];
+  return <>
+    <label className="row dev-check use-switch"><input type="checkbox" checked={on === all.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < all.length; }} onChange={(e) => setNet((n) => setUse(n, refs, e.target.checked), e.target.checked ? 'Put in use' : 'Take out of use')} /> {tr('In use')}{net.cases && net.cases.length > 1 ? ` ${tr('in this case')}` : ''}</label>
+    {on < all.length && <p className="hint">{tr('Out of use: it stays on the drawing, and nothing is calculated with it. Its pipes go with a node.')}</p>}
+    {dead.length > 0 && <p className="hint warn">{tr('It is out of use, because its end is')}: {dead.join(', ')}.</p>}
+  </>;
 }
 function IdField({ id, type, net, setNet, onRenamed }: { id: string; type: ElRef['type']; net: Network; setNet: SetNet; onRenamed: (id: string) => void }) {
   const [v, setV] = useState(id);
@@ -97,7 +109,12 @@ function DutyQuick({ fQ, fH, onMake }: { fQ: { f: number; u: string }; fH: { f: 
   );
 }
 
-export function Properties({ net, setNet, selected, result, onSelect, overview, fails = 0, stale = false, onStep }: { overview?: ReactNode; net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void; fails?: number; stale?: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
+type PropsOf = Parameters<typeof PropertiesOf>[0];
+export function Properties(p: PropsOf) {
+  const { net, selected } = p, shown = selected.length > 0 && ((net.cases?.length ?? 0) > 1 || anyOff(net));
+  return <>{shown && <div className="use-bar"><UseSwitch net={net} setNet={p.setNet} refs={selected} /></div>}<PropertiesOf {...p} /></>;
+}
+function PropertiesOf({ net, setNet, selected, result, onSelect, overview, fails = 0, stale = false, onStep }: { overview?: ReactNode; net: Network; setNet: SetNet; selected: ElRef[]; result: TransientResult | null; onSelect: (r: ElRef[]) => void; fails?: number; stale?: boolean; onStep?: (step: 'build' | 'operate' | 'results' | 'protect' | 'report') => void }) {
   const units = useUnits();
   // an element deleted or undone since it was selected is no selection
   selected = selected.filter((r) => (r.type === 'node' ? net.nodes : r.type === 'pipe' ? net.pipes : r.type === 'pump' ? net.pumps : net.valves).some((x) => x.id === r.id));

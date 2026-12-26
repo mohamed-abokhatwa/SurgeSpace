@@ -24,11 +24,11 @@ const r = (x: number, d = 4) => +x.toFixed(d);
 /** Relative discharge coefficient against the open stroke s, as that program has it for its valve types (Fok 1987): 1 − (1 − s)^k or s^k. */
 export const closingShape = (law: 'butterfly' | 'needle' | 'gate' | 'globe' | 'ball'): [number, number][] => Array.from({ length: 21 }, (_, i): [number, number] => { const s = i / 20, k = { needle: 2, gate: 1.35, globe: 1, ball: 1.35, butterfly: 1.85 }[law]; return [s, r(law === 'ball' || law === 'butterfly' ? s ** k : 1 - (1 - s) ** k, 5)]; });
 
-export interface DbScenario { id: number; label: string }
+export interface DbScenario { id: number; label: string; /** The scenario it builds on. */ parent?: number }
 /** A moment at which the demands change: which patterns are open and what they take together. */
 export interface DbMoment { time: number; label: string; flow: number }
 /** `scenario`: the one to open (default: the last one made that others do not build on). */
-export function importModelDb(data: Uint8Array, name: string, o: { scenario?: number; /** Moment of the demand patterns, s from their start. */ time?: number } = {}): { network: Network; notes: string[]; scenarios: DbScenario[]; scenario: number; moments: DbMoment[]; time: number } {
+export function importModelDb(data: Uint8Array, name: string, o: { scenario?: number; /** Moment of the demand patterns, s from their start. */ time?: number; /** Names given to the elements so far: read several scenarios with one of these and an element is called the same in all. */ names?: Map<string, string> } = {}): { network: Network; notes: string[]; scenarios: DbScenario[]; scenario: number; moments: DbMoment[]; time: number } {
   const raw = new SqliteFile(data), led = new Ledger(), asked = new Map<string, Row[]>(), notes: string[] = [];
   // every row remembers what was looked at, so that what the file holds and nobody asked for can be told
   const db = { has: (t: string) => raw.has(t), rows: (t: string) => { const q = raw.rows(t); asked.set(t, q); return led.watch(t, q); } };
@@ -47,9 +47,10 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   const engines = db.has('HammerNumericalEngine') ? db.rows('HammerNumericalEngine') : [], engine = engines.find((x) => opts.has(N(x.CalculationOptionsID))) ?? engines[0], runs = N(engine?.HammerNumericalEngine_RunDurationTime) || 300;
   const label = new Map<number, string>(), gone = new Set<number>(), used = new Map<string, number>();
   for (const e of db.rows('HMIModelingElement')) { label.set(N(e.ElementID), String(e.Label ?? '').trim()); if (e.IsDeleted) gone.add(N(e.ElementID)); }
-  const scenarios = scen.map((s): DbScenario => ({ id: N(s.ScenarioID), label: label.get(N(s.ScenarioID)) || `Scenario ${N(s.ScenarioID)}` }));
+  const scenarios = scen.map((s): DbScenario => ({ id: N(s.ScenarioID), label: label.get(N(s.ScenarioID)) || `Scenario ${N(s.ScenarioID)}`, ...(N(s.ParentID) ? { parent: N(s.ParentID) } : {}) }));
   if (scen.length > 1) notes.push(`The file holds ${scen.length} scenarios${scen.length <= 6 ? ` (${scenarios.map((s) => s.label).join(', ')})` : ''}; "${scenarios.find((s) => s.id === N(s0.ScenarioID))!.label}" was taken.`);
-  const uid = (want: string) => { const k = used.get(want) ?? 0; used.set(want, k + 1); return k ? `${want} (${k + 1})` : want; };
+  // one name for one element, also over several scenarios of the file read one after the other
+  const taken = new Set(o.names?.values()); const uid = (want: string, key: string) => { const had = o.names?.get(key); if (had) return had; let k = used.get(want) ?? 0, id: string; do { k++; id = k > 1 ? `${want} (${k})` : want; } while (taken.has(id)); used.set(want, k); if (o.names) { o.names.set(key, id); taken.add(id); } return id; };
   const active = new Map<number, boolean>();
   for (const t of ['BaseIdahoNode', 'BaseLink', 'BaseDirectedNode']) for (const [id, x] of table(`${t}_HMIActiveTopology_Data`)) active.set(id, !!x.HMIActiveTopologyIsActive);
   const live = (id: number) => !gone.has(id) && active.get(id) !== false;
@@ -89,10 +90,10 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   for (const id of touched) {
     const kind = kinds.get(id) ?? 'IdahoJunction', z = elev.get(id) ?? 0, [x, y] = xy.get(id) ?? [0, 0], lb = label.get(id) || `N${id}`;
     if (directed.has(kind)) {
-      const down = N(T.BaseDirectedNode_HMIDataSetTopology_Data.get(id)?.HMITopologyDownstreamLinkID) || topo.find((p) => p.a === id)?.id || 0, s = uid(`${lb}-S`), d = uid(`${lb}-D`);
+      const down = N(T.BaseDirectedNode_HMIDataSetTopology_Data.get(id)?.HMITopologyDownstreamLinkID) || topo.find((p) => p.a === id)?.id || 0, s = uid(`${lb}-S`, `${id}s`), d = uid(`${lb}-D`, `${id}d`);
       nodes.push({ id: s, kind: 'junction', x: x - 0.5, y, elev: z }, { id: d, kind: 'junction', x: x + 0.5, y, elev: z }); split.set(id, { s, d, down }); continue;
     }
-    const nid = uid(lb); idOf.set(id, nid);
+    const nid = uid(lb, `${id}`); idOf.set(id, nid);
     const n: NetNode = { id: nid, kind: 'junction', x, y, elev: z }; nodes.push(n);
     if (demand.get(id)) n.demand = r(demand.get(id)!, 6);
     if (kind === 'IdahoReservoir') { n.kind = 'reservoir'; n.head = z; const inv = db.rows('IdahoReservoir_Hammer_Data').find((q) => N(q.DomainElementID) === id); n.elev = Math.min(z, inv ? r(N(inv.Hammer_InvertElevation) * FT) : z - 1); if (n.elev >= z) n.elev = r(z - 1); }
@@ -193,7 +194,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     const f = T.IdahoPipe_Physical_Data.get(p.id)!, own = N(T.IdahoPipe_Hammer_Data.get(p.id)?.Hammer_WaveSpeed) * FT, w = own || N(engine?.HammerNumericalEngine_PressureWaveSpeed) * FT, l = T.BaseLink_Physical_Data.get(p.id), g = N(T.BaseLink_HmiDataSetGeometry_Data.get(p.id)?.HMIGeometryScaledLength) * FT;
     const L = l?.Physical_IsUserDefinedLength ? N(l.Physical_UserDefinedLength) * FT : g || N(l?.Physical_UserDefinedLength) * FT, D = N(f.Physical_PipeDiameter) * FT; if (!(w > 0)) noWave++; else if (!own) sameWave++;
     const material = f.Physical_PipeMaterial ? String(f.Physical_PipeMaterial) : undefined, K = N(f.Physical_CompositeMinorLoss);
-    pipes.push({ id: uid(label.get(p.id) || `P${p.id}`), from: end(p.a, p.id), to: end(p.b, p.id), length: r(Math.max(L, 0.1), 3), diameter: r(D), roughness: mn ? r(N(f.Physical_PipeMannings), 5) || 0.012 : dw ? r(N(f.Physical_DarcyWeisbachE) * FT * 1000, 4) || 0.035 : r(N(f.Physical_HazenWilliamsC) || 130, 1), wavespeed: r(w > 0 ? w : 1000, 1), pressureClass: 160, ...(material ? { material } : {}), ...(DI && /ductile/i.test(material ?? '') ? { wall: r(typicalWall(DI, D) * 1000, 1) } : {}), ...(K ? { minorLoss: r(K, 3) } : {}), ...(N(T.IdahoPipe_InitialSettings_Data.get(p.id)?.PipeStatus) === 1 ? { closed: true } : {}), ...(f.Physical_HasCheckValve ? { checkValve: { mode: 'ideal' } } : {}) });
+    pipes.push({ id: uid(label.get(p.id) || `P${p.id}`, `${p.id}`), from: end(p.a, p.id), to: end(p.b, p.id), length: r(Math.max(L, 0.1), 3), diameter: r(D), roughness: mn ? r(N(f.Physical_PipeMannings), 5) || 0.012 : dw ? r(N(f.Physical_DarcyWeisbachE) * FT * 1000, 4) || 0.035 : r(N(f.Physical_HazenWilliamsC) || 130, 1), wavespeed: r(w > 0 ? w : 1000, 1), pressureClass: 160, ...(material ? { material } : {}), ...(DI && /ductile/i.test(material ?? '') ? { wall: r(typicalWall(DI, D) * 1000, 1) } : {}), ...(K ? { minorLoss: r(K, 3) } : {}), ...(N(T.IdahoPipe_InitialSettings_Data.get(p.id)?.PipeStatus) === 1 ? { closed: true } : {}), ...(f.Physical_HasCheckValve ? { checkValve: { mode: 'ideal' } } : {}) });
   }
 
   const pipeId = new Map(topo.map((p, k) => [p.id, pipes[k].id]));
@@ -217,7 +218,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   const closing = new Map([...list('IdahoPattern_TransientValveCurve')].map(([id, a]) => [id, a.map((x): [number, number] => [N(x.TransientValveCurve_TimeFromStart), N(x.TransientValveCurve_RelativeClosure)]).sort((p, q) => p[0] - q[0])]));
   const linkId = new Map<number, string>(), prices: { pump: string; id: number }[] = [], energy = table('BasePump_EnergyCost_Data');
   for (const [id, s] of split) {
-    const kind = kinds.get(id)!, lid = uid(label.get(id) || `V${id}`); linkId.set(id, lid);
+    const kind = kinds.get(id)!, lid = uid(label.get(id) || `V${id}`, `${id}`); linkId.set(id, lid);
     if (kind === 'StandardPump' || kind === 'VariableSpeedPumpBattery') {
       const did = N(kind === 'StandardPump' ? T.StandardPump_Physical_Data.get(id)?.Physical_PumpDefinitionID : T.VariableSpeedPumpBattery_Physical_Data.get(id)?.Physical_VspbDefinition), d = defs.get(did), h = T.BasePump_Hammer_Data.get(id), i = T.BasePump_InitialSettings_Data.get(id);
       let curve = (pts.get(did) ?? []).map((q): [number, number] => [r(N(q.PumpCurve_Discharge) * CFS, 6), r(N(q.PumpCurve_Head) * FT, 3)]).sort((a, b) => a[0] - b[0]);

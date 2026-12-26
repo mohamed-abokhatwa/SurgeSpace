@@ -1,6 +1,7 @@
 // Detailed transient analysis report: a self-contained HTML document (tables and SVG charts, no external files)
 // that prints to A4 / PDF. Sections follow the usual surge study layout: title page, summary of findings,
 // model and method, input data, steady state, transient results, protection devices, checks, time histories.
+import { activeNet } from '../engine/active';
 import { dipRows } from '../engine/dipping';
 import { pipeForces, turbineSpeeds, type Check } from '../engine/results';
 import { airCheck } from '../engine/airMove';
@@ -114,7 +115,8 @@ const cvText = (s: CheckValveSpec | undefined) => {
   return `dynamic (${(s.dynamic ?? []).map(([a, b]) => `${a}→${b}`).join(', ')})`;
 };
 
-export function buildReport(net: Network, r: TransientResult, checks: Check[], opt: ReportOptions): string {
+export function buildReport(whole: Network, r: TransientResult, checks: Check[], opt: ReportOptions): string {
+  const net = activeNet(whole);
   const now = new Date();
   const inc = { inputs: true, results: true, histories: true, ...opt.include };
   const assumed = assumptions(net);

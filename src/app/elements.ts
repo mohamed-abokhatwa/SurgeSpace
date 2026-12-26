@@ -103,9 +103,10 @@ export function valveKind(v: Network['valves'][number]): ElementKind {
 }
 
 /** Element groups listed in the Model Explorer. */
-export interface ExplorerGroup { key: string; kind: ElementKind; label: string; items: { type: 'node' | 'pipe' | 'pump' | 'valve'; id: string; sub?: string }[] }
+export interface ExplorerGroup { key: string; kind: ElementKind; label: string; items: { type: 'node' | 'pipe' | 'pump' | 'valve'; id: string; sub?: string; off?: boolean }[] }
 export function explorerGroups(net: Network): ExplorerGroup[] {
-  const g = (kind: ElementKind, label: string, items: ExplorerGroup['items']): ExplorerGroup => ({ key: kind, kind, label, items });
+  const off = new Set([...net.nodes.filter((n) => n.off).map((n) => `node:${n.id}`), ...net.pipes.filter((p) => p.off).map((p) => `pipe:${p.id}`), ...net.pumps.filter((p) => p.off).map((p) => `pump:${p.id}`), ...net.valves.filter((v) => v.off).map((v) => `valve:${v.id}`)]);
+  const g = (kind: ElementKind, label: string, items: ExplorerGroup['items']): ExplorerGroup => ({ key: kind, kind, label, items: off.size ? items.map((i) => (off.has(`${i.type}:${i.id}`) ? { ...i, off: true } : i)) : items });
   const nodesOf = (f: (n: NetNode) => boolean) => net.nodes.filter(f).map((n) => ({ type: 'node' as const, id: n.id }));
   const vk = (k: ElementKind) => net.valves.filter((v) => valveKind(v) === k).map((v) => ({ type: 'valve' as const, id: v.id }));
   return [

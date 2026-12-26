@@ -219,7 +219,7 @@ export interface SurgeAnticipationValve {
 
 /** Fields of an element that still hold an automatic value (a drawing default), neither entered nor confirmed by the
  *  engineer. The run uses them, but the results are marked as preliminary (see app/guess.ts). */
-export type Guessed = { guess?: string[] };
+export type Guessed = { guess?: string[]; /** Out of use in this case: drawn, but not calculated. */ off?: boolean };
 
 export interface NetNode extends Guessed {
   id: string;
@@ -263,6 +263,8 @@ export interface NetNode extends Guessed {
   storage?: StorageTank;
   /** Set internally: the end of a tank's filling pipe; what arrives here goes into that tank. */
   feeds?: string;
+  /** Devices of this node that are out of use in this case (engine/active.ts). */
+  idle?: string[];
   /** Pattern id: multiplies a junction's demand, or a fixed-level source's head, in extended-period runs. */
   pattern?: string;
   /** Initial water quality (mg/L for a chemical, hours for age, % for trace). Sources keep it. */
@@ -867,6 +869,8 @@ export interface ModelCase {
   model: Omit<Network, 'cases' | 'activeCase'>;
   /** Parent case: this case inherits everything it does not change itself. */
   parent?: string;
+  /** Groups of data this case shares with another case (app/alternatives.ts): group → case. */
+  share?: Partial<Record<import('../app/alternatives').Group, string>>;
   /** What this child case changes relative to its parent. */
   diff?: CaseDiff;
 }

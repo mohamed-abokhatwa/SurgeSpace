@@ -1,4 +1,5 @@
 // Model Explorer: every element grouped by type, with counts and a filter; click to select and zoom.
+import { tr } from '../app/i18n';
 import { useMemo, useState } from 'react';
 import type { Network } from '../engine/types';
 import { explorerGroups } from '../app/elements';
@@ -31,7 +32,7 @@ export function Explorer({ net, selected, onSelect }: { net: Network; selected: 
               {isOpen && (
                 <div className="tree-items">
                   {items.slice(0, 500).map((i) => (
-                    <button key={`${i.type}:${i.id}`} className={`tree-item ${sel.has(`${i.type}:${i.id}`) ? 'on' : ''}`} onClick={(e) => onSelect([{ type: i.type, id: i.id }], e.shiftKey || e.ctrlKey || e.metaKey)}>
+                    <button key={`${i.type}:${i.id}`} className={`tree-item ${sel.has(`${i.type}:${i.id}`) ? 'on' : ''} ${i.off ? 'off' : ''}`} title={i.off ? tr('Out of use in this case') : undefined} onClick={(e) => onSelect([{ type: i.type, id: i.id }], e.shiftKey || e.ctrlKey || e.metaKey)}>
                       {i.id}{i.sub ? <em> {i.sub}</em> : null}
                     </button>
                   ))}

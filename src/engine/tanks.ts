@@ -2,6 +2,7 @@
 // separate pipe that fills it: from above the water or from below, freely or through a float valve that closes as the water
 // rises. The day of operation, the steady state and the surge run all read this one description. For the solvers the filling
 // pipe gets an end of its own, so that no water comes back through it and no pressure wave passes between the two pipes.
+import { activeNet } from './active';
 import { G, area, type NetNode, type Network, type StorageTank, type Valve } from './types';
 
 export const tankBase = (n: Pick<NetNode, 'elev' | 'storage'>) => n.storage?.base ?? n.elev;
@@ -35,14 +36,15 @@ export function asTank(n: NetNode): NetNode {
   const { surface: s, ...rest } = n, h = n.head ?? n.elev, lo = Math.min(s.bottom, h), hi = Math.max(s.top, h);
   return { ...rest, storage: { initLevel: h - lo, minLevel: 0, maxLevel: hi - lo, diameter: s.diameter, overflow: true, ...(Math.abs(lo - n.elev) > 1e-9 ? { base: lo } : {}), ...(s.inflow ? { inflow: s.inflow } : {}) } };
 }
-export const withTanks = (net: Network): Network => (net.nodes.some((n) => n.surface) ? { ...net, nodes: net.nodes.map(asTank) } : net);
+export const withTanks = (whole: Network): Network => { const net = activeNet(whole); return net.nodes.some((n) => n.surface) ? { ...net, nodes: net.nodes.map(asTank) } : net; };
 
 /** Stroke of a float valve at a water level: open below `start`, closed from `closed` on. */
 export const floatStroke = (f: { start: number; closed: number }, level: number) => (f.closed > f.start ? Math.min(1, Math.max(0, (f.closed - level) / (f.closed - f.start))) : level < f.closed ? 1 : 0);
 
 /** The network the solvers work on: the level of every tank as its head, and a tank's filling pipe with an end of its own. Done once:
  *  a network that went through it comes back as it is. */
-export function tankNet(net0: Network): Network {
+export function tankNet(whole: Network): Network {
+  const net0 = activeNet(whole);
   if (!net0.nodes.some((n) => n.kind === 'reservoir' && (n.surface || n.storage))) return net0;
   const nodes: NetNode[] = [], valves: Valve[] = [], move = new Map<string, { tank: string; to: string }>();
   let touched = false;
