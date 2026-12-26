@@ -558,9 +558,9 @@ export function Canvas({
       if (pu && (pu.submersible || fresh)) {
         ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = Math.max(2, baseW * 0.9); ctx.lineCap = 'round';
         if (pu.submersible) { hung.push({ x: X(a.x), y: Y(a.y), tx: X(b.x), ty: Y(b.y), alpha: live ? alpha : 1, isS, n: g.ids.length }); continue; }
-        ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke(); ctx.lineCap = 'butt'; const rp = Math.max(9, Math.min(14, baseW * 3.6));
-        if (isS) { ctx.beginPath(); ctx.arc(mx, my, rp + 6, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1; }
-        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang); ctx.lineWidth = 1.5; drawPump(ctx, pu, rp, rot, alpha, isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); boxes.push([mx - rp - 2, my - rp - 2, mx + rp + 7, my + rp + 2]);
+        ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke(); ctx.lineCap = 'butt'; const rp = Math.max(9.5, Math.min(14, baseW * 3.6));
+        if (isS) { ctx.beginPath(); ctx.arc(mx, my, rp * 1.75, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1; }
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang); ctx.lineWidth = 1.5; drawPump(ctx, pu, rp, rot, alpha, isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); boxes.push([mx - rp * 1.35, my - rp * 1.3, mx + rp * (pu.checkValve ? 2.1 : 1.6), my + rp * 1.3]);
         if (g.ids.length > 1) { ctx.font = '700 9.5px Inter, system-ui'; const tx = `×${g.ids.length}`, tw = ctx.measureText(tx).width + 8; ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - rp - 15, tw, 12.5, 6); ctx.fillStyle = theme.dark ? '#334155' : '#e2e8f0'; ctx.fill(); ctx.fillStyle = theme.text; ctx.textAlign = 'center'; ctx.fillText(tx, mx, my - rp - 5.5); ctx.textAlign = 'left'; boxes.push([mx - tw / 2, my - rp - 16, mx + tw / 2, my - rp - 2]); }
         continue;
       }

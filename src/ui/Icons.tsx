@@ -15,7 +15,7 @@ export const ELEMENT_ICONS: Record<ElementKind, ReactNode> = {
   tank: <><path d="M4 6v12a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 18V6" /><path d="M4 11h16" /><path d="M10.3 7.2h3.4L12 9.4z" fill="currentColor" /></>,
   levelSource: <><path d="M4 8v10a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 18V8" /><path d="M4 13c2-1.6 3.4 1.6 5.4 0s3.4 1.6 5.3 0 3.3 1.2 5.3 0" /><path d="M12 9V3M9.8 5L12 2.8 14.2 5" /></>,
   pipe: <><path d="M3 17L10 10l4 3 7-7" /><circle cx="3" cy="17" r="1.6" /><circle cx="21" cy="6" r="1.6" /></>,
-  pump: <><path d="M2 12h4M18 12h4" /><circle cx="12" cy="12" r="6" /><path d="M10 8.8l4.5 3.2-4.5 3.2z" fill="currentColor" /></>,
+  pump: <><path d="M2 12.5h2.4M4.4 9.8v5.4M21.6 5.6v6" /><path d="M21.6 6.4H11.2a6.4 6.4 0 106.3 7.6c.2-1.1.2-2 .1-3.2h4" /><path d="M11.2 12.8c.2-2 1.4-3 3-3.2M11.2 12.8c-1.9-.8-2.6-2-2.2-3.6M11.2 12.8c-1.6 1.2-3 1.2-4.2.1M11.2 12.8c.3 2-.4 3.2-1.9 3.8M11.2 12.8c1.8.9 2.3 2.2 1.7 3.8" /></>,
   subPump: <><path d="M4 8v11a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 19V8" /><path d="M4 12h5M15 12h5" strokeDasharray="2 2" /><rect x="9.5" y="13" width="5" height="5" rx="1.4" fill="currentColor" /><path d="M10 11h4M12 13V3h8" /></>,
   turbine: <><path d="M2 12h4M18 12h4" /><circle cx="12" cy="12" r="6" /><path d="M12 6c-2 2-2 4 0 6s2 4 0 6M6 12c2-2 4-2 6 0s4 2 6 0" /></>,
   lineValve: <><path d="M2 14h3M19 14h3" /><path d="M5 9.5v9l14-9v9z" /><path d="M12 14V6" /><ellipse cx="12" cy="5" rx="4" ry="1.4" /></>,

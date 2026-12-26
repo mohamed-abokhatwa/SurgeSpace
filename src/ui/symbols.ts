@@ -44,16 +44,24 @@ export function drawValve(c: C2D, v: Pick<Valve, 'law' | 'check' | 'control' | '
   if (!shut && open < 0.999) { c.fillStyle = k.alarm; c.globalAlpha = 0.85; c.fillRect(-w * 0.9, -h, w * 1.8, 2 * h * (1 - open)); c.globalAlpha = 1; }
 }
 
-/** A pump: the casing with its outlet, the impeller inside; along +x. `turn` is the angle of the impeller, `speed` 0–1. */
-export function drawPump(c: C2D, p: Pick<Pump, 'checkValve'> & { submersible?: unknown }, r: number, turn: number, speed: number, k: Ink, live: boolean): void {
-  c.lineJoin = 'round'; c.fillStyle = k.paper; c.strokeStyle = k.ink;
-  // casing: a circle that opens into the discharge
-  c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill(); c.stroke();
-  c.fillStyle = k.drive; c.globalAlpha = live ? 0.3 + 0.7 * Math.max(0, Math.min(1, speed)) : 1;
-  if (live) { c.save(); c.rotate(turn); for (let i = 0; i < 5; i++) { c.rotate((Math.PI * 2) / 5); c.beginPath(); c.moveTo(r * 0.16, 0); c.quadraticCurveTo(r * 0.55, -r * 0.08, r * 0.74, r * 0.34); c.quadraticCurveTo(r * 0.42, r * 0.16, r * 0.16, 0); c.fill(); } c.restore(); ring(c, 0, 0, r * 0.16); c.fill(); }
-  else { path(c, [-r * 0.42, -r * 0.56, r * 0.68, 0, -r * 0.42, r * 0.56], true); c.fill(); }
-  c.globalAlpha = 1;
-  if (p.checkValve) { path(c, [r * 1.28, -r * 0.42, r * 1.28, r * 0.42]); c.stroke(); path(c, [r * 1.28 - r * 0.34, -r * 0.3, r * 1.28, 0, r * 1.28 - r * 0.34, r * 0.3], true); c.fillStyle = k.paper; c.fill(); c.stroke(); }
+const lum = (h: string) => { const m = /^#(..)(..)(..)/.exec(h); return m ? (0.3 * parseInt(m[1], 16) + 0.59 * parseInt(m[2], 16) + 0.11 * parseInt(m[3], 16)) / 255 : 1; };
+
+/** A centrifugal pump cut open: the spiral casing that widens towards its outlet, the eye and the vanes of the impeller; suction from the
+ *  left, outlet to the right, along +x. `turn` is the angle of the impeller, `speed` 0–1; a pump at rest has grey vanes. */
+export function drawPump(c: C2D, p: Pick<Pump, 'checkValve'> & { submersible?: unknown; on?: boolean }, r: number, turn: number, speed: number, k: Ink, live: boolean): void {
+  const dark = lum(k.paper) < 0.5, w = c.lineWidth, run = Math.max(0, Math.min(1, Math.abs(speed))), still = p.on === false || (live && run < 0.02), N = 40; c.lineJoin = 'round'; c.lineCap = 'round';
+  const steel = c.createLinearGradient(0, -r, 0, r); steel.addColorStop(0, dark ? '#4b5b75' : '#f6f8fc'); steel.addColorStop(1, dark ? '#26334a' : '#c2cfe2');
+  // the casing: a spiral that grows round to the outlet, brought back to the axis
+  c.beginPath(); for (let i = 0; i <= N; i++) { const a = Math.PI * (0.12 + (i / N) * 1.72), q = r * (0.93 + (0.27 * i) / N); if (i) c.lineTo(Math.cos(a) * q, Math.sin(a) * q); else c.moveTo(Math.cos(a) * q, Math.sin(a) * q); }
+  c.lineTo(r * 1.5, -r * 0.42); c.lineTo(r * 1.5, r * 0.36); c.closePath(); c.fillStyle = steel; c.fill(); c.strokeStyle = k.ink; c.stroke();
+  ring(c, 0, 0, r * 0.84); c.fillStyle = k.paper; c.fill(); c.lineWidth = w * 0.7; c.stroke(); c.lineWidth = w;
+  // the impeller
+  const v = r * 0.84; c.save(); c.rotate(turn || 0.3); c.fillStyle = still ? k.muted : k.drive; c.globalAlpha = still ? 0.8 : live ? 0.45 + 0.55 * run : 1;
+  for (let i = 0; i < 6; i++) { c.rotate(Math.PI / 3); c.beginPath(); c.moveTo(v * 0.2, 0); c.quadraticCurveTo(v * 0.62, -v * 0.1, v * 0.8, v * 0.36); c.quadraticCurveTo(v * 0.52, v * 0.2, v * 0.2, v * 0.13); c.fill(); }
+  ring(c, 0, 0, v * 0.2); c.fill(); c.globalAlpha = 1; ring(c, 0, 0, v * 0.08); c.fillStyle = k.paper; c.fill(); c.restore();
+  // flanges at the suction and at the outlet
+  c.strokeStyle = k.ink; c.fillStyle = dark ? '#3b4a63' : '#b9c6da'; for (const [x, h, t] of [[1.52, 1.15, 0.24], [-1.22, 1, 0.22]]) { c.beginPath(); c.roundRect(r * (x - t / 2), (-h / 2) * r, t * r, h * r, t * r * 0.3); c.fill(); c.stroke(); }
+  if (p.checkValve) { const x = r * 2.12; path(c, [x, -r * 0.4, x, r * 0.4]); c.stroke(); path(c, [x - r * 0.34, -r * 0.3, x, 0, x - r * 0.34, r * 0.3], true); c.fillStyle = k.paper; c.fill(); c.stroke(); }
 }
 
 /** A pump that hangs in the water: motor below, bowls above, the riser going up. Drawn upright, foot at (0, 0), height h. */
@@ -63,7 +71,6 @@ export function drawSubmersible(c: C2D, h: number, speed: number, k: Ink, live: 
   for (let i = 0; i < 3; i++) { path(c, [-w * 0.42, -h * (0.5 + i * 0.13), w * 0.42, -h * (0.5 + i * 0.13), w * 0.26, -h * (0.6 + i * 0.13), -w * 0.26, -h * (0.6 + i * 0.13)], true); c.fillStyle = k.paper; c.fill(); c.stroke(); }
 }
 
-/** Open water: a tank, sump or reservoir. `share` of its height that is full. */
 /** A reservoir: open water between banks, whose level does not follow the flow. */
 export function drawReservoir(c: C2D, r: number, k: Ink, wave = 0): void {
   const t = -r * 0.62, b = r * 0.62, y = -r * 0.3 + wave * 0.6, side = (yy: number) => r * 1.12 - ((yy - t) / (b - t)) * r * 0.42; c.lineJoin = 'round'; c.lineCap = 'round';
@@ -75,6 +82,7 @@ export function drawReservoir(c: C2D, r: number, k: Ink, wave = 0): void {
   c.strokeStyle = k.ink; c.lineWidth = w; path(c, [-side(t), t, -side(b), b, side(b), b, side(t), t]); c.stroke();
 }
 
+/** A tank or sump. `share` of its height that is full. */
 export function drawTank(c: C2D, r: number, share: number, k: Ink, wave = 0): void {
   const t = -r * 0.72, b = r * 0.72, y = b - (b - t) * Math.max(0.06, Math.min(0.94, share)) + wave; c.lineJoin = 'round'; c.lineCap = 'round';
   c.beginPath(); c.moveTo(-r, t); c.lineTo(-r, b - r * 0.2); c.quadraticCurveTo(-r, b, -r + r * 0.2, b); c.lineTo(r - r * 0.2, b); c.quadraticCurveTo(r, b, r, b - r * 0.2); c.lineTo(r, t); c.fillStyle = k.paper; c.fill();
