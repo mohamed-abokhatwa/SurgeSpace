@@ -1,7 +1,9 @@
 // Turns the user's network into the one both solvers work on:
 //  • a pipe with a check valve becomes a check valve (an extra valve link) followed by the pipe;
 //  • a pump with its own control valve becomes the pump, a joint and the valve, driven together;
+//  • a tank with a separate filling pipe gets an end of its own for that pipe (tanks.ts);
 //  • pumps that start in the transient are off in the steady state.
+import { tankNet } from './tanks';
 import { allEvents, type Network, type Pump, type TransientEvent } from './types';
 
 export const cvNodeId = (pipeId: string, from: string) => `${from}~${pipeId}`;
@@ -33,7 +35,7 @@ export function partPumps(net: Network): Network {
 }
 
 export function prepareNetwork(net0: Network): Network {
-  const net = partPumps(net0);
+  const net = partPumps(tankNet(net0));
   const cvPipes = net.pipes.filter((p) => p.checkValve && !p.closed);
   const pumpOps = allEvents(net).filter((e) => e.kind === 'pumpTrip'), starting = pumpOps.filter((e) => e.pumpMode === 'start').flatMap((e) => e.targets.filter((id) => !pumpOps.some((o) => o !== e && o.targets.includes(id) && (o.pumpMode ?? 'trip') !== 'start' && !o.when && o.start < e.start))); // not those that stop first and start again
   if (!cvPipes.length && !starting.some((id) => net.pumps.find((p) => p.id === id)?.on)) return net;

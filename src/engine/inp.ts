@@ -283,7 +283,7 @@ export function parseInp(text: string, name = 'Imported network'): InpImport {
 export function toInp(net: Network): string {
   const L: string[] = [];
   L.push('[TITLE]', net.name, '', '[JUNCTIONS]', ';ID  Elev  Demand');
-  for (const n of net.nodes.filter((x) => x.kind === 'junction')) L.push(`${n.id}  ${n.elev}  ${((n.demand ?? 0) * 1000).toFixed(4)}${n.pattern ? `  ${n.pattern}` : ''}`);
+  for (const n of net.nodes.filter((x) => x.kind === 'junction')) L.push(`${n.id}  ${n.elev}  ${((n.dayDemand ?? n.demand ?? 0) * 1000).toFixed(4)}${n.pattern ? `  ${n.pattern}` : ''}`);
   L.push('', '[RESERVOIRS]', ';ID  Head  Pattern');
   for (const n of net.nodes.filter((x) => x.kind === 'reservoir' && !x.storage)) L.push(`${n.id}  ${n.head ?? n.elev}${n.pattern ? `  ${n.pattern}` : ''}`);
   L.push('', '[TANKS]', ';ID  Elevation  InitLevel  MinLevel  MaxLevel  Diameter  MinVol');

@@ -1,6 +1,6 @@
 // Extended-period simulation and water quality: small cases with known answers, then EPANET 2.2 on its
 // three example networks (references in validation/data, made with WNTR).
-import { runEPS, patternFactor, snapshot, tankVolume, networkAt } from '../src/engine/eps';
+import { runEPS, patternFactor, pumpEfficiencyAt, snapshot, tankVolume, networkAt } from '../src/engine/eps';
 import { compare } from '../validation/eps-vs-epanet';
 import { defaultSettings, type Network } from '../src/engine/types';
 import { solveSteady } from '../src/engine/steady';
@@ -128,6 +128,21 @@ for (const [name, qLim, ageLim] of [['Net1', 0.01, 0.01], ['Net2', 0.01, 0.01], 
   t(`${name}: heads and flows match EPANET`, o.head < lim.head && o.tankHead < lim.tankHead && o.flowLps < lim.flowLps, `head ${o.head.toFixed(3)} m, tanks ${o.tankHead.toFixed(3)} m, flow ${o.flowLps.toFixed(2)} L/s`);
   t(`${name}: quality matches EPANET (95 % of values)`, o.quality < qLim, `${o.quality.toFixed(3)}`);
   t(`${name}: water age matches EPANET (95 % of values)`, o.age < ageLim, `${o.age.toFixed(3)} h`);
+}
+
+{ // a network of 1156 pipes and four tanks over a day, against EPANET 2.2: also the heads of tanks that are full
+  const ref = JSON.parse(readFileSync('validation/data/ky4-epanet.json', 'utf8')) as { times: number[]; head: Record<string, number[]>; flow: Record<string, number[]> }, n = parseInp(readFileSync('validation/data/ky4.inp', 'utf8'), 'ky4').network, t0 = Date.now(), r = runEPS(n), ms = Date.now() - t0;
+  let dh = 0, dq = 0; for (const [id, v] of Object.entries(ref.head)) v.forEach((h, k) => { dh = Math.max(dh, Math.abs(h - r.head[id][k])); }); for (const [id, v] of Object.entries(ref.flow)) v.forEach((q, k) => { dq = Math.max(dq, Math.abs(q - r.flow[id][k])); });
+  t('ky4: heads and flows match EPANET over a day', dh < 0.03 && dq < 6e-4, `head ${dh.toFixed(3)} m, flow ${(dq * 1000).toFixed(2)} L/s`); t('ky4: a day with water quality takes seconds, not minutes', ms < 15000, `${(ms / 1000).toFixed(1)} s`);
+}
+{ // electricity: power by hand, the efficiency at the flow of the moment, prices by the time of day, the charge for the highest power
+  const n: Network = { ...base(), patterns: undefined, eps: { duration: 86400, hydStep: 3600, quality: 'none' }, nodes: [{ id: 'S', kind: 'reservoir', x: 0, y: 0, elev: 0, head: 10 }, { id: 'D', kind: 'junction', x: 1, y: 0, elev: 0 }, { id: 'E', kind: 'reservoir', x: 2, y: 0, elev: 40, head: 45 }], pipes: [{ id: 'P', from: 'D', to: 'E', length: 1000, diameter: 0.3, roughness: 0.1, wavespeed: 1000 }], pumps: [{ id: 'PU', from: 'S', to: 'D', curve: [[0, 60], [0.1, 45], [0.15, 26]], efficiency: 0.8, speed: 1480, inertia: 2, checkValve: true, on: true }] };
+  n.tariff = { currency: 'SAR', price: 0.3, times: [[0, 0.2], [6 * 3600, 0.4]], demandCharge: 30, billingDays: 30, motorEfficiency: 0.9 };
+  const r = runEPS(n), q = r.flow.PU[0], dh = r.head.D[0] - 10, x = q / 0.1, kw = (998.2 * 9.80665 * q * dh) / (0.8 * (2 * x - x * x) * 0.9) / 1000, p = r.power.pumps.PU;
+  t('electricity by hand', Math.abs(p.kwh - kw * 24) < 1e-3 * kw * 24 && Math.abs(r.power.peak - kw) < 1e-3 * kw && Math.abs(p.hours - 24) < 1e-6, `${p.kwh.toFixed(0)} kWh`);
+  t('its cost with the price of the hour and the charge for the peak', Math.abs(r.power.cost! - (kw * (6 * 0.2 + 18 * 0.4) + kw)) < 1e-2 * kw, `${r.power.cost!.toFixed(1)}`);
+  n.pumps[0].efficiencyCurve = [[0.02, 0.4], [0.1, 0.8], [0.14, 0.6]]; const e = pumpEfficiencyAt(n.pumps[0], 0.12); t('the maker\'s efficiency points are used', Math.abs(e - 0.7) < 1e-9 && Math.abs(runEPS(n).power.pumps.PU.pumpEfficiency - pumpEfficiencyAt(n.pumps[0], q)) < 1e-9);
+  t('at a lower speed the best point moves with the flow, a little lower', pumpEfficiencyAt(n.pumps[0], 0.08, 0.8) < 0.8 && pumpEfficiencyAt(n.pumps[0], 0.08, 0.8) > 0.78);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -1,5 +1,6 @@
 // Model editing operations used by the drawing canvas, the explorer and the menus. All are pure: they take a
 // network and return a new one, so undo / redo is a stack of snapshots.
+import { defaultTank } from '../engine/tanks';
 import { allEvents, type Network, type NetNode, type Pipe, type Pump, type Valve, type TransientEvent } from '../engine/types';
 import { deviceDefaults, type ElementKind } from './elements';
 
@@ -84,12 +85,13 @@ function nearElev(net: Network, q: XY, d: ElementDefaults) {
 }
 
 export function addNode(net: Network, q: XY, kind: ElementKind, d: ElementDefaults = DEFAULTS): { net: Network; id: string } {
-  const isRes = kind === 'reservoir' || kind === 'levelSource';
-  const id = uniqueId(net, isRes ? 'R-' : 'J-');
+  const isRes = kind === 'reservoir' || kind === 'tank' || kind === 'levelSource';
+  const id = uniqueId(net, kind === 'tank' ? 'T-' : isRes ? 'R-' : 'J-');
   const elev = Math.round(nearElev(net, q, d) * 100) / 100;
   let node: NetNode = { id, kind: isRes ? 'reservoir' : 'junction', x: q.x, y: q.y, elev, ...(isRes ? { head: elev + 5 } : { demand: 0 }) };
   if (kind === 'levelSource') node = { ...node, headSchedule: { mode: 'sine', amplitude: 1, period: 30, phase: 0 } };
-  if (d.guess) node.guess = isRes ? ['head', 'elev'] : ['elev'];
+  if (kind === 'tank') node = { ...node, head: elev + 3, storage: defaultTank({ elev, head: elev + 3 }) };
+  if (d.guess) node.guess = isRes ? ['head', 'elev', ...(kind === 'tank' ? ['storage'] : [])] : ['elev'];
   if (!isRes && kind !== 'junction') node = { ...node, ...deviceDefaults(kind, node, d.pipeDiameter) };
   return { net: { ...net, nodes: [...net.nodes, node] }, id };
 }
@@ -237,7 +239,7 @@ export function placeSubmersible(net: Network, q: XY, on: string | null, gap: nu
   const target = on ? net.nodes.find((x) => x.id === on) : undefined, tank = target?.kind === 'reservoir' ? target : undefined, ground = target && !tank ? target.elev : Math.round(nearElev(net, q, d) * 100) / 100, D = Math.min(0.3, d.pipeDiameter);
   let n = net, well = tank?.id ?? '';
   const x = tank ? tank.x : target ? target.x - gap * 1.6 : q.x, y = tank ? tank.y : target ? target.y : q.y, bottom = tank ? tank.elev : ground - 8;
-  if (!tank) { well = uniqueId(n, 'WELL-'); n = { ...n, nodes: [...n.nodes, { id: well, kind: 'reservoir', x, y, elev: bottom, head: bottom + 3, surface: { diameter: 3, bottom, top: ground - 0.5, inflow: 0 }, ...(d.guess ? { guess: ['head', 'elev'] } : {}) }] }; }
+  if (!tank) { well = uniqueId(n, 'WELL-'); n = { ...n, nodes: [...n.nodes, { id: well, kind: 'reservoir', x, y, elev: bottom, head: bottom + 3, storage: { initLevel: 3, minLevel: 0, maxLevel: ground - 0.5 - bottom, diameter: 3, overflow: true }, ...(d.guess ? { guess: ['head', 'elev'] } : {}) }] }; }
   const low = uniqueId(n, 'J-'), zLow = bottom + 0.5; n = { ...n, nodes: [...n.nodes, { id: low, kind: 'junction', x: x + gap * 0.02, y: y + gap * 0.55, elev: zLow, demand: 0 }] };
   let top = target && !tank ? target.id : ''; if (!top) { top = uniqueId(n, 'J-'); n = { ...n, nodes: [...n.nodes, { id: top, kind: 'junction', x: x + gap * 1.6, y: y + gap * 0.55, elev: Math.max(ground, (tank?.head ?? 0) + 1), demand: 0, ...(d.guess ? { guess: ['elev'] } : {}) }] }; }
   const zTop = n.nodes.find((q2) => q2.id === top)!.elev, riser = uniqueId(n, 'RISER-');
@@ -248,9 +250,10 @@ export function placeSubmersible(net: Network, q: XY, on: string | null, gap: nu
 }
 
 /** A fixed- or varying-level source put on a junction turns the junction into the source (its pipes stay). */
-export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'levelSource', guess = false): { net: Network; id: string } {
+export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | 'tank' | 'levelSource', guess = false): { net: Network; id: string } {
   const n = { ...net, nodes: net.nodes.map((x) => (x.id !== nodeId || x.kind === 'reservoir' ? x : {
-    id: x.id, kind: 'reservoir' as const, x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}), ...(x.guess || guess ? { guess: ['head', ...(x.guess ?? [])] } : {}),
+    id: x.id, kind: 'reservoir' as const, x: x.x, y: x.y, elev: x.elev, head: x.elev + 5, ...(x.label ? { label: x.label } : {}), ...(x.guess || guess ? { guess: ['head', ...(kind === 'tank' ? ['storage'] : []), ...(x.guess ?? [])] } : {}),
+    ...(kind === 'tank' ? { storage: defaultTank({ elev: x.elev, head: x.elev + 5 }) } : {}),
     ...(kind === 'levelSource' ? { headSchedule: { mode: 'sine' as const, amplitude: 1, period: 30, phase: 0 } } : {}),
   })) };
   return matchName(n, nodeId);
@@ -260,7 +263,7 @@ export function nodeToSource(net: Network, nodeId: string, kind: 'reservoir' | '
  *  again). Only automatic names change: a name the user gave (PS-D, TANK) stays. */
 export function matchName(net: Network, nodeId: string): { net: Network; id: string } {
   const n = net.nodes.find((x) => x.id === nodeId);
-  const want = n?.kind === 'reservoir' ? 'R-' : 'J-', other = want === 'R-' ? /^J-\d+$/ : /^R-\d+$/;
+  const want = n?.kind === 'reservoir' ? (n.storage ? 'T-' : 'R-') : 'J-', other = want === 'R-' ? /^[JT]-\d+$/ : want === 'T-' ? /^[JR]-\d+$/ : /^[RT]-\d+$/;
   if (!n || !other.test(nodeId)) return { net, id: nodeId };
   const id = uniqueId(net, want);
   const r = renameElement(net, 'node', nodeId, id);

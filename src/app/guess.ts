@@ -2,6 +2,7 @@
 // run at once; those values are listed in the element's `guess` until the engineer enters or confirms them. The app
 // shows them as "assumed", asks for them before a run, and prints them in the report.
 import type { NetNode, Network, Pipe, Pump, Valve } from '../engine/types';
+import { tankBase } from '../engine/tanks';
 import { dutyIndex, estimateInertia, pumpRatedQ } from '../engine/hydraulics';
 import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from './catalogues';
 import type { ElRef } from './edit';
@@ -11,7 +12,7 @@ type El = NetNode | Pipe | Pump | Valve;
 const LISTS = [['nodes', 'node'], ['pipes', 'pipe'], ['pumps', 'pump'], ['valves', 'valve']] as const;
 
 export const GUESS_LABEL: Record<string, string> = {
-  head: 'Water level', elev: 'Level of the pipe', length: 'Length (from the drawing)', diameter: 'Diameter', material: 'Material and wave speed',
+  head: 'Water level', storage: 'Tank size', elev: 'Level of the pipe', length: 'Length (from the drawing)', diameter: 'Diameter', material: 'Material and wave speed',
   curve: 'Head curve', inertia: 'Inertia (estimated)', airValve: 'Air valve size', sav: 'Anticipator valve (from the file)', relief: 'Relief valve (from the file)', outlet: 'Burst disc (from the file)', group: 'Pump group (from the file)', turbine: 'Turbine (from the file)', headSchedule: 'Changing head (from the file)', flowSchedule: 'Changing flow (from the file)',
 };
 
@@ -59,22 +60,34 @@ export function settle(prev: Network, next: Network): Network {
   if (prev === next) return next;
   let out = next;
   // ── nodes ──
-  if (next.nodes !== prev.nodes) {
+  if (next.nodes !== prev.nodes || (next.pipes !== prev.pipes && next.nodes.some((n) => n.storage?.inlet))) {
     const was = new Map(prev.nodes.map((n) => [n.id, n]));
     const levels = new Map<string, number>(); // new levels entered in this edit
     let touched = false;
     let nodes = next.nodes.map((n) => {
       const o = was.get(n.id);
-      if (!o || o === n || o.kind !== n.kind) return n;
+      if (!o || (o === n && !n.storage?.inlet) || o.kind !== n.kind) return n;
       let m = n;
       if (n.elev !== o.elev) { m = drop(m, ['elev']); levels.set(n.id, n.elev); }
       m = dropChanged(m, o, ['sav', 'relief', 'airValve', 'outlet', 'headSchedule', 'flowSchedule']);
+      // a new demand is one for the whole day, too
+      if (m.dayDemand !== undefined && m.dayDemand === o.dayDemand && n.demand !== o.demand) m = { ...m, dayDemand: o.demand ? (m.dayDemand * (n.demand ?? 0)) / o.demand : undefined };
+      if (n.storage && o.storage && (n.storage.diameter !== o.storage.diameter || n.storage.volumeCurve !== o.storage.volumeCurve)) m = drop(m, ['storage']);
       if (n.head !== o.head && n.kind === 'reservoir' && !(n.elev !== o.elev && has(o, 'head'))) m = drop(m, ['head']);
       if (n.kind === 'reservoir') {
         // only the water level is known: keep the bottom below it; only the bottom is known: keep water above it
         if (n.head !== o.head && has(m, 'elev')) m = { ...m, elev: Math.round((n.head! - 5) * 1000) / 1000 };
         else if (n.elev !== o.elev && has(m, 'head')) m = { ...m, head: n.elev + 5 };
       }
+      // a tank has one water level: the head of its node and the level in its data go together
+      if (m.kind === 'reservoir' && m.storage) {
+        const base = tankBase(m);
+        if (m.storage === o.storage || (m.head !== o.head && m.storage.initLevel === o.storage?.initLevel && m.storage.base === o.storage?.base)) { const l = Math.round(((m.head ?? base) - base) * 1000) / 1000; if (Math.abs(l - m.storage.initLevel) > 5e-4) m = { ...m, storage: { ...m.storage, initLevel: l, maxLevel: Math.max(m.storage.maxLevel, l), minLevel: Math.min(m.storage.minLevel, Math.max(0, l)) } }; }
+        else if (Math.abs((m.head ?? NaN) - base - m.storage.initLevel) > 5e-4 || m.head === undefined) m = { ...m, head: Math.round((base + m.storage.initLevel) * 1000) / 1000 };
+      }
+      // the pipe that fills a tank was given another name, split or drawn again: the new one at the tank takes its place
+      const fill = m.storage?.inlet?.pipe, joins = (ps: Pipe[], id: string) => ps.filter((p) => p.from === id || p.to === id);
+      if (fill && next.pipes !== prev.pipes && !joins(next.pipes, n.id).some((p) => p.id === fill) && joins(prev.pipes, n.id).some((p) => p.id === fill)) { const old = new Set(joins(prev.pipes, n.id).map((p) => p.id)), now = joins(next.pipes, n.id).filter((p) => !old.has(p.id)); m = { ...m, storage: { ...m.storage!, inlet: now.length === 1 ? { ...m.storage!.inlet!, pipe: now[0].id } : undefined } }; }
       if (m !== n) touched = true;
       return m;
     });

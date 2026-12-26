@@ -232,6 +232,8 @@ export interface NetNode extends Guessed {
   startHead?: number;
   /** Base demand, m³/s (junctions). */
   demand?: number;
+  /** Demand that the pattern multiplies in a day of operation, m³/s, where `demand` is that of one moment of the day. */
+  dayDemand?: number;
   /** Emitter: flow to the atmosphere that follows the pressure, Q = C·p^γ (leakage, sprinklers, hydrants), C in
    *  m³/s at 1 m of pressure. */
   emitter?: number;
@@ -242,8 +244,7 @@ export interface NetNode extends Guessed {
   topInlet?: number;
   /** The pressure main ends here, at a high point: the water runs on to `outlet` part full, over `length` m that are not in the model. */
   partFull?: { outlet: string; length: number };
-  /** Tanks and standpipes: the water surface moves during the surge with what flows in and out, between the bottom and the
-   *  overflow. Without it the level is held (right for large tanks). */
+  /** Older models: a tank whose level moves in a surge run. Read as `storage` (tanks.ts). */
   surface?: { /** Internal diameter, m. */ diameter: number; /** Lowest and highest water level, m. */ bottom: number; top: number; /** Water that keeps coming in from elsewhere (a wet well), m³/s. */ inflow?: number };
   /** Junctions: what leaves here changes during the surge, m³/s added to the demand (a consumer that shuts, a second station that starts). */
   flowSchedule?: HeadSchedule;
@@ -257,9 +258,11 @@ export interface NetNode extends Guessed {
   tank?: OpenTank;
   sav?: SurgeAnticipationValve;
   outlet?: Outlet;
-  /** Storage tank with a varying level in extended-period runs (kind 'reservoir'; `elev` is the tank bottom).
-   *  In a surge run the tank holds the level it has at the chosen time. */
+  /** Tank: its level moves with what flows in and out, in a day of operation and in a surge run (kind 'reservoir'). Without it the
+   *  node is a reservoir, whose level is held. */
   storage?: StorageTank;
+  /** Set internally: the end of a tank's filling pipe; what arrives here goes into that tank. */
+  feeds?: string;
   /** Pattern id: multiplies a junction's demand, or a fixed-level source's head, in extended-period runs. */
   pattern?: string;
   /** Initial water quality (mg/L for a chemical, hours for age, % for trace). Sources keep it. */
@@ -286,6 +289,25 @@ export interface StorageTank {
   minVolume?: number;
   /** Volume curve [level m, volume m³] for non-cylindrical tanks. */
   volumeCurve?: [number, number][];
+  /** Level of the tank bottom, m, where it is not the level of the node (a tower: the node is the pipe at the ground). */
+  base?: number;
+  /** A full tank spills (day of operation). Otherwise its valve closes and lets in only what goes out. In a surge run it always spills. */
+  overflow?: boolean;
+  /** Overflow weir: coefficient (about 1.8 in m and s) and length, m. The water then stands above the top while it spills. */
+  weir?: { coefficient: number; length: number };
+  /** Water that comes in from elsewhere (a wet well), m³/s. */
+  inflow?: number;
+  /** A pipe of its own that fills the tank. */
+  inlet?: TankInlet;
+}
+
+/** The separate pipe that fills a tank. No water comes back through it. */
+export interface TankInlet {
+  pipe: string;
+  /** It ends above the water, at this height above the tank bottom, m (its highest point). Without it the pipe ends in the water. */
+  top?: number;
+  /** A float (altitude) valve on it: starts to close at one level and is shut at another, m above the tank bottom. */
+  float?: { start: number; closed: number; diameter?: number; /** Loss coefficient fully open. */ kOpen?: number; law?: ValveLaw };
 }
 
 /** Time pattern: factors applied over consecutive pattern steps (repeats). */
@@ -361,6 +383,21 @@ export interface EPSSettings {
   tolerance?: number;
   /** Rule step, s (default a tenth of the hydraulic step, as EPANET). */
   ruleStep?: number;
+}
+
+/** What electricity costs. */
+export interface Tariff {
+  currency: string;
+  /** Price per kWh, or the price that holds where `times` says nothing. */
+  price: number;
+  /** Price from a time of day on: [s after midnight, price per kWh], repeated every day. */
+  times?: [number, number][];
+  /** Charge for the highest power taken, per kW, and the days it is paid for (default 30). */
+  demandCharge?: number; billingDays?: number;
+  /** Efficiency of motors and drives where a pump has none of its own (default 0.93). */
+  motorEfficiency?: number;
+  /** CO₂ of the electricity, kg per kWh. */
+  co2?: number;
 }
 
 export interface Pipe extends Guessed {
@@ -472,6 +509,11 @@ export interface Pump extends Guessed {
   bepFlow?: number;
   /** Best efficiency (0–1) at the rated point. */
   efficiency: number;
+  /** The maker's efficiency at different flows at rated speed: [m³/s, 0–1]. Used for the energy of a day; without it a parabola through
+   *  the best point is used. */
+  efficiencyCurve?: [number, number][];
+  /** Efficiency of motor and drive (0–1), for the energy taken from the grid. Default: that of the electricity settings. */
+  motorEfficiency?: number;
   /** Rated speed, rpm. */
   speed: number;
   /** Pump + motor rotating inertia, kg·m². */
@@ -584,6 +626,8 @@ export interface Valve extends Guessed {
   control?: ControlValve;
   /** Set internally for the valve that models a pipe's check valve. */
   owner?: string;
+  /** Set internally: the float valve of a tank, and the water levels between which it closes. */
+  float?: { tank: string; start: number; closed: number };
   /** Fixed restriction (inline orifice): drawn and listed as an orifice; it is a valve that is never operated. */
   orifice?: boolean;
   /** Pressure-breaker valve: a fixed head drop (m) whatever the flow (EPANET PBV). */
@@ -779,6 +823,8 @@ export interface Network {
   /** Rule-based controls, checked every rule step of the extended-period run. */
   rules?: ControlRule[];
   eps?: EPSSettings;
+  /** Price of electricity, for the cost of a day of operation. */
+  tariff?: Tariff;
   /** Notes written on the drawing (map coordinates, m). */
   annotations?: { id: string; x: number; y: number; text: string }[];
   /** Basis of the model when it was built from documents: each value and where it came from (document, page or

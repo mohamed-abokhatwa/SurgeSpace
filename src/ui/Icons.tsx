@@ -11,7 +11,8 @@ const P = ({ children, size = 18, title }: { children: ReactNode; size?: number;
 
 export const ELEMENT_ICONS: Record<ElementKind, ReactNode> = {
   junction: <><path d="M3 12h6M15 12h6" /><circle cx="12" cy="12" r="3" /></>,
-  reservoir: <><path d="M4 6v12a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 18V6" /><path d="M4 11h16" /><path d="M10.3 7.2h3.4L12 9.4z" fill="currentColor" /></>,
+  reservoir: <><path d="M2.5 7l4 11h11l4-11" /><path d="M4 11h16" /><path d="M10.3 7.2h3.4L12 9.4z" fill="currentColor" /><path d="M8 14.5h8" /></>,
+  tank: <><path d="M4 6v12a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 18V6" /><path d="M4 11h16" /><path d="M10.3 7.2h3.4L12 9.4z" fill="currentColor" /></>,
   levelSource: <><path d="M4 8v10a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 18V8" /><path d="M4 13c2-1.6 3.4 1.6 5.4 0s3.4 1.6 5.3 0 3.3 1.2 5.3 0" /><path d="M12 9V3M9.8 5L12 2.8 14.2 5" /></>,
   pipe: <><path d="M3 17L10 10l4 3 7-7" /><circle cx="3" cy="17" r="1.6" /><circle cx="21" cy="6" r="1.6" /></>,
   pump: <><path d="M2 12h4M18 12h4" /><circle cx="12" cy="12" r="6" /><path d="M10 8.8l4.5 3.2-4.5 3.2z" fill="currentColor" /></>,

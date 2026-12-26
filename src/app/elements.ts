@@ -3,7 +3,7 @@
 import type { NetNode, Network } from '../engine/types';
 
 export type ElementKind =
-  | 'junction' | 'reservoir' | 'levelSource'
+  | 'junction' | 'reservoir' | 'tank' | 'levelSource'
   | 'pipe' | 'pump' | 'subPump' | 'turbine' | 'lineValve' | 'nrv' | 'prv' | 'psv' | 'fcv' | 'orifice'
   | 'airVessel' | 'dipTank' | 'airValve' | 'standpipe' | 'feedTank' | 'anticipator' | 'relief' | 'blowoff' | 'burstDisc';
 
@@ -22,8 +22,9 @@ export interface ElementInfo {
 
 export const ELEMENTS: ElementInfo[] = [
   { kind: 'junction', name: 'Junction', short: 'Junction', group: 'Network', placement: 'node', key: 'J', description: 'A connection point with an elevation and an optional demand.' },
-  { kind: 'reservoir', name: 'Reservoir / Tank', short: 'Tank', group: 'Network', placement: 'node', key: 'R', description: 'Reservoir, sump or tank whose water level stays the same during the run.' },
-  { kind: 'levelSource', name: 'Tank with Varying Level', short: 'Var. tank', group: 'Network', placement: 'node', description: 'A tank or reservoir whose level follows a sine wave or a time table (tide, wave action, upstream station).' },
+  { kind: 'reservoir', name: 'Reservoir', short: 'Reservoir', group: 'Network', placement: 'node', key: 'R', description: 'A lake, a sea, a large basin or a connection to another system: its level stays, whatever flows.' },
+  { kind: 'tank', name: 'Tank', short: 'Tank', group: 'Network', placement: 'node', key: 'G', description: 'A tank, sump or wet well: its level moves with what flows in and out, it can overflow or run empty, and one of its pipes can fill it from the top or through a float valve.' },
+  { kind: 'levelSource', name: 'Source with Varying Level', short: 'Var. level', group: 'Network', placement: 'node', description: 'A source whose level follows a sine wave or a time table (tide, wave action, upstream station).' },
   { kind: 'pipe', name: 'Pipe', short: 'Pipe', group: 'Links', placement: 'link', key: 'P', description: 'Click the start node (or empty space), click to add bends, finish on the end node. Double-click or Esc to stop.' },
   { kind: 'pump', name: 'Pump', short: 'Pump', group: 'Links', placement: 'link', key: 'U', description: 'Click a junction to put the pump in its place, a pipe to split it, or empty space for a pump on its own. Shift+click two nodes to connect them.' },
   { kind: 'subPump', name: 'Submersible Pump', short: 'Submersible', group: 'Links', placement: 'link', key: 'W', description: 'A pump that hangs in its well or sump: no suction pipe, a riser, a check valve and a light rotor. Click empty space for the well with its pump, a tank to hang the pump in it, or a junction to feed it.' },
@@ -77,7 +78,7 @@ export function nodeDevices(n: NetNode): ElementKind[] {
 }
 /** Main kind of a node (what the explorer lists it under). */
 export function nodeKind(n: NetNode): ElementKind {
-  if (n.kind === 'reservoir') return n.headSchedule ? 'levelSource' : 'reservoir';
+  if (n.kind === 'reservoir') return n.headSchedule ? 'levelSource' : n.storage || n.surface ? 'tank' : 'reservoir';
   return nodeDevices(n)[0] ?? 'junction';
 }
 /** Remove a device kind from a node. */
@@ -108,8 +109,9 @@ export function explorerGroups(net: Network): ExplorerGroup[] {
   const nodesOf = (f: (n: NetNode) => boolean) => net.nodes.filter(f).map((n) => ({ type: 'node' as const, id: n.id }));
   const vk = (k: ElementKind) => net.valves.filter((v) => valveKind(v) === k).map((v) => ({ type: 'valve' as const, id: v.id }));
   return [
-    g('reservoir', 'Reservoirs and tanks', nodesOf((n) => n.kind === 'reservoir' && !n.headSchedule)),
-    g('levelSource', 'Tanks with varying level', nodesOf((n) => n.kind === 'reservoir' && !!n.headSchedule)),
+    g('reservoir', 'Reservoirs', nodesOf((n) => nodeKind(n) === 'reservoir')),
+    g('tank', 'Tanks', nodesOf((n) => nodeKind(n) === 'tank')),
+    g('levelSource', 'Sources with varying level', nodesOf((n) => n.kind === 'reservoir' && !!n.headSchedule)),
     g('junction', 'Junctions', nodesOf((n) => n.kind === 'junction')),
     g('pipe', 'Pipes', net.pipes.map((p) => ({ type: 'pipe' as const, id: p.id, sub: p.checkValve ? 'NRV' : undefined }))),
     g('pump', 'Pumps', net.pumps.filter((p) => !p.submersible).map((p) => ({ type: 'pump' as const, id: p.id }))),

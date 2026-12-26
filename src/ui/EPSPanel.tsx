@@ -4,8 +4,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clock, defaultEPS, type EPSResult } from '../engine/eps';
 import { rulesFromText, rulesToText } from '../engine/inp';
-import type { EPSSettings, Network, QualityMode, SimpleControl, StorageTank } from '../engine/types';
+import type { EPSSettings, NetNode, Network, QualityMode, SimpleControl, StorageTank } from '../engine/types';
+import { defaultTank, tankBase } from '../engine/tanks';
 import { Chart, type Series } from './Chart';
+import { EnergyTab } from './EnergyTab';
+import { tr } from '../app/i18n';
 import { fmtQ, uLabel, toShow, useUnits } from '../app/units';
 import type { ElRef } from '../app/edit';
 import type { EPSColour } from './epsColours';
@@ -22,7 +25,7 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
   onSurgeAt: (t: number) => void; selected: ElRef[];
 }) {
   const units = useUnits();
-  const [tab, setTab] = useState<'results' | 'setup' | 'tanks' | 'patterns' | 'controls'>(result ? 'results' : 'setup');
+  const [tab, setTab] = useState<'results' | 'setup' | 'tanks' | 'patterns' | 'controls' | 'energy'>(result ? 'results' : 'setup');
   // play the day on the map, an hour step every 0.35 s
   const [play, setPlay] = useState(false);
   const kRef = useRef(k);
@@ -51,11 +54,11 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
     return { tankS, pumpS, presS, qualS, nodes };
   }, [result, net, selected, units]);
 
-  const tabs: [typeof tab, string][] = [['results', 'Results'], ['setup', 'Settings'], ['tanks', `Tanks${tanks.length ? ` · ${tanks.length}` : ''}`], ['patterns', `Patterns${net.patterns?.length ? ` · ${net.patterns.length}` : ''}`], ['controls', `Controls${net.controls?.length ? ` · ${net.controls.length}` : ''}`]];
+  const tabs: [typeof tab, string][] = [['results', 'Results'], ['setup', 'Settings'], ['tanks', `Tanks${tanks.length ? ` · ${tanks.length}` : ''}`], ['patterns', `Patterns${net.patterns?.length ? ` · ${net.patterns.length}` : ''}`], ['controls', `Controls${net.controls?.length ? ` · ${net.controls.length}` : ''}`], ['energy', 'Electricity']];
   return (
     <div className="eps">
       <div className="row" style={{ gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
-        <div className="tabs inline">{tabs.map(([k2, l]) => <button key={k2} className={`tab ${tab === k2 ? 'on' : ''}`} onClick={() => setTab(k2)}>{l}</button>)}</div>
+        <div className="tabs inline">{tabs.map(([k2, l]) => <button key={k2} className={`tab ${tab === k2 ? 'on' : ''}`} onClick={() => setTab(k2)}>{l.includes(' · ') ? `${tr(l.split(' · ')[0])} · ${l.split(' · ')[1]}` : tr(l)}</button>)}</div>
         <div style={{ flex: 1 }} />
         <button className="btn primary small" disabled={busy} onClick={() => { onRun(); setTab('results'); }}>Run {e.duration / 3600} h</button>
       </div>
@@ -88,21 +91,24 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
 
       {tab === 'tanks' && (
         <div>
-          <p className="small muted" style={{ marginTop: 0 }}>A storage tank is a reservoir or tank whose level changes over the day. Levels are above the tank bottom (the node elevation).</p>
+          <p className="small muted" style={{ marginTop: 0 }}>{tr('A reservoir keeps its level; the level of a tank moves. Select a tank on the drawing for all of its data: its filling pipe, a float valve, its overflow, a table of volumes.')}</p>
           <table className="grid">
-            <thead><tr><th>Node</th><th>Storage tank</th><th>Initial ({uLabel('length', units)})</th><th>Min</th><th>Max</th><th>Diameter</th><th>Initial quality</th><th>Head pattern</th></tr></thead>
+            <thead><tr><th>{tr('Node')}</th><th>{tr('Type')}</th><th>{tr('Water level')} ({uLabel('elevation', units)})</th><th>{tr('Lowest')}</th><th>{tr('Highest')}</th><th>{tr('Diameter')}</th><th>{tr('Filled by')}</th><th>{tr('Initial quality')}</th><th>{tr('Level pattern')}</th></tr></thead>
             <tbody>
               {[...tanks, ...sources].map((n) => {
-                const s = n.storage;
-                const set = (p: Partial<StorageTank>) => setNet((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id && x.storage ? { ...x, storage: { ...x.storage, ...p } } : x)) }), 'Tank');
-                const cell = (k2: keyof StorageTank) => <td><input className="cell" type="number" value={s ? +(toShow(s[k2] as number, 'length', units)).toFixed(3) : ''} disabled={!s} onChange={(ev) => set({ [k2]: +ev.target.value / toShow(1, 'length', units) } as Partial<StorageTank>)} /></td>;
+                const s = n.storage, base = tankBase(n), node = (f: (x: NetNode) => NetNode, what = 'Tank') => setNet((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? f(x) : x)) }), what);
+                const set = (p: Partial<StorageTank>) => node((x) => (x.storage ? { ...x, storage: { ...x.storage, ...p } } : x));
+                const cell = (k2: 'minLevel' | 'maxLevel') => <td><input className="cell" type="number" value={s ? +toShow(base + s[k2], 'elevation', units).toFixed(3) : ''} disabled={!s} onChange={(ev) => ev.target.value !== '' && set({ [k2]: +ev.target.value / toShow(1, 'elevation', units) - base })} /></td>;
                 return (
                   <tr key={n.id}>
                     <td className="mono">{n.id}</td>
-                    <td><input type="checkbox" checked={!!s} onChange={(ev) => setNet((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id !== n.id ? x : ev.target.checked ? { ...x, storage: { initLevel: Math.max((x.head ?? x.elev) - x.elev, 1), minLevel: 0.5, maxLevel: Math.max((x.head ?? x.elev) - x.elev + 3, 5), diameter: 20 } } : { ...x, storage: undefined })) }), 'Tank')} aria-label={`Storage tank at ${n.id}`} /></td>
-                    {cell('initLevel')}{cell('minLevel')}{cell('maxLevel')}{cell('diameter')}
-                    <td><input className="cell" type="number" value={n.quality ?? ''} onChange={(ev) => setNet((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, quality: ev.target.value === '' ? undefined : +ev.target.value } : x)) }), 'Quality')} /></td>
-                    <td><select className="cell" value={n.pattern ?? ''} disabled={!!s} onChange={(ev) => setNet((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, pattern: ev.target.value || undefined } : x)) }), 'Pattern')}><option value="">—</option>{(net.patterns ?? []).map((p) => <option key={p.id}>{p.id}</option>)}</select></td>
+                    <td><select className="cell" value={s ? 'tank' : 'reservoir'} onChange={(ev) => node((x) => (ev.target.value === 'tank' ? { ...x, topInlet: undefined, storage: defaultTank(x), guess: [...new Set([...(x.guess ?? []), 'storage'])] } : { ...x, storage: undefined }))} aria-label={`Type of ${n.id}`}><option value="reservoir">{tr('Reservoir')}</option><option value="tank">{tr('Tank')}</option></select></td>
+                    <td><input className="cell" type="number" value={+toShow(n.head ?? n.elev, 'elevation', units).toFixed(3)} onChange={(ev) => ev.target.value !== '' && node((x) => ({ ...x, head: +ev.target.value / toShow(1, 'elevation', units) }))} /></td>
+                    {cell('minLevel')}{cell('maxLevel')}
+                    <td><input className="cell" type="number" value={s && !s.volumeCurve?.length ? +toShow(s.diameter, 'length', units).toFixed(3) : ''} placeholder={s?.volumeCurve?.length ? tr('table') : ''} disabled={!s || !!s.volumeCurve?.length} onChange={(ev) => +ev.target.value > 0 && set({ diameter: +ev.target.value / toShow(1, 'length', units), minVolume: undefined })} /></td>
+                    <td><select className="cell" value={s?.inlet?.pipe ?? ''} disabled={!s} onChange={(ev) => set({ inlet: ev.target.value ? { ...s?.inlet, pipe: ev.target.value } : undefined })}><option value="">{tr('any pipe')}</option>{net.pipes.filter((p) => p.from === n.id || p.to === n.id).map((p) => <option key={p.id}>{p.id}</option>)}</select></td>
+                    <td><input className="cell" type="number" value={n.quality ?? ''} onChange={(ev) => node((x) => ({ ...x, quality: ev.target.value === '' ? undefined : +ev.target.value }), 'Quality')} /></td>
+                    <td><select className="cell" value={n.pattern ?? ''} disabled={!!s} onChange={(ev) => node((x) => ({ ...x, pattern: ev.target.value || undefined }), 'Pattern')}><option value="">—</option>{(net.patterns ?? []).map((p) => <option key={p.id}>{p.id}</option>)}</select></td>
                   </tr>
                 );
               })}
@@ -173,6 +179,8 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
         </div>
       )}
 
+      {tab === 'energy' && <EnergyTab net={net} setNet={setNet} result={result} />}
+
       {tab === 'results' && (!result ? <div className="empty">Press <b>Run</b> to simulate the period.</div> : charts && (
         <div>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
@@ -186,7 +194,8 @@ export function EPSPanel({ net, setNet, result, busy, onRun, k, setK, colour, se
           </div>
           <div className="stats" style={{ marginBottom: 6 }}>
             {Object.keys(result.level).map((id) => <div className="stat" key={id}><b>{fmtQ(Math.min(...result.level[id]), 'length', 2, units)} – {fmtQ(Math.max(...result.level[id]), 'length', 2, units)}</b><span>Tank {id} level</span></div>)}
-            {net.pumps.map((p) => <div className="stat" key={p.id}><b>{result.energy[p.id].toFixed(0)} kWh</b><span>{p.id} energy</span></div>)}
+            {net.pumps.slice(0, 6).map((p) => <div className="stat" key={p.id}><b>{(result.energy[p.id] ?? 0).toFixed(0)} kWh</b><span>{p.id} · {((result.power?.pumps[p.id]?.efficiency ?? 0) * 100).toFixed(0)} %</span></div>)}
+            {result.power?.cost !== undefined && <div className="stat"><b>{result.power.cost.toFixed(0)} {net.tariff?.currency}</b><span>{tr('Electricity')}</span></div>}
             <div className="stat"><b>{result.solves}</b><span>Hydraulic solves</span></div>
           </div>
           <div className="grid2">

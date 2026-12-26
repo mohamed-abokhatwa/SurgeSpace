@@ -17,6 +17,8 @@ import { DEFAULT_FLUID, PIPE_MATERIALS, typicalWall, waveSpeed } from '../app/ca
 import { ElIcon } from './Icons';
 import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
+import { defaultTank, tankBase } from '../engine/tanks';
+import { TankForm } from './TankEditor';
 import { FRICTION, materialRough } from '../app/friction';
 
 type SetNet = (f: (n: Network) => Network, label?: string) => void;
@@ -114,7 +116,7 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
     return (
       <div className="props">
         <Hero kind={kind} id={n.id} sub={n.kind === 'reservoir' ? EL[kind].name : nodeDevices(n).length ? `Junction with ${nodeDevices(n).map((k) => EL[k].name.toLowerCase()).join(', ')}` : 'Junction'} chips={n.kind === 'reservoir' ? [
-          ['Water level', fmtQ(n.head ?? n.elev, 'head', 2, units)], ['Bottom', fmtQ(n.elev, 'elevation', 2, units)], ['Depth', fmtQ((n.head ?? n.elev) - n.elev, 'head', 2, units)],
+          ['Water level', fmtQ(n.head ?? n.elev, 'head', 2, units)], ['Bottom', fmtQ(tankBase(n), 'elevation', 2, units)], ['Depth', fmtQ((n.head ?? n.elev) - tankBase(n), 'head', 2, units)],
         ] : [
           ['Elevation', fmtQ(n.elev, 'elevation', 2, units)], ['Demand', fmtQ(n.demand ?? 0, 'flow', 1, units)],
           ...(result ? [['Pressure range', `${fmtQ(nz(result.nodeMin[n.id] - n.elev), 'pressureHead', 0, units)} … ${fmtQ(nz(result.nodeMax[n.id] - n.elev), 'pressureHead', 0, units)}`] as [string, string]] : []),
@@ -125,17 +127,18 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
             <label className="field"><span>Label</span><input value={n.label ?? ''} onChange={(e) => set({ label: e.target.value || undefined })} placeholder="optional" /></label>
           </div>
           <label className="field" style={{ marginTop: 8 }}><span>Type</span>
-            <select value={n.kind === 'reservoir' ? (n.headSchedule ? 'levelSource' : 'reservoir') : 'junction'} onChange={(e) => {
+            <select value={n.kind === 'reservoir' ? nodeKind(n) : 'junction'} onChange={(e) => {
               const v = e.target.value;
-              const patch: Partial<NetNode> = v === 'junction' ? { kind: 'junction', headSchedule: undefined, demand: n.demand ?? 0 }
-                : { kind: 'reservoir', head: n.head ?? n.elev + 5, headSchedule: v === 'levelSource' ? n.headSchedule ?? { mode: 'sine', amplitude: 1, period: 30, phase: 0 } : undefined };
+              const patch: Partial<NetNode> = v === 'junction' ? { kind: 'junction', headSchedule: undefined, storage: undefined, surface: undefined, topInlet: undefined, demand: n.demand ?? 0 }
+                : { kind: 'reservoir', head: n.head ?? n.elev + 5, surface: undefined, storage: v === 'tank' ? n.storage ?? defaultTank({ elev: n.elev, head: n.head ?? n.elev + 5 }) : undefined, ...(v === 'tank' ? { topInlet: undefined, ...(n.storage ? {} : { guess: [...new Set([...(n.guess ?? []), 'storage'])] }) } : {}), headSchedule: v === 'levelSource' ? n.headSchedule ?? { mode: 'sine', amplitude: 1, period: 30, phase: 0 } : undefined };
               let nid = n.id;
               setNet((m) => { const r = matchName({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, ...patch } : x)) }, n.id); nid = r.id; return r.net; }, 'Node type');
               if (nid !== n.id) renamed(nid);
             }}>
               <option value="junction">Junction</option>
-              <option value="reservoir">Reservoir / tank</option>
-              <option value="levelSource">Tank with varying level</option>
+              <option value="reservoir">{tr('Reservoir: its level stays')}</option>
+              <option value="tank">{tr('Tank: its level moves with what flows in and out')}</option>
+              <option value="levelSource">{tr('Source whose level follows a curve')}</option>
             </select>
           </label>
         </Group>
@@ -143,7 +146,7 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
           <div className="grid3">
             <QNum label="X" q="length" value={n.x} digits={2} onChange={(v) => v !== undefined && set({ x: v })} />
             <QNum label="Y" q="length" value={n.y} digits={2} onChange={(v) => v !== undefined && set({ y: v })} />
-            <QNum label={n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" assumed={isAssumed(n, 'elev')} value={n.elev} digits={3} onChange={(v) => {
+            <QNum label={n.storage?.base !== undefined ? 'Level of the pipe' : n.kind === 'reservoir' ? 'Bottom' : 'Elevation'} q="elevation" assumed={isAssumed(n, 'elev')} value={n.elev} digits={3} onChange={(v) => {
               if (v === undefined) return;
               // a source keeps its water above its bottom: raising the bottom past the water carries the water up with it
               if (n.kind === 'reservoir' && (n.head ?? n.elev) < v) set({ elev: v, head: v + Math.max((n.head ?? n.elev) - n.elev, 1) });
@@ -160,14 +163,12 @@ export function Properties({ net, setNet, selected, result, onSelect, overview, 
             {n.flowSchedule?.mode === 'table' && <PairsField label="Time (s), added outflow (L/s) — start at 0, 0" value={n.flowSchedule.table?.map(([t, q]) => [t, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => set({ flowSchedule: { ...n.flowSchedule!, table: t.map(([x, q]) => [x, q / 1000] as [number, number]) } })} rows={5} />}
             <p className="hint">Demands follow the pressure during the run when “pressure-dependent demands” is on in Run Setup. An emitter discharges C·p^γ (leakage, sprinklers, hydrants) in every engine.</p>
           </Group>
-        ) : (
+        ) : n.storage && !n.headSchedule ? <TankForm n={n} net={net} set={set} /> : (
           <Group title="Water level">
             <QNum label="Water surface level" q="head" assumed={isAssumed(n, 'head')} value={n.head ?? n.elev} onChange={(v) => v !== undefined && set({ head: v })} />
             <label className="row dev-check"><input type="checkbox" checked={n.topInlet !== undefined} onChange={(e) => set({ topInlet: e.target.checked ? +((n.head ?? n.elev) + 0.5).toFixed(2) : undefined })} /> {tr('The pipe fills this tank from the top')}</label>
             {n.topInlet !== undefined && <><QNum label="Level of the inlet" q="elevation" value={n.topInlet} digits={2} onChange={(v) => v !== undefined && set({ topInlet: v })} />
               <p className="hint">{tr('The line ends in the air at this level. The tank can never feed it back, and air follows the water when the line drains.')}</p></>}
-            {!n.headSchedule && <><label className="row dev-check"><input type="checkbox" checked={!!n.surface} onChange={(e) => set({ surface: e.target.checked ? { diameter: 3, bottom: n.elev, top: +((n.head ?? n.elev) + 2).toFixed(2) } : undefined })} /> {tr('Small tank or wet well: the level moves with what flows in and out')}</label>
-              {n.surface && <div className="grid2"><QNum label={tr('Diameter of the water surface')} q="length" value={n.surface.diameter} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, diameter: Math.max(0.1, v) } })} /><QNum label={tr('Water coming in')} q="flow" value={n.surface.inflow ?? 0} onChange={(v) => set({ surface: { ...n.surface!, inflow: v || undefined } })} /><QNum label={tr('Lowest level')} q="elevation" value={n.surface.bottom} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, bottom: v } })} /><QNum label={tr('Highest level')} q="elevation" value={n.surface.top} digits={2} onChange={(v) => v !== undefined && set({ surface: { ...n.surface!, top: v } })} /></div>}</>}
             {n.headSchedule && (
               <>
                 <label className="field" style={{ marginTop: 8 }}><span>Level varies by</span>

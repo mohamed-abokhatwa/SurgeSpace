@@ -1,4 +1,5 @@
 // Project file format: a version number and an upgrade path, so files from older versions always open.
+import { asTank } from '../engine/tanks';
 import { defaultSettings, type Network } from '../engine/types';
 import { casesForFile, resolveCases } from './cases';
 
@@ -27,6 +28,8 @@ export function upgradeProject(raw: unknown): Network {
   p.settings = { ...Object.assign(defaultSettings(), { minPressure: -5 }), ...(p.settings ?? {}) };
   p.name ??= 'Untitled model';
   for (const n of p.nodes) if (n.kind !== 'reservoir' && n.kind !== 'junction') n.kind = 'junction';
+  // tanks were held in two ways: one now
+  p.nodes = p.nodes.map(asTank);
   // 2 → 3: nothing to convert; the version field is added on save
   if (p.cases) {
     // child cases are stored as differences: resolve them from their parents after the roots are upgraded

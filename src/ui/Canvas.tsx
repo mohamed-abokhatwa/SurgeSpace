@@ -2,6 +2,7 @@
 // Drawn on a <canvas> so networks with thousands of pipes animate smoothly. Pipes are polylines (bends allowed),
 // coordinates are real map coordinates (m or ft), with a world-aligned grid, scale bar and north arrow.
 // Tools: select / move, pan, and one tool per element in the palette (nodes, links, protection devices).
+import { tankBase } from '../engine/tanks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PipeEnvelope, TransientResult } from '../engine/transient';
 import { HB, HV, area, type Network, type NetNode } from '../engine/types';
@@ -10,7 +11,7 @@ import { EL, deviceDefaults, nodeDevices, valveKind, type ElementKind } from '..
 import { addLink, addNode, addPipe, insertOnPipe, moveNodes, nearestFraction, nodeToSource, pipePath, placeLinkStandalone, placeSubmersible, replaceNodeWithLink, splitPipe, type ElRef, type ElementDefaults } from '../app/edit';
 import { fmtQ, getUnits, toShow, uLabel } from '../app/units';
 import { computeContours } from '../app/contours';
-import { devicesOf, drawDevice, drawPump, drawSubmersible, drawTank, drawValve, type DeviceLook, type Ink } from './symbols';
+import { devicesOf, drawDevice, drawPump, drawSubmersible, drawReservoir, drawTank, drawValve, type DeviceLook, type Ink } from './symbols';
 
 export type ColorMode = 'surge' | 'pressure' | 'max' | 'min' | 'steady' | 'plain';
 export type Selection = ElRef | null;
@@ -660,9 +661,9 @@ export function Canvas({
       if (isS) { ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.25; ctx.fill(); ctx.globalAlpha = 1; }
       const here = hung.filter((q) => Math.abs(q.x - x) < 0.5 && Math.abs(q.y - y) < 0.5);
       if (n.kind === 'reservoir' && (fresh || here.length)) {
-        const well = here.length > 0, r = well ? Math.max(18, r0 * 1.7) : Math.max(11, r0 * 1.15), su = n.surface, span = su ? Math.max(su.top - su.bottom, 1e-6) : 0, h1 = live && result.nodeHead[n.id] ? result.nodeHead[n.id][f0] : n.head ?? n.elev, st1 = n.storage ? tankFill?.(n.id) ?? null : null;
-        const share = st1 ?? (su ? (h1 - su.bottom) / span : 0.62), k = isS ? { ...ink, ink: theme.sel } : ink;
-        ctx.save(); ctx.translate(x, y); ctx.lineWidth = 1.6; drawTank(ctx, r, share, k, n.headSchedule ? Math.sin(now / 500) * 2 : live ? Math.sin(now / 600) * 0.8 : 0);
+        const well = here.length > 0, r = well ? Math.max(18, r0 * 1.7) : Math.max(11, r0 * 1.15), su = n.storage, zb = tankBase(n), span = su ? Math.max(su.maxLevel, 1e-6) : 0, h1 = live && result.nodeHead[n.id] ? result.nodeHead[n.id][f0] : n.head ?? n.elev, st1 = n.storage ? tankFill?.(n.id) ?? null : null;
+        const share = st1 ?? (su ? (h1 - zb) / span : 0.62), k = isS ? { ...ink, ink: theme.sel } : ink;
+        ctx.save(); ctx.translate(x, y); ctx.lineWidth = 1.6; const lap = n.headSchedule ? Math.sin(now / 500) * 2 : live ? Math.sin(now / 600) * 0.8 : 0; if (n.storage || well) drawTank(ctx, r, share, k, lap); else drawReservoir(ctx, r, k, lap);
         for (const [i, q] of here.entries()) { const dx = (i - (here.length - 1) / 2) * r * 0.7; ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(dx, r * 0.1); ctx.lineTo(dx, -r * 1.05); ctx.lineTo(q.tx - x, -r * 1.05); ctx.lineTo(q.tx - x, q.ty - y); ctx.stroke(); ctx.lineWidth = 1.3; ctx.save(); ctx.translate(dx, r * 0.6); drawSubmersible(ctx, r * 0.95, q.alpha, q.isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); if (q.n > 1) { ctx.fillStyle = theme.muted; ctx.font = '700 9.5px Inter, system-ui'; ctx.fillText(`×${q.n}`, r + 3, -r * 0.3); } }
         ctx.restore(); boxes.push([x - r - 2, y - r * (well ? 1.2 : 0.8), x + r + 2, y + r * 0.8]);
       } else if (n.kind === 'reservoir') {
@@ -1052,7 +1053,7 @@ export function Canvas({
       if (hit?.ref.type === 'node') {
         // a source dropped on a junction turns that junction into the source
         const n0 = net.nodes.find((x) => x.id === hit.ref.id);
-        if ((t === 'reservoir' || t === 'levelSource') && n0 && n0.kind !== 'reservoir') {
+        if ((t === 'reservoir' || t === 'tank' || t === 'levelSource') && n0 && n0.kind !== 'reservoir') {
           let nid = hit.ref.id;
           onEdit((n) => { const r = nodeToSource(n, hit.ref.id, t, !!defaults.guess); nid = r.id; return r.net; }, undefined, `Make ${hit.ref.id} a ${info.name.toLowerCase()}`);
           setTimeout(() => onSelect([{ type: 'node', id: nid }]), 0);
@@ -1171,7 +1172,7 @@ export function Canvas({
       const n = net.nodes.find((x) => x.id === sel.id);
       if (!n) return null;
       const devs = nodeDevices(n).map((k) => EL[k].short);
-      title = `${n.kind === 'reservoir' ? (n.headSchedule ? 'Tank with varying level' : 'Reservoir / tank') : devs.length ? devs.join(' + ') : 'Junction'} ${n.id}`;
+      title = `${n.kind === 'reservoir' ? (n.headSchedule ? 'Source with varying level' : n.storage ? 'Tank' : 'Reservoir') : devs.length ? devs.join(' + ') : 'Junction'} ${n.id}`;
       lines.push(['Elevation', fmtQ(n.elev, 'elevation', 2, u)]);
       if (n.kind === 'reservoir') lines.push(['Water level', fmtQ(n.head ?? n.elev, 'head', 2, u)]);
       else if (n.demand) lines.push(['Demand', fmtQ(n.demand, 'flow', 2, u)]);
@@ -1358,7 +1359,7 @@ export function Canvas({
         const act = info.placement === 'link' && tool !== 'pipe'
           ? hn ? (hn.kind === 'reservoir' ? <>Click <b>{hn.id}</b> to start a connection from it</> : <>Click: <b>{info.short}</b> in place of <b>{hn.id}</b></>) : hover?.sel.type === 'pipe' ? <>Click: split <b>{hover.sel.id}</b> and put the {info.short.toLowerCase()} there</> : <>Click: a {info.short.toLowerCase()} on its own (inlet and outlet nodes)</>
           : info.placement === 'device' ? hn ? <>Click: add to <b>{hn.id}</b></> : hover?.sel.type === 'pipe' ? <>Click: split <b>{hover.sel.id}</b> and add it there</> : null
-          : (tool === 'reservoir' || tool === 'levelSource') && hn && hn.kind !== 'reservoir' ? <>Click: make <b>{hn.id}</b> a source</> : null;
+          : (tool === 'reservoir' || tool === 'tank' || tool === 'levelSource') && hn && hn.kind !== 'reservoir' ? <>Click: make <b>{hn.id}</b> a {tool === 'tank' ? 'tank' : 'source'}</> : null;
         return <div className="tool-hint"><b>{info.name}</b> · {act ?? info.description} <span className="muted">Esc to finish</span></div>;
       })()}
       {hover && hoverInfo && !drag.current && (

@@ -3,7 +3,9 @@
 import { pipeR, pumpCurve, pumpRatedQ, valveKv } from './hydraulics';
 import { G, applyFluid, area, fixedHead, type Network } from './types';
 import { controlArea, valveArea } from './devices';
+import { tankNet } from './tanks';
 import { startNet } from './typed';
+import { patternOf, solveLDL } from './sparse';
 import { asOnePump, groupRunning, groupUnits, prepareNetwork } from './prepare';
 
 export interface SteadyResult {
@@ -39,7 +41,7 @@ interface Link {
 export const atSpeed = <P extends Network['pumps'][number]>(p: P, s: number): P => (s === 1 ? p : { ...p, curve: p.curve.map(([q, h]) => [q * s, h * s * s] as [number, number]), power: p.power ? p.power * s ** 3 : undefined });
 
 export function solveSteady(net0: Network): SteadyResult {
-  const netIn = startNet(net0);
+  const netIn = startNet(tankNet(net0));
   const groups = netIn.pumps.filter((p) => p.group); if (!groups.length) return solveSpeeds(netIn);
   // with a drive that holds a set point, as few pumps run as can hold it without going beyond the end of their curve
   const free = groups.filter((p) => p.on && p.vsd && p.group!.running === undefined), m = new Map(groups.map((p) => [p.id, free.includes(p) ? 1 : groupRunning(p)]));
@@ -214,6 +216,8 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     adj[l.j].push(k);
   });
 
+  const li = Int32Array.from(links, (l) => l.i), lj = Int32Array.from(links, (l) => l.j), pat = patternOf(N, li, lj, fixed.map((f) => !f));
+  const diag = new Float64Array(N), F = new Float64Array(N);
   let converged = false;
   const still = 1e-7 * net.pipes.reduce((a, p) => a + (Math.PI / 4) * p.diameter ** 2, 0);
   let it = 0;
@@ -287,25 +291,22 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
         if (n >= 0 && !fixed[n]) { fixedIt[n] = true; H[n] = ci.hs; }
       });
     }
-    // assemble A·H = F over free nodes (stored as sparse rows)
-    const diag = new Array(N).fill(0);
-    const F = new Array(N).fill(0);
+    // the correction of the heads: what is missing in each node's balance, written with head differences so that
+    // large and small resistances can stand side by side
+    diag.fill(0); F.fill(0);
     for (let n = 0; n < N; n++) {
       if (fixedIt[n]) continue;
-      F[n] = pdaNode[n] ? 0 : -demand[n];
+      if (!pdaNode[n]) F[n] = -demand[n];
       // emitter and pressure-driven demand: links to a fixed head at the node elevation
-      if (emC[n] > 0) { diag[n] += pEm[n]; F[n] += -(qEm[n] - yEm[n]) + pEm[n] * net.nodes[n].elev; }
-      if (pdaNode[n]) { diag[n] += pD[n]; F[n] += -(qD[n] - yD[n]) + pD[n] * net.nodes[n].elev; }
-      for (const k of adj[n]) {
-        const l = links[k];
-        diag[n] += p[k];
-        const other = l.i === n ? l.j : l.i;
-        const sgn = l.j === n ? 1 : -1; // +1 when the link flows into n
-        F[n] += sgn * (Q[k] - y[k]);
-        if (fixedIt[other]) F[n] += p[k] * H[other];
-      }
+      if (emC[n] > 0) { diag[n] += pEm[n]; F[n] += -(qEm[n] - yEm[n]) + pEm[n] * (net.nodes[n].elev - H[n]); }
+      if (pdaNode[n]) { diag[n] += pD[n]; F[n] += -(qD[n] - yD[n]) + pD[n] * (net.nodes[n].elev - H[n]); }
     }
-    const Hnew = conjugateGradient(N, fixedIt, diag, adj, links, p, F, H);
+    for (let k = 0; k < links.length; k++) {
+      const i = li[k], j = lj[k], f = Q[k] - y[k] + p[k] * (H[i] - H[j]);
+      diag[i] += p[k]; diag[j] += p[k]; F[i] -= f; F[j] += f;
+    }
+    solveLDL(pat, diag, p, li, lj, F, withControl ? fixedIt : undefined);
+    const Hnew = H.slice(); for (let n = 0; n < N; n++) if (!fixedIt[n]) Hnew[n] += F[n];
     // flow update
     let dqSum = 0;
     let qSum = 0;
@@ -426,69 +427,4 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     ...(emC.some((c) => c > 0) ? { emitterFlow: new Map(net.nodes.flatMap((n, i) => (emC[i] > 0 ? [[n.id, qEm[i]] as [string, number]] : []))) } : {}),
     ...(withControl ? { controlStatus: new Map(links.flatMap((l, k) => (cst[k] ? [[l.id, cst[k]!] as [string, CtlStatus]] : []))) } : {}),
   };
-}
-
-/** Jacobi-preconditioned conjugate gradient on the free-node system. */
-function conjugateGradient(
-  N: number,
-  fixed: boolean[],
-  diag: number[],
-  adj: number[][],
-  links: Link[],
-  p: number[],
-  F: number[],
-  H0: number[],
-): number[] {
-  const free = [] as number[];
-  for (let n = 0; n < N; n++) if (!fixed[n]) free.push(n);
-  const x = H0.slice();
-  const mul = (v: number[], out: number[]) => {
-    for (const n of free) {
-      let s = diag[n] * v[n];
-      for (const k of adj[n]) {
-        const l = links[k];
-        const o = l.i === n ? l.j : l.i;
-        if (!fixed[o]) s -= p[k] * v[o];
-      }
-      out[n] = s;
-    }
-  };
-  const r = new Array(N).fill(0);
-  const z = new Array(N).fill(0);
-  const d = new Array(N).fill(0);
-  const Ad = new Array(N).fill(0);
-  mul(x, Ad);
-  let rz = 0;
-  let bnorm = 0;
-  for (const n of free) {
-    r[n] = F[n] - Ad[n];
-    z[n] = r[n] / diag[n];
-    d[n] = z[n];
-    rz += r[n] * z[n];
-    bnorm += F[n] * F[n];
-  }
-  bnorm = Math.sqrt(bnorm) || 1;
-  for (let it = 0; it < 5 * free.length + 50; it++) {
-    mul(d, Ad);
-    let dAd = 0;
-    for (const n of free) dAd += d[n] * Ad[n];
-    if (dAd === 0) break;
-    const alpha = rz / dAd;
-    let rn = 0;
-    for (const n of free) {
-      x[n] += alpha * d[n];
-      r[n] -= alpha * Ad[n];
-      rn += r[n] * r[n];
-    }
-    if (Math.sqrt(rn) / bnorm < 1e-12) break;
-    let rzNew = 0;
-    for (const n of free) {
-      z[n] = r[n] / diag[n];
-      rzNew += r[n] * z[n];
-    }
-    const beta = rzNew / rz;
-    rz = rzNew;
-    for (const n of free) d[n] = z[n] + beta * d[n];
-  }
-  return x;
 }

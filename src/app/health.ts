@@ -1,3 +1,4 @@
+import { tankProblems } from '../engine/tanks';
 import { dutyIndex, estimateInertia } from '../engine/hydraulics';
 // Model Health Check: finds problems before a run (broken links, missing data, implausible values), with the
 // element each one concerns so the user can jump to it.
@@ -99,6 +100,7 @@ export function healthCheck(net: Network): Issue[] {
   for (const n of net.nodes) {
     const r: ElRef = { type: 'node', id: n.id };
     if (n.kind === 'reservoir') {
+      for (const w of tankProblems(n, net)) out.push({ level: 'warn', title: `Tank ${n.id}: its data do not fit together`, detail: w, ref: r });
       // a source whose water is below its own bottom gives an impossible pressure at that end (water level − bottom),
       // which no protection can change: stop the run until it is fixed
       if ((n.head ?? n.elev) < n.elev - 1e-9) {

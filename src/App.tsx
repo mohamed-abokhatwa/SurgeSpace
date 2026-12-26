@@ -876,7 +876,7 @@ export default function App() {
       { label: 'Select / move', shortcut: 'S', checked: tool === 'select', action: () => pickTool('select') },
       { label: 'Pan', shortcut: 'H', checked: tool === 'pan', action: () => pickTool('pan') },
       'sep',
-      { label: 'Network', sub: (['junction', 'reservoir', 'levelSource'] as ElementKind[]).map(toolItem) },
+      { label: 'Network', sub: (['junction', 'reservoir', 'tank', 'levelSource'] as ElementKind[]).map(toolItem) },
       { label: 'Links', sub: (['pipe', 'pump', 'subPump', 'turbine', 'lineValve', 'nrv', 'prv', 'psv', 'fcv', 'orifice'] as ElementKind[]).map(toolItem) },
       { label: 'Protection devices', sub: (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
       'sep',
@@ -1157,7 +1157,7 @@ export default function App() {
           </RG>
           <RG cap="Network">
             {tb('junction')}
-            <RibbonDrop icon={<ElIcon kind="reservoir" size={20} />} label="Tanks" on={tool === 'reservoir' || tool === 'levelSource'} items={(['reservoir', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Fixed-level and varying-level sources')} />
+            <RibbonDrop icon={<ElIcon kind="tank" size={20} />} label="Tanks" on={tool === 'reservoir' || tool === 'tank' || tool === 'levelSource'} items={(['reservoir', 'tank', 'levelSource'] as ElementKind[]).map(toolItem)} title={tr('Reservoirs, tanks and sources whose level follows a curve')} />
             {tb('pump')}
             {tb('subPump')}
             {tb('turbine')}

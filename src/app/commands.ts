@@ -8,7 +8,8 @@ import { EXAMPLES } from '../engine/cases';
 import { estimateInertia } from '../engine/hydraulics';
 import { solveSteady } from '../engine/steady';
 import { runSettled, type TransientResult } from '../engine/transient';
-import { allEvents, area, defaultSettings, type Network, type NetNode, type SimpleControl, type TransientEvent } from '../engine/types';
+import { allEvents, area, defaultSettings, type Network, type NetNode, type SimpleControl, type StorageTank, type TransientEvent } from '../engine/types';
+import { defaultTank, tankProblems } from '../engine/tanks';
 import { defaultEPS, runEPS, type EPSResult } from '../engine/eps';
 import { applyDesign, candidates, GAS_FRACTIONS, optimiseProtection, pipeCandidates, type Design, type OptVar } from '../engine/optimise';
 import { skeletonise } from '../engine/skeleton';
@@ -446,13 +447,13 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'set_storage', mutates: true,
-    description: 'Make a fixed-level source a storage tank whose level changes in the extended-period run (levels in m above the tank bottom = node elevation), or remove the storage (remove: true).',
-    params: obj({ node: str('Fixed-level source id'), init_level_m: num('Initial level'), min_level_m: num('Minimum level'), max_level_m: num('Maximum level (overflow)'), diameter_m: num('Tank diameter'), initial_quality: num('Initial quality'), remove: bool('Remove the storage') }, ['node']),
+    description: 'Make a source a tank whose level moves with what flows in and out, in the extended-period run and in the surge run (levels in m above the tank bottom), or a reservoir again (remove: true). fills_pipe: the separate pipe that fills it (no water comes back through it); inlet_level_m: that pipe ends above the water at this level; float_start_m and float_shut_m: a float valve on it closes between these levels; overflow: a full tank spills instead of closing.',
+    params: obj({ node: str('Fixed-level source id'), init_level_m: num('Initial level'), min_level_m: num('Minimum level'), max_level_m: num('Maximum level (overflow)'), diameter_m: num('Tank diameter'), fills_pipe: str('Pipe that fills the tank (empty: none)'), inlet_level_m: num('Level of that pipe\'s end above the bottom'), float_start_m: num('Float valve starts to close'), float_shut_m: num('Float valve shut'), overflow: bool('A full tank spills'), initial_quality: num('Initial quality'), remove: bool('Remove the storage') }, ['node']),
     run: async (ctx, a) => {
       const net = ctx.getNet();
       const n = net.nodes.find((x) => x.id === a.node) ?? fail(`No node "${a.node}".`);
       if (n.kind !== 'reservoir') fail(`${a.node} is a junction; storage tanks are fixed-level sources (kind reservoir).`);
-      let storage = a.remove ? undefined : { initLevel: Math.max((n.head ?? n.elev) - n.elev, 0.5), minLevel: 0.5, maxLevel: Math.max((n.head ?? n.elev) - n.elev + 3, 5), diameter: 20, ...(n.storage ?? {}) };
+      let storage: StorageTank | undefined = a.remove ? undefined : { ...(n.storage ?? defaultTank(n)) };
       if (storage) {
         if (a.init_level_m !== undefined) storage.initLevel = a.init_level_m;
         if (a.min_level_m !== undefined) storage.minLevel = a.min_level_m;
@@ -460,9 +461,13 @@ export const COMMANDS: Command[] = [
         if (a.diameter_m !== undefined) storage.diameter = a.diameter_m;
         if (!(storage.minLevel <= storage.initLevel && storage.initLevel <= storage.maxLevel)) fail('Levels must satisfy min ≤ initial ≤ max.');
         if (!(storage.diameter > 0)) fail('Diameter must be positive.');
-        storage = { ...storage };
+        if (a.overflow !== undefined) storage.overflow = !!a.overflow || undefined;
+        if (a.fills_pipe !== undefined || a.inlet_level_m !== undefined || a.float_shut_m !== undefined) {
+          const id = a.fills_pipe ?? storage.inlet?.pipe; if (!id) storage.inlet = undefined; else { if (!net.pipes.some((p) => p.id === id && (p.from === n.id || p.to === n.id))) fail(`Pipe "${id}" is not connected to ${n.id}.`); const shut = a.float_shut_m ?? storage.inlet?.float?.closed; storage.inlet = { pipe: id, ...(a.inlet_level_m !== undefined || storage.inlet?.top !== undefined ? { top: a.inlet_level_m ?? storage.inlet?.top } : {}), ...(shut !== undefined ? { float: { ...storage.inlet?.float, closed: shut, start: a.float_start_m ?? storage.inlet?.float?.start ?? shut - 1 } } : {}) }; }
+        }
+        const wrong = tankProblems({ ...n, storage }, net); if (wrong.length) fail(wrong.join(' '));
       }
-      ctx.apply({ ...net, nodes: net.nodes.map((x) => (x.id === a.node ? { ...x, storage, head: storage ? x.elev + storage.initLevel : x.head, ...(a.initial_quality !== undefined ? { quality: a.initial_quality } : {}) } : x)) }, `AI: storage ${a.node}`);
+      ctx.apply({ ...net, nodes: net.nodes.map((x) => (x.id === a.node ? { ...x, storage, head: storage ? (storage.base ?? x.elev) + storage.initLevel : x.head, ...(a.initial_quality !== undefined ? { quality: a.initial_quality } : {}) } : x)) }, `AI: storage ${a.node}`);
       return { ok: true, storage };
     },
   },

@@ -6,6 +6,7 @@
 import { G, HB, HV, NU, RHO, applyFluid, type Friction, type Network, type NetNode, type Pipe, type CheckValveSpec, type Pump, type TransientEvent, type Valve } from '../engine/types';
 import { groupsAsOne, partPumps } from '../engine/prepare';
 import { shutsAtOnce } from '../engine/devices';
+import { tankBase, tankLevel, tankNet, tankVolume } from '../engine/tanks';
 import { startNet } from '../engine/typed';
 import { joinSeries } from '../engine/series';
 
@@ -162,7 +163,7 @@ function partValves(net: Network, st: SecondInput): { net: Network; st: SecondIn
 
 export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number }): SecondResult | null {
   // beside an air valve pipes that only follow each other are one pipe, so that the water surface can go down past their joints
-  const started = startNet(netIn), J = started.settings.airFront === 'valve' ? null : joinSeries(started, 1, (n) => !!n.airValve && !n.airValve.treatAsJunction);
+  const started = startNet(tankNet(netIn)), J = started.settings.airFront === 'valve' ? null : joinSeries(started, 1, (n) => !!n.airValve && !n.airValve.treatAsJunction);
   if (J) stIn = { ...stIn, flows: new Map([...stIn.flows].map(([id, q]) => [id, J.chains.get(id)?.parts[0].reversed ? -q : q])) };
   const t00 = Date.now(), one = groupsAsOne(partPumps(J?.net ?? started), stIn), { net: net0, st } = partValves(one.net, one.steady); applyFluid(net0.settings);
   const fr = net0.settings.friction, fac = (q: number, p: Pipe) => (p.fScale ?? 1) * factor(q, p.diameter, p.roughness, fr, 0), set = net0.settings, evs = [net0.event, ...(net0.extraEvents ?? [])].filter((e) => e && e.kind !== 'none');
@@ -220,16 +221,24 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   let cavity = 0;
   const sched = (n: NetNode, t: number) => { const s = n.headSchedule!; if (s.mode === 'sine') return (s.amplitude ?? 0) * (Math.sin((2 * Math.PI * t) / Math.max(s.period ?? 10, 1e-6) + ((s.phase ?? 0) * Math.PI) / 180) - Math.sin(((s.phase ?? 0) * Math.PI) / 180)); return s.table?.length ? line(byX(s.table), t) : 0; };
   const moving: ((t: number) => void)[] = [];
+  const tankAt = nodes.map((n) => (n.kind === 'reservoir' && !n.headSchedule && n.storage && (n.storage.diameter > 0 || (n.storage.volumeCurve?.length ?? 0) > 1) ? n.storage : null)), level: ((() => number) | null)[] = nodes.map(() => null), poured = nodes.map(() => 0); // what filling pipes with an end of their own bring to a tank
   nodes.forEach((n, i) => {
     const s = stores[i];
     if (n.kind === 'reservoir') {
       const last = n.topInlet !== undefined && n.topInlet >= (n.head ?? n.elev) ? live.filter((p) => p.from === n.id || p.to === n.id) : [];
       if (last.length) { // filled from the top: the end is open to the air, which follows the water back down the pipe
         if (last.length !== 1) return; const p = last[0], other = nodes[at.get(p.to === n.id ? p.from : p.to)!], A = PI4 * p.diameter ** 2, way = byX([[0, n.topInlet!], ...(p.profile ?? []).filter((v) => v.s > 0 && v.s < p.length).map((v) => [p.to === n.id ? p.length - v.s : v.s, v.z] as [number, number]), [p.length, other.elev]]);
-        const h0 = Math.min(st.heads.get(n.id)!, n.topInlet!); let air = 0; if (h0 < n.topInlet! - 1e-6) { let a = 0; while (a < p.length && line(way, a) > h0) a += p.length / 2000; air = Math.min(a, p.length) * A; } let h = h0; s.head = () => h; s.after = () => { air = Math.max(0, air - s.q0 * dt); h = Math.min(n.topInlet!, line(way, Math.min(air / A, p.length))); }; return;
+        const h0 = Math.min(st.heads.get(n.id)!, n.topInlet!); let air = 0; if (h0 < n.topInlet! - 1e-6) { let a = 0; while (a < p.length && line(way, a) > h0) a += p.length / 2000; air = Math.min(a, p.length) * A; } let h = h0; s.head = () => h; s.after = () => { const left_ = air - s.q0 * dt; if (left_ < 0 && n.feeds) poured[at.get(n.feeds)!] -= left_; air = Math.max(0, left_); h = Math.min(n.topInlet!, line(way, Math.min(air / A, p.length))); }; return;
       }
       if (n.headSchedule) moving.push((t) => { const h = H0[i] + sched(n, t); s.head = () => h; });
-      else if (n.surface && n.surface.diameter > 0) { const A = PI4 * n.surface.diameter ** 2; let h = H0[i]; const come = n.surface.inflow ?? 0, lo = Math.min(n.surface.bottom, h), hi = Math.max(n.surface.top, h); s.head = () => h; s.after = () => { h = Math.min(hi, Math.max(lo, h + ((s.q0 + come) * dt) / A)); }; }
+      else { // a tank: volumes counted from its bottom; what is missing below it is air in the pipe
+        const t = tankAt[i]; if (t) {
+          const v0 = tankVolume(t, 0), low = tankBase(n), end = live.filter((p) => p.from === n.id || p.to === n.id), p = end.length === 1 ? end[0] : null, top = tankVolume(t, t.maxLevel) - v0, As = Math.max((top + v0 - tankVolume(t, t.maxLevel - 0.01)) * 100, 1e-6); let W = tankVolume(t, t.initLevel) - v0, h = H0[i];
+          const way = p && byX([[0, low], ...(p.profile ?? []).filter((v) => v.s > 0 && v.s < p.length).map((v) => [p.to === n.id ? p.length - v.s : v.s, v.z] as [number, number]), [p.length, nodes[at.get(p.to === n.id ? p.from : p.to)!].elev]]); level[i] = () => low + (W > 0 ? tankLevel(t, W + v0) : 0);
+          s.head = () => h; s.after = () => { W += (s.q0 + (t.inflow ?? 0)) * dt + poured[i]; poured[i] = 0; if (W > top) W -= t.weir && t.weir.length > 0 ? Math.min(W - top, t.weir.coefficient * t.weir.length * ((W - top) / As) ** 1.5 * dt) : W - top; h = W < 0 && way && p ? Math.min(low, line(way, Math.min(-W / (PI4 * p.diameter ** 2), p.length))) : level[i]!(); };
+        }
+        else if (n.feeds) { const to = at.get(n.feeds)!; s.after = () => { poured[to] += s.q0 * dt; }; } // the end of a filling pipe behind its valve
+      }
       return;
     }
     comp[i] = Math.max(comp[i], (1e-3 * dt * G * (wide[i] || thin)) / 1000); // a trace of storage, in measure with the pipes: a fixed one would be a tank to a thin pipe
@@ -330,9 +339,10 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   for (const v of net0.valves) {
     const Av = PI4 * v.diameter ** 2, i = at.get(v.from)!, j = at.get(v.to)!, q = st.flows.get(v.id) ?? 0, A = acts('valve', v.id), a0 = st.openings?.get(v.id) ?? openArea(v, v.opening); let k0 = v.k0 / (2 * G * Av * Av), open = a0; const dH = H0[i] - H0[j];
     if (Math.abs(q) > 1e-9 && a0 > 0) { if (v.pbv !== undefined || v.gpv?.length) k0 = Math.max((a0 * a0 * Math.abs(dH)) / (q * q), 1e-9); else if (!v.control) gapAt(v.id, (k0 / (a0 * a0)) * q * Math.abs(q) - dH); }
-    const Av2 = PI4 * (v.checkSpec?.diameter ?? v.diameter) ** 2, atOnce = shutsAtOnce(v.checkSpec), flap = v.check && v.checkSpec && (!atOnce || v.checkSpec.openHead) ? disc(v.checkSpec, Av2, q <= 0 || a0 <= 0) : null;
+    const Av2 = PI4 * (v.checkSpec?.diameter ?? v.diameter) ** 2, atOnce = shutsAtOnce(v.checkSpec), flap = v.check && v.checkSpec && (!atOnce || v.checkSpec.openHead) ? disc(v.checkSpec, Av2, q <= 1e-6 * Av2 || a0 <= 0) : null;
     let s = v.control ? strokeFor(v, a0) : v.opening, cur: (typeof A)[number] | null = null, sAt = s;
     const l: Link = { i, j, Q: q, th: 1, flow: (dh) => (open <= 0 ? 0 : flap?.shut ? 0 : flap && !atOnce ? loss(k0 / (open * open) + flap.extra(), k0 / (open * open) + flap.extra())(dh) : v.check && dh <= 0 ? 0 : loss(k0 / (open * open), k0 / (open * open))(dh)) };
+    if (v.float) { const f = v.float, k = at.get(f.tank)!; before.push(() => { const h = level[k]?.() ?? H0[k]; open = openArea(v, f.closed > f.start ? Math.min(1, Math.max(0, (f.closed - h) / (f.closed - f.start))) : h < f.closed ? 1 : 0); }); }
     if (flap) before.push(() => flap.move(l.Q / Av2, headNow[i] - headNow[j], now, dt));
     if (A.length) before.push(() => {
       for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { sAt = cur ? s : sAt; cur = a; } }

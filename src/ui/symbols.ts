@@ -64,6 +64,17 @@ export function drawSubmersible(c: C2D, h: number, speed: number, k: Ink, live: 
 }
 
 /** Open water: a tank, sump or reservoir. `share` of its height that is full. */
+/** A reservoir: open water between banks, whose level does not follow the flow. */
+export function drawReservoir(c: C2D, r: number, k: Ink, wave = 0): void {
+  const t = -r * 0.62, b = r * 0.62, y = -r * 0.3 + wave * 0.6, side = (yy: number) => r * 1.12 - ((yy - t) / (b - t)) * r * 0.42; c.lineJoin = 'round'; c.lineCap = 'round';
+  path(c, [-side(t), t, -side(b), b, side(b), b, side(t), t], true); c.fillStyle = k.paper; c.fill();
+  path(c, [-side(y), y, -side(b), b, side(b), b, side(y), y], true); c.fillStyle = k.water; c.globalAlpha = 0.28; c.fill(); c.globalAlpha = 1;
+  const w = c.lineWidth; c.strokeStyle = k.water; c.lineWidth = w * 0.9; path(c, [-side(y) + 1, y, side(y) - 1, y]); c.stroke();
+  path(c, [-r * 0.2, y - r * 0.3, r * 0.2, y - r * 0.3, 0, y - 1], true); c.fillStyle = k.water; c.fill();
+  c.lineWidth = w * 0.7; for (const [f, h] of [[0.42, 0.34], [0.26, 0.64]]) { const yy = y + (b - y) * h; path(c, [-r * f, yy, r * f, yy]); c.stroke(); }
+  c.strokeStyle = k.ink; c.lineWidth = w; path(c, [-side(t), t, -side(b), b, side(b), b, side(t), t]); c.stroke();
+}
+
 export function drawTank(c: C2D, r: number, share: number, k: Ink, wave = 0): void {
   const t = -r * 0.72, b = r * 0.72, y = b - (b - t) * Math.max(0.06, Math.min(0.94, share)) + wave; c.lineJoin = 'round'; c.lineCap = 'round';
   c.beginPath(); c.moveTo(-r, t); c.lineTo(-r, b - r * 0.2); c.quadraticCurveTo(-r, b, -r + r * 0.2, b); c.lineTo(r - r * 0.2, b); c.quadraticCurveTo(r, b, r, b - r * 0.2); c.lineTo(r, t); c.fillStyle = k.paper; c.fill();
