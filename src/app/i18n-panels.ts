@@ -937,4 +937,5 @@ export const AR_PANELS: Record<string, string> = {
   'What happens in the run, and the controls of a day': 'ما يحدث في الحساب وضوابط اليوم',
   'Liquid, friction, limits, time settings, electricity': 'السائل والاحتكاك والحدود وإعدادات الزمن والكهرباء',
   'Backgrounds (CAD, GIS, pictures)…': 'الخلفيات (CAD وGIS وصور)…',
+  'Daily operation and electricity': 'التشغيل اليومي والكهرباء',
 };

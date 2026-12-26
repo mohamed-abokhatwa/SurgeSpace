@@ -194,14 +194,14 @@ export function systemTravel(net: Network, waveF = 1): number {
   const add = (a: string, b: string, t: number) => { (adj.get(a) ?? adj.set(a, []).get(a)!).push([b, t]); (adj.get(b) ?? adj.set(b, []).get(b)!).push([a, t]); };
   net.pipes.forEach((p) => !p.closed && add(p.from, p.to, p.length / (p.wavespeed * waveF)));
   net.pumps.forEach((p) => add(p.from, p.to, 0)); net.valves.forEach((v) => add(v.from, v.to, 0));
-  const start = net.nodes.find((n) => n.kind === 'reservoir')?.id ?? net.nodes[0]?.id;
   // twice breadth-first by time (label correcting): good enough for a scale
-  const far = (s0: string) => {
+  const seen = new Set<string>(), far = (s0: string) => {
     const d = new Map([[s0, 0]]); let q = [s0];
     while (q.length) { const nq: string[] = []; for (const a of q) for (const [b, t] of adj.get(a) ?? []) { const v = d.get(a)! + t; if (v < (d.get(b) ?? Infinity) - 1e-9) { d.set(b, v); nq.push(b); } } q = nq; }
-    let best: [string, number] = [s0, 0]; for (const e of d) if (e[1] > best[1]) best = e; return best;
+    let best: [string, number] = [s0, 0]; for (const e of d) { seen.add(e[0]); if (e[1] > best[1]) best = e; } return best;
   };
-  return start ? far(far(start)[0])[1] : 0;
+  // a tank that is filled from above parts the network for the waves: the largest part counts, whichever stands first in the file
+  let most = 0; for (const n of [...net.nodes.filter((q) => q.kind === 'reservoir'), ...net.nodes]) if (!seen.has(n.id)) most = Math.max(most, far(far(n.id)[0])[1]); return most;
 }
 
 /** Vardy's shear decay coefficient → Brunone k = √C* / 2. */

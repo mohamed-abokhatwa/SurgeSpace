@@ -3,7 +3,7 @@
 import { runEPS } from '../src/engine/eps';
 import { solveSteady } from '../src/engine/steady';
 import { asTank, lossFromCv, tankLevel, tankNet, tankVolume } from '../src/engine/tanks';
-import { runTransient } from '../src/engine/transient';
+import { runTransient, systemTravel } from '../src/engine/transient';
 import { defaultSettings, type Network, type StorageTank } from '../src/engine/types';
 import { notCovered, secondRun } from '../src/verify/second';
 let ok = 0, bad = 0; const t = (n: string, c: boolean, d: unknown = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${d !== '' ? ` (${d})` : ''}`); if (c) ok++; else bad++; };
@@ -61,4 +61,9 @@ const both = (n: Network) => { const st = solveSteady(n), a = runTransient(n, { 
   const n = (c?: [number, number][]) => { const m = net({ diameter: 1, volumeCurve: c, initLevel: 3, maxLevel: 12 }); m.nodes[3].flowSchedule = { mode: 'table', table: [[0, 0], [1, 0], [6, -0.03]] }; m.settings.duration = 120; return m; }, a = Math.PI / 4, narrow = both(n()), wide = both(n([[0, 0], [4, 4 * a], [12, 4 * a + 8 * 10 * a]]));
   t('a shaft slows down where it widens', wide.a.stores!.T.highest < narrow.a.stores!.T.highest - 1 && wide.a.stores!.T.highest > 54, `${wide.a.stores!.T.highest.toFixed(2)} against ${narrow.a.stores!.T.highest.toFixed(2)} m`); t('and the second calculation sees it, too', wide.v < 0.3 && narrow.v < 0.3, `${wide.v.toFixed(2)} / ${narrow.v.toFixed(2)}`);
   const over = n(); over.nodes[2].storage!.maxLevel = 4; const w = structuredClone(over); w.nodes[2].storage!.weir = { coefficient: 1.8, length: 1 }; const p = both(over), q = both(w); t('over the top: gone at once, or over a weir with some depth', near(p.a.stores!.T.highest, 54, 1e-6) && q.a.stores!.T.highest > 54.02 && q.a.stores!.T.highest < 54.4 && p.a.stores!.T.spilled > 1 && q.v < 0.3, `${p.a.stores!.T.spilled.toFixed(1)} m³, ${((q.a.stores!.T.highest - 54) * 100).toFixed(0)} cm`); }
+{ // a tank filled from above parts the line for the waves: the long side sets the time scale, wherever the tank stands in the file
+  const j = (id: string, elev: number, demand = 0) => ({ id, kind: 'junction' as const, x: 0, y: 0, elev, demand }), pipe = (id: string, from: string, to: string, length: number) => ({ id, from, to, length, diameter: 0.4, roughness: 0.1, wavespeed: 1000, pressureClass: 160 });
+  const T = { id: 'T', kind: 'reservoir' as const, x: 0, y: 0, elev: 40, head: 43, storage: { initLevel: 3, minLevel: 0.5, maxLevel: 5, diameter: 12, inlet: { pipe: 'fill', top: 5.3 } } }, S = { id: 'S', kind: 'reservoir' as const, x: 0, y: 0, elev: 60, head: 64 };
+  const m = (nodes: Network['nodes']): Network => ({ name: 'parted', nodes, pipes: [pipe('a', 'S', 'J', 4000), pipe('fill', 'J', 'T', 3000), pipe('out', 'T', 'O', 200)], pumps: [], valves: [], event: { kind: 'none', targets: [], start: 1 }, settings: defaultSettings() });
+  const a = systemTravel(tankNet(m([T, S, j('J', 20), j('O', 30, 0.05)]))), b = systemTravel(tankNet(m([S, j('J', 20), j('O', 30, 0.05), T]))); t('the long side of a parted line sets the time scale', Math.abs(a - 7) < 1e-6 && a === b, `${a} s`); }
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

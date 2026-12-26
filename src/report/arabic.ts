@@ -6,7 +6,10 @@ const PHRASES: [string, string][] = [
   ['1. Summary of findings', '١. ملخص النتائج'], ['2. Model and method', '٢. النموذج وطريقة الحساب'], ['3. Input data', '٣. البيانات المدخلة'],
   ['3.1 Pipes', '٣.١ الأنابيب'], ['3.2 Nodes', '٣.٢ العقد'], ['3.3 Pumps', '٣.٣ المضخات'], ['3.4 Valves', '٣.٤ المحابس'], ['3.5 Protection devices', '٣.٥ أجهزة الحماية'],
   ['4. Results by node', '٤. النتائج عند العقد'], ['5. Results by pipe', '٥. النتائج على الأنابيب'], ['6. Protection devices and slams', '٦. أجهزة الحماية والصدمات'],
-  ['7. Design checks', '٧. فحوصات التصميم'], ['8. Time histories', '٨. السلاسل الزمنية'], ['9. Notes from the solver', '٩. ملاحظات من المحرك الحسابي'],
+  ['7. Design checks', '٧. فحوصات التصميم'], ['8. Time histories', '٨. السلاسل الزمنية'], ['9. Notes from the solver', '٩. ملاحظات من المحرك الحسابي'], ['10. Notes from the solver', '١٠. ملاحظات من المحرك الحسابي'],
+  ['9. Daily operation and electricity', '٩. التشغيل اليومي والكهرباء'], ['Tanks', 'الخزانات'], ['Electricity', 'الكهرباء'], ['Tank', 'الخزان'], ['Allowed', 'المسموح'], ['Spilled (m³)', 'الفائض (م³)'], ['none', 'لا يوجد'],
+  ['Energy a day', 'الطاقة في اليوم'], ['Highest power', 'أعلى قدرة'], ['Energy per m³ pumped', 'الطاقة لكل م³ مضخوخ'], ['Cost a day', 'التكلفة في اليوم'], ['of which for the highest power', 'منها رسم أعلى قدرة'], ['Cost a year, if every day is like this', 'التكلفة في السنة إن كان كل يوم مثل هذا'], ['Cost per m³ pumped', 'التكلفة لكل م³ مضخوخ'], ['CO₂ a day', 'ثاني أكسيد الكربون في اليوم'],
+  ['Hours a day', 'ساعات في اليوم'], ['Efficiency at work', 'الكفاءة أثناء العمل'], ['Best efficiency', 'أفضل كفاءة'], ['Motor and drive', 'المحرك ومغيّر السرعة'], ['Highest power (kW)', 'أعلى قدرة (كيلوواط)'], ['kWh a day', 'ك.و.س في اليوم'], ['No price of electricity was entered, so no cost is given.', 'لم يُدخل سعر للكهرباء، لذلك لا تُعرض تكلفة.'],
   ['Unbalanced axial forces (anchors and thrust blocks)', 'القوى المحورية غير المتوازنة (المراسي وكتل الدفع)'],
   ['Pumps, devices and valves', 'المضخات والأجهزة والمحابس'], ['To fix', 'يجب معالجته'], ['Warnings', 'تحذيرات'], ['Notes', 'ملاحظات'], ['Slams', 'الصدمات'],
   ['No check failed.', 'لم يفشل أي فحص.'],
@@ -24,7 +27,7 @@ const PHRASES: [string, string][] = [
 const PREFIX: [RegExp, string][] = [
   [/^Steady head \(/, 'الرفع المستقر ('], [/^Steady p \(/, 'الضغط المستقر ('], [/^Steady Q \(/, 'التصرف المستقر ('], [/^Max head \(/, 'أقصى منسوب ('], [/^Min head \(/, 'أدنى منسوب ('],
   [/^Max p \(/, 'أقصى ضغط ('], [/^Min p \(/, 'أدنى ضغط ('], [/^Length \(/, 'الطول ('], [/^ID \(/, 'القطر الداخلي ('], [/^Class \(/, 'الفئة ('], [/^Level \(/, 'المنسوب ('],
-  [/^Demand \(/, 'الاستهلاك ('], [/^a \(/, 'سرعة الموجة ('], [/^rpm$/, 'السرعة (د/د)'], [/^I \(/, 'عزم القصور ('], [/^at \(/, 'عند ('], [/^Water level \(/, 'منسوب الماء ('], [/^V \(/, 'السرعة ('], [/^Water stopped \(/, 'سرعة الماء المتوقف ('], [/^Slam surge/, 'طرق الصدمة'], [/^Peak pressure after \(/, 'الذروة بعدها ('],
+  [/^Lowest \(/, 'الأدنى ('], [/^Highest \(/, 'الأعلى ('], [/^At the end \(/, 'في النهاية ('], [/^Energy cost a day \(/, 'تكلفة الطاقة في اليوم ('], [/^Demand \(/, 'الاستهلاك ('], [/^a \(/, 'سرعة الموجة ('], [/^rpm$/, 'السرعة (د/د)'], [/^I \(/, 'عزم القصور ('], [/^at \(/, 'عند ('], [/^Water level \(/, 'منسوب الماء ('], [/^V \(/, 'السرعة ('], [/^Water stopped \(/, 'سرعة الماء المتوقف ('], [/^Slam surge/, 'طرق الصدمة'], [/^Peak pressure after \(/, 'الذروة بعدها ('],
 ];
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
