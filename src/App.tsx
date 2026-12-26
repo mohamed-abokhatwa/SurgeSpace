@@ -1,4 +1,4 @@
-import { activeNet, mergeActive } from './engine/active';
+import { activeNet, mergeActive, runNet } from './engine/active';
 import type { AirRunState } from './ui/AirView';
 import type { AirWhatIf } from './engine/airMove';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
@@ -44,8 +44,10 @@ import { setUse, DEFAULTS, deleteElements, duplicateNodes, insertOnPipe, lengths
 import { fmtQ, setUnits, uLabel, toShow, useUnits } from './app/units';
 import { Properties } from './ui/Properties';
 import { OperationsPanel } from './ui/Operations';
-import { CasesPanel, addCase, syncActive } from './ui/Cases';
-import { surgeFromTime, switchCase } from './app/cases';
+import { Scenarios, type ScenarioRows } from './ui/Scenarios';
+import { PointPicker, RouteBar } from './ui/Route';
+import { extendRoute, pointAtNode } from './ui/util';
+import { addCase, surgeFromTime, switchCase, syncActive } from './app/cases';
 import { epsPipeColours, type EPSColour } from './ui/epsColours';
 import { clock, type EPSResult } from './engine/eps';
 import { applyDir, setLang, tr, useLang } from './app/i18n';
@@ -72,11 +74,11 @@ type LeftTab = 'explorer' | 'operations' | 'library' | 'backdrops';
 /** The workflow stages: each shows its own tools, panels and results. */
 export type Stage = 'build' | 'operate' | 'results' | 'protect' | 'report';
 const STAGES: [Stage, string][] = [['build', 'Build'], ['operate', 'Operate'], ['results', 'Run & Results'], ['protect', 'Protect'], ['report', 'Report']];
-type BottomTab = 'report' | 'whatif' | 'forces' | 'air' | 'filling' | 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
+type BottomTab = 'report' | 'whatif' | 'forces' | 'air' | 'filling' | 'section' | 'profile' | 'graphs' | 'checks' | 'tables' | 'cases' | 'events' | 'protection' | 'uncertainty' | 'log' | 'eps' | 'live';
 /** The results-dock tabs of each stage (Charts holds the long section, the waterfall and the time histories). */
 const DOCK_TABS: Record<Stage, BottomTab[]> = {
   build: ['section', 'tables'],
-  operate: ['cases', 'filling', 'eps', 'live', 'tables'],
+  operate: ['cases', 'events', 'filling', 'eps', 'live', 'tables'],
   results: ['profile', 'checks', 'forces', 'air', 'tables'],
   protect: ['protection', 'whatif', 'uncertainty', 'checks'],
   report: ['report', 'checks', 'profile', 'tables'],
@@ -228,6 +230,7 @@ export default function App() {
   const [frameRaw, setFramePos] = useState(0), framePos = result && !(frameRaw <= result.times.length - 1) ? 0 : frameRaw; // a new result may be shorter than the one before
   const [flowDashes, setFlowDashes] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [scRows, setScRows] = useState<ScenarioRows>({}), [routing, setRouting] = useState<string[] | null>(null); // results of the scenarios; the route being picked on the drawing
   const [pin, setPin] = useState<PipePoint | null>(null); // the point whose history is drawn beside the long section
   const [wholeRun, setWholeRun] = useState(false);
   const [pasteLevels, setPasteLevels] = useState(false);
@@ -247,7 +250,7 @@ export default function App() {
   const [selected, setSelected] = useState<ElRef[]>([]);
   const [route, setRoute] = useState<[string, string]>(() => defaultRoute(net)), [via, setVia] = useState<string[]>([]);
   const [graphs, setGraphs] = useState<GraphItem[]>([]);
-  const [left, setLeft] = useState<LeftTab>('explorer'), [look, setLook] = useState<{ box: { x0: number; y0: number; x1: number; y1: number }; key: number }>(), [aim, setAim] = useState<{ label: string; onPoint: (p: { x: number; y: number }, node?: string) => void } | null>(null);
+  const [left, setLeft] = useState<LeftTab>('explorer'), [look, setLook] = useState<{ box: { x0: number; y0: number; x1: number; y1: number }; key: number }>(), [aim, setAim] = useState<{ label: string; onPoint: (p: { x: number; y: number }, node?: string, link?: { type: 'pipe' | 'pump' | 'valve'; id: string; u: number }) => void } | null>(null);
   const [bottom, setBottom] = useState<BottomTab>('profile');
   const [dock, setDock] = useState<'normal' | 'max' | 'min'>('normal');
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -256,7 +259,7 @@ export default function App() {
   const [profView, setProfView] = useState<'section' | 'waterfall'>('section');
   const [probe, setProbe] = useState<{ pipe: string; s: number; from: 'map' | 'profile' } | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [home, setHome] = useState(() => readLS('surgespace.start') !== 'off');
+  const [home, setHome] = useState(() => readLS('surgespace.start') !== 'off'), homeRef = useRef(home); homeRef.current = home;
   const [showAtStart, setShowAtStartRaw] = useState(() => readLS('surgespace.start') !== 'off');
   const setShowAtStart = (v: boolean) => { setShowAtStartRaw(v); writeLS('surgespace.start', v ? 'on' : 'off'); };
   const lastSession = useMemo(() => { try { const s2 = readLS('surgespace.autosave'); return s2 ? upgradeProject(JSON.parse(s2)) : null; } catch { return null; } }, []);
@@ -374,7 +377,8 @@ export default function App() {
         const ids = pick.length ? pick : n.nodes.filter((x) => x.kind === 'junction').slice(0, 2).map((x) => x.id);
         return [...ids.map((id) => ({ ref: { type: 'node' as const, id }, v: 'p' })), ...(n.pumps.length ? [{ ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'q' }, { ref: { type: 'pump' as const, id: n.pumps[0].id }, v: 'spd' }] : n.valves.length ? [{ ref: { type: 'valve' as const, id: n.valves[0].id }, v: 'q' }] : [])];
       });
-      if (out.result.warnings.length && !strict) setToast(out.result.warnings.slice(0, 6));
+      const say = out.result.warnings.filter((w) => !/^Run lengthened/.test(w)); // how long the run was made stands in the run log
+      if (say.length && !strict && !homeRef.current) setToast(say.slice(0, 6));
       if (!strict) setStage('results');
       return out;
     } catch (e) {
@@ -403,7 +407,7 @@ export default function App() {
   useEffect(() => { if (first.current) { first.current = false; run(); } }, [run]);
 
   /** The model without what is out of use in this case: what results are about. */
-  const act = useMemo(() => activeNet(net), [net]);
+  const act = useMemo(() => (result ? runNet(net) : activeNet(net)), [net, !!result]); // eslint-disable-line react-hooks/exhaustive-deps
   const trace = useMemo(() => (result ? surgeTrace(result) : null), [result]);
   const fEnd = result && trace ? (wholeRun ? result.times.length - 1 : trace.fEnd) : 0;
   const speed = speedSel || (result ? [0.25, 0.5, 1, 2, 4, 8, 16].reduce((a, b) => (Math.abs(Math.log(result.times[fEnd] / 20 / b)) < Math.abs(Math.log(result.times[fEnd] / 20 / a)) ? b : a), 1) : 1);
@@ -442,7 +446,7 @@ export default function App() {
     if (n.nodes.some((x) => x.kind === 'reservoir') && n.pipes.length && example) setTimeout(() => run(n), 50);
   };
   const setProject = (n: Network, label: string) => {
-    if (label === 'Switch case' || label === 'Delete case') {
+    if (label === 'Switch scenario' || label === 'Delete scenario') {
       past.current = []; future.current = [];
       netRef.current = n; setNetRaw(n); setResult(null); setStale(true); setSelected([]); setMode('plain');
       return;
@@ -459,7 +463,15 @@ export default function App() {
   const routePath = useMemo(() => (via.length && via[0] === route[0] && via[via.length - 1] === route[1] && via.every((id) => net.nodes.some((n) => n.id === id)) ? via : [route[0], route[1]]), [route, via, net.nodes]);
   const ticked = useMemo(() => (net.profiles ?? []).filter((p) => p.on), [net.profiles]), several = ticked.length > 1;
   const openPath = (p: string[]) => { routeByHand.current = true; setVia(p.length > 2 ? p : []); setRoute([p[0], p[p.length - 1]]); annotate((n) => (n.profiles?.some((x) => x.on) ? { ...n, profiles: n.profiles.map((x) => ({ ...x, on: undefined })) } : n)); };
-  const routeSet = useMemo(() => new Set((several ? ticked.map((p) => p.path) : [routePath]).flatMap((p) => (findRoute(act, p) ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id))), [act, routePath, ticked, several]);
+  const routeSet = useMemo(() => new Set((routing ? [routing] : several ? ticked.map((p) => p.path) : [routePath]).flatMap((p) => (findRoute(act, p) ?? []).filter((h) => h.kind === 'pipe').map((h) => h.id))), [act, routePath, ticked, several, routing]);
+
+  // ── the route picked on the drawing, and the point whose pressure is drawn over time ──
+  const stopRouting = () => { setRouting(null); setAim(null); };
+  const startRouting = () => { setTool('select'); setPlaying(false); setRouting([]); if (dock === 'max') setDock('normal'); };
+  const finishRouting = (save: boolean) => { const p = routing; stopRouting(); if (!p || p.length < 2) return; openPath(p); if (save) annotate((n) => { const all = n.profiles ?? [], names = new Set(all.map((x) => x.name)); let name = `${p[0]} → ${p[p.length - 1]}`; for (let k = 2; names.has(name); k++) name = `${p[0]} → ${p[p.length - 1]} (${k})`; return { ...n, profiles: [...all, { name, path: p }] }; }); if (!['section', 'profile', 'filling'].includes(bottom)) openTab(result ? 'profile' : 'section'); };
+  const pointAt = (ref: ElRef, u = 0.5): PipePoint | null => { if (ref.type === 'node') return pointAtNode(act, ref.id, routeSet); const p = ref.type === 'pipe' ? act.pipes.find((x) => x.id === ref.id) : undefined; return p ? { pipe: p.id, s: u * p.length } : null; };
+  const pickPoint = () => { if (aim) { setAim(null); return; } setPlaying(false); setAim({ label: tr('Click a pipe or a node: its pressure over time is drawn'), onPoint: (_p, node, link) => { const q = node ? pointAt({ type: 'node', id: node }) : link ? pointAt({ type: link.type, id: link.id }, link.u) : null; if (q) { setPin(q); setAim(null); } } }); };
+  const routeAim = routing ? { label: '', onPoint: (_p: { x: number; y: number }, node?: string, link?: { type: 'pipe' | 'pump' | 'valve'; id: string; u: number }) => { if (!node && !link) return; const next = extendRoute(act, routing, { node, link }); if (next) setRouting(next); else setToast([tr('No pipe joins this to the route so far.')]); } } : null;
 
   const select = useCallback((refs: ElRef[], additive?: boolean) => {
     setSelected((cur) => {
@@ -523,8 +535,8 @@ export default function App() {
   };
   const openCase = (sc: Scenario) => {
     // a case with a branch shut is another model: it opens beside this one, which stays whole
-    if (sc.shut?.length) { const p = addCase(net, sc.name); setProject({ ...p, ...scenarioNet(net, sc), cases: p.cases, activeCase: p.activeCase } as Network, `Case: ${sc.name}`); void run(undefined, false, true); return; }
-    setNet((n) => ({ ...n, event: sc.events[0] ?? { kind: 'none', targets: [], start: 1 }, extraEvents: sc.events.length > 1 ? sc.events.slice(1) : undefined, pumps: sc.pumpsOn ? n.pumps.map((p) => ({ ...p, on: sc.pumpsOn!.includes(p.id) })) : n.pumps, settings: { ...n.settings, duration: Math.max(n.settings.duration, sc.duration) } }), `Case: ${sc.name}`);
+    if (sc.shut?.length) { const p = addCase(net, sc.name); setProject({ ...p, ...scenarioNet(net, sc), cases: p.cases, activeCase: p.activeCase } as Network, `Scenario: ${sc.name}`); void run(undefined, false, true); return; }
+    setNet((n) => ({ ...n, event: sc.events[0] ?? { kind: 'none', targets: [], start: 1 }, extraEvents: sc.events.length > 1 ? sc.events.slice(1) : undefined, pumps: sc.pumpsOn ? n.pumps.map((p) => ({ ...p, on: sc.pumpsOn!.includes(p.id) })) : n.pumps, settings: { ...n.settings, duration: Math.max(n.settings.duration, sc.duration) } }), `Scenario: ${sc.name}`);
     void run(undefined, false, true);
   };
   const showCheck = (d: NonNullable<Diagnosis['show']>) => {
@@ -576,7 +588,7 @@ export default function App() {
     if (!sk.changes.length) { setToast(['Nothing to simplify: every junction carries a demand, a device, a branch or a change of pipe.']); return; }
     const withCase = addCase(cur, 'Skeleton');
     setProject({ ...sk.net, cases: withCase.cases, activeCase: withCase.activeCase }, 'Skeletonise');
-    setToast([`New case “Skeleton”: ${cur.pipes.length} → ${sk.net.pipes.length} pipes, ${cur.nodes.length} → ${sk.net.nodes.length} nodes. Removed junctions are kept as profile points, so levels and high points are unchanged. Selected nodes were kept.`, ...sk.changes.slice(0, 5)]);
+    setToast([`New scenario “Skeleton”: ${cur.pipes.length} → ${sk.net.pipes.length} pipes, ${cur.nodes.length} → ${sk.net.nodes.length} nodes. Removed junctions are kept as profile points, so levels and high points are unchanged. Selected nodes were kept.`, ...sk.changes.slice(0, 5)]);
   };
   const doOptimise = async (pipes?: 'class' | 'diameter') => {
     if (!allowed(lic.features.protectionSizing, 'Protection optimisation is part of SurgeSpace Pro.')) return;
@@ -589,7 +601,7 @@ export default function App() {
       const { applyDesign } = await import('./engine/optimise');
       setProject({ ...applyDesign(cur, vars, best.genes), cases: withCase.cases, activeCase: withCase.activeCase }, 'Optimise protection');
       const lines = vars.map((v, k) => { const x = v.options[best.genes[k]]; if (v.kind === 'vesselGas') { const vk = vars.findIndex((y) => y.node === v.node && y.kind === 'vessel'); return vk >= 0 && vars[vk].options[best.genes[vk]] > 0 ? `Air vessel at ${v.node}: starts ${Math.round(x * 100)} % gas` : ''; } return v.kind === 'pipeClass' ? `Pipe ${v.node}: class ${x.toFixed(0)} m (PN${Math.round(x / 10.2)})` : v.kind === 'pipeDiameter' ? `Pipe ${v.node}: DN${Math.round(x * 1000)}` : `${v.kind === 'vessel' ? 'Air vessel' : 'Air valve'} at ${v.node}: ${x ? (v.kind === 'vessel' ? `${x} m³` : `DN${Math.round(x * 1000)}`) : 'none'}`; }).filter(Boolean);
-      setToast([best.feasible ? `Least-cost design meeting the limits (${evaluations} surge runs), applied as case “Optimised protection”:` : `No design met all limits; the best found (${evaluations} surge runs) is applied as case “Optimised protection”:`, ...lines, `Lowest pressure ${best.minP.toFixed(1)} m; highest ${(best.maxRatio * 100).toFixed(0)} % of the pipe class. Press Run to see it.`]);
+      setToast([best.feasible ? `Least-cost design meeting the limits (${evaluations} surge runs), applied as scenario “Optimised protection”:` : `No design met all limits; the best found (${evaluations} surge runs) is applied as scenario “Optimised protection”:`, ...lines, `Lowest pressure ${best.minP.toFixed(1)} m; highest ${(best.maxRatio * 100).toFixed(0)} % of the pipe class. Press Run to see it.`]);
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   const epsRef = useRef(doEPS);
@@ -597,7 +609,7 @@ export default function App() {
   const surgeAt = (t: number) => {
     setProject(surgeFromTime(netRef.current, t), 'Surge from time');
     openTab('profile');
-    setToast([`New case “Surge from ${clock(t)}”: tank levels, demands and pump states of ${clock(t)}. Set the operation and press Run. The base case keeps the daily data.`]);
+    setToast([`New scenario “Surge from ${clock(t)}”: tank levels, demands and pump states of ${clock(t)}. Set the operation and press Run. The base scenario keeps the daily data.`]);
   };
 
   const tNow = result ? (() => { const T = result.times, f0 = Math.min(Math.floor(framePos), T.length - 1), f1 = Math.min(f0 + 1, T.length - 1); return T[f0] + (T[f1] - T[f0]) * (framePos - f0); })() : 0;
@@ -771,6 +783,7 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); setDialog('find'); return; }
       if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); newProject(); return; }
       if (mod) return;
+      if (routing && (e.key === 'Escape' || e.key === 'Enter' || e.key === 'Backspace')) { e.preventDefault(); if (e.key === 'Escape') stopRouting(); else if (e.key === 'Enter') finishRouting(false); else setRouting(routing.slice(0, -1)); return; }
       if (e.key === 'Escape') { if (aim) { setAim(null); return; } if (tool !== 'select') setTool('select'); else setSelected([]); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
       if (result && e.code === 'Space') { e.preventDefault(); togglePlay(); return; }
@@ -799,7 +812,8 @@ export default function App() {
     });
     setBottom(k);
     setDock((d) => (d === 'min' ? 'normal' : d));
-  };
+  };  const openScenarios = () => { openTab('cases'); setDock('max'); };
+
   useEffect(() => {
     const tabs = DOCK_TABS[stage];
     if (bottom !== 'log' && !tabs.includes(bottom) && !(bottom === 'graphs' && tabs.includes('profile'))) setBottom(tabs[0]);
@@ -891,7 +905,7 @@ export default function App() {
       { label: 'Protection devices', sub: (['airVessel', 'dipTank', 'airValve', 'standpipe', 'feedTank', 'anticipator', 'relief', 'blowoff', 'burstDisc'] as ElementKind[]).map(toolItem) },
       'sep',
       { label: 'Operations…', action: () => { setLeft('operations'); setShowLeft(true); } },
-      { label: 'Cases…', action: () => { openTab('cases'); } },
+      { label: 'Scenarios…', action: openScenarios },
       { label: 'Data sheets', action: () => { openTab('tables'); } },
       'sep',
       { label: 'Pipe lengths from drawing (all)', action: () => setNet((n) => lengthsFromDrawing(n), 'Lengths from drawing') },
@@ -912,10 +926,10 @@ export default function App() {
       { label: 'Optimise protection (genetic algorithm)', action: () => void doOptimise(), disabled: !!busy },
       { label: 'Optimise protection and pipe classes', action: () => void doOptimise('class'), disabled: !!busy },
       { label: 'Optimise protection and pipe diameters', action: () => void doOptimise('diameter'), disabled: !!busy },
-      { label: 'Skeletonise model (new case)', action: doSkeleton },
+      { label: 'Skeletonise model (new scenario)', action: doSkeleton },
       { label: 'Live data and field data…', action: () => { openTab('live'); } },
       { label: 'Size protection (vessel, air valves)…', action: () => { openTab('protection'); } },
-      { label: 'Run all cases and compare', action: () => { openTab('cases'); } },
+      { label: 'Run the scenarios and compare…', action: openScenarios },
     ] },
     { label: 'Results', items: [
       { label: 'Design view (no results)', checked: mode === 'plain', action: () => setMode('plain') },
@@ -1129,7 +1143,7 @@ export default function App() {
               <button className="tb-icon" onClick={undo} disabled={!past.current.length} title={`${tr('Undo')} (Ctrl+Z)`} aria-label={tr('Undo')}><Ic name="undo" size={16} /></button>
               <button className="tb-icon" onClick={redo} disabled={!future.current.length} title={`${tr('Redo')} (Ctrl+Y)`} aria-label={tr('Redo')}><Ic name="redo" size={16} /></button>
             </div>
-            <div className="tb-title" title={net.name}>{activeCase ? <>{net.name || tr('Untitled model')} <span>· {activeCase.name}</span></> : net.name || tr('Untitled model')}{savedAt && <span className="tb-saved">· {tr('saved')}</span>}</div>
+            <div className="tb-title" title={net.name}><b>{net.name || tr('Untitled model')}</b>{activeCase && <select className="tb-case" value={activeCase.id} aria-label={tr('Scenario')} title={tr('The scenario on the drawing')} onChange={(e) => { if (e.target.value === '#') openScenarios(); else setProject(switchCase(net, e.target.value), 'Switch scenario'); }}>{net.cases!.map((c) => <option key={c.id} value={c.id} className="no-tr">{c.name}</option>)}<option value="#">{tr('Manage scenarios…')}</option></select>}{savedAt && <span className="tb-saved">· {tr('saved')}</span>}</div>
             <div className="tb-right">
               <button className="tb-btn" onClick={startAutopilot} title={tr('Autopilot: the full surge study from your description and documents')}><Ic name="ai" size={15} /><span>{tr('Autopilot')}</span></button>
               <button className="tb-icon" onClick={() => setPalette(true)} title={`${tr('Find a command')} (Ctrl+K)`} aria-label={tr('Find a command')}><Ic name="find" size={16} /></button>
@@ -1198,7 +1212,10 @@ export default function App() {
         {stage === 'operate' && <>
           <RG cap="Operation">
             <RB icon="ops" label="Operations" on={left === 'operations' && showLeft} onClick={() => { setLeft('operations'); setShowLeft(true); }} title="Pump trips, valve closures and starts in this run" />
-            <RB icon="cases" label="Cases" on={bottom === 'cases'} onClick={() => openTab('cases')} title="Variants of the model, run and compared" />
+            <RB icon="wave" label="Surge events" on={bottom === 'events'} onClick={() => openTab('events')} title="The events a surge study normally covers, ready to run" />
+          </RG>
+          <RG cap="Scenarios">
+            <RB icon="cases" label="Scenarios" on={bottom === 'cases'} onClick={openScenarios} title="Scenarios, their alternatives, the elements in use, and the results side by side" />
           </RG>
           <RG cap="Daily operation">
             <RB icon="graph" label="Daily operation" on={bottom === 'eps'} onClick={() => openTab('eps')} title="Extended period: tanks, patterns, controls and water quality" />
@@ -1221,7 +1238,7 @@ export default function App() {
             <RibbonDrop icon={<Ic name="profile" size={20} />} label="Contours" items={mItem('View', 'Contours')?.sub ?? []} />
           </RG>
           <RG cap="Analyse"><div className="rcol">
-            <RS icon="cases" label="Run all cases" onClick={() => openTab('cases')} />
+            <RS icon="cases" label="Scenarios" onClick={openScenarios} />
             <RS icon="uncertainty" label="Uncertainty" onClick={doUncertainty} disabled={!!busy} />
             <RS icon="table" label="Result tables" onClick={() => openTab('tables')} />
           </div></RG>
@@ -1320,10 +1337,11 @@ export default function App() {
               {!stale && <TrustChip trust={trust} busy={verifying} onOpen={() => openTab('checks')} />}
             </div>
           )}
-          <div className="canvas-wrap">
+          <div className={`canvas-wrap ${routing ? 'routing' : ''}`}>
             <Canvas ghosts={act === net ? undefined : net} net={act} result={result} envelopes={unc?.envelopes} framePos={framePos} mode={result ? mode : 'plain'} selected={selected} onSelect={select}
               route={routeSet} flowDashes={flowDashes} playing={playing} sScale={sScale} tool={tool} onEdit={edit} view={viewOpts} defaults={defaults}
-              onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} aim={aim} look={look} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
+              onCursor={setCursorW} fitKey={fitKey} bottomInset={0} onContext={setCtx} onToolEnd={() => setTool('select')} probe={probe?.from === 'profile' ? probe : null} tankFill={epsTankFill} aim={routeAim ?? aim} look={look} picking={routing} mark={result && bottom === 'profile' && profView === 'section' && !several && dock !== 'min' ? histAt : null} onTouch={(ref, u) => { if (result && bottom === 'profile') { const q = pointAt(ref, u); if (q) setPin(q); } }} onProbe={result && bottom === 'profile' && dock !== 'min' ? (p2) => setProbe((o) => (!p2 && !o) || (p2 && o && o.pipe === p2.pipe && Math.abs(o.s - p2.s) < 1) ? o : p2 ? { ...p2, from: 'map' } : null) : undefined} colorFn={epsCol ? epsCol.color : mode === 'plain' || !result ? colorBy.color : undefined} />
+            {routing && <RouteBar net={act} path={routing} onUndo={() => setRouting((x) => (x ? x.slice(0, -1) : x))} onDone={() => finishRouting(false)} onSave={() => finishRouting(true)} onCancel={stopRouting} />}
             <div className="map-tools">
               <div className="seg" role="group" aria-label="Map view">
                 <button className={`seg-btn ${mode === 'plain' || !result ? 'on' : ''}`} onClick={() => { setMode('plain'); setPlaying(false); }}>Design</button>
@@ -1376,23 +1394,22 @@ export default function App() {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', air: 'Air in the pipes', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: `${stage === 'operate' ? 'Cases to run' : 'Cases'}`, protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', air: 'Air in the pipes', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: 'Scenarios', events: 'Surge events', protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
                 return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
               })}
               {bottom === 'log' && <button className="dtab on">{tr('Run log')}</button>}
               <div style={{ flex: 1 }} />
               {(bottom === 'profile' || bottom === 'section' || bottom === 'filling') && dock !== 'min' && (
-                <div className="row small" style={{ gap: 6, paddingRight: 6 }}>
-                  {!(several && bottom === 'profile') && <><span className="muted">{tr('Route')}</span>
-                  <select className="cell boxed" style={{ width: 110 }} value={route[0]} aria-label="Route from" onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select>
-                  <span>→</span>
-                  <select className="cell boxed" style={{ width: 110 }} value={route[1]} aria-label="Route to" onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select></>}
-                  {caseRes.length > 1 && <select className="cell boxed" style={{ width: 150 }} value="" onChange={(e) => { const id = e.target.value; if (id) setOverlayIds((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id])); }} aria-label="Overlay cases" title="Show the envelopes of other cases on the profile (after Run all cases)">
-                    <option value="">Overlay cases…</option>
-                    {caseRes.filter((c) => c.id !== net.activeCase).map((c) => <option key={c.id} value={c.id}>{overlayIds.includes(c.id) ? '✓ ' : ''}{c.name}</option>)}
-                  </select>}
-                  <ProfilePicker net={net} edit={annotate} route={routePath} picked={selected.filter((x) => x.type !== 'node').map((x) => x.id)} onOpen={openPath} />
+                <div className="row small dock-route">
+                  <ProfilePicker net={net} edit={annotate} route={routePath} picked={selected.filter((x) => x.type !== 'node').map((x) => x.id)} onOpen={openPath}
+                    label={several && bottom === 'profile' ? `${ticked.length} ${tr('profiles')}` : `${routePath[0] ?? '…'} → ${routePath[routePath.length - 1] ?? '…'}`}
+                    head={(close) => <>
+                      <b className="pp-cap">{tr('Route of the long section')}</b>
+                      <div className="pp-ends"><select className="cell boxed" value={route[0]} aria-label={tr('Route from')} onChange={(e) => { routeByHand.current = true; setRoute([e.target.value, route[1]]); }}>{nodeOpts}</select><span>→</span><select className="cell boxed" value={route[1]} aria-label={tr('Route to')} onChange={(e) => { routeByHand.current = true; setRoute([route[0], e.target.value]); }}>{nodeOpts}</select></div>
+                      <button className="btn small pp-pick" onClick={() => { close(); startRouting(); }}><Ic name="target" size={14} />{tr('Pick the route on the drawing')}</button></>}
+                    foot={caseRes.length > 1 && <><b className="pp-cap">{tr('Lay over it')}</b>{caseRes.filter((c) => c.id !== net.activeCase).map((c) => <label key={c.id} className="pp-over"><input type="checkbox" checked={overlayIds.includes(c.id)} onChange={() => setOverlayIds((x) => (x.includes(c.id) ? x.filter((y) => y !== c.id) : [...x, c.id]))} />{c.name}</label>)}</>} />
+                  <button className={`btn small ${routing ? 'on' : ''}`} aria-pressed={!!routing} onClick={() => (routing ? stopRouting() : startRouting())} aria-label={tr('Pick route')} title={tr('Click the way of the long section on the drawing')}><Ic name="target" size={14} /><span>{tr('Pick route')}</span></button>
                 </div>
               )}
               <div className="layouts" role="group" aria-label={tr('Layout')}>
@@ -1404,21 +1421,21 @@ export default function App() {
               </div>
             </div>
             {dock !== 'min' && (
-              <div className={`dock-body ${bottom === 'section' || bottom === 'whatif' || bottom === 'filling' || (bottom === 'forces' && result) || (bottom === 'graphs' && result) || (bottom === 'report' && result) || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
+              <div className={`dock-body ${bottom === 'section' || bottom === 'cases' || bottom === 'whatif' || bottom === 'filling' || (bottom === 'forces' && result) || (bottom === 'graphs' && result) || (bottom === 'report' && result) || (bottom === 'protection' && study) || (bottom === 'profile' && result) ? 'fills' : ''}`}>
                 {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
-                {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
-                  <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Cases of this project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
+                {bottom === 'cases' && <Scenarios net={net} setProject={setProject} rows={scRows} setRows={setScRows} onResults={(r) => { setCaseRes((old) => [...old.filter((o) => !r.some((x) => x.id === o.id)), ...r]); if (r.length > 1) setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} onOpenRun={() => { setDock('normal'); void run(undefined, false, true); }} />}
+                {bottom === 'events' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense></div>}
                 {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={act} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={route} /></Suspense>}
                 {bottom === 'air' && result && <div className="pad"><Suspense fallback={LOADING}><AirView net={act} result={result} run={airRun} locked={!lic.features.uncertainty} onRun={(s) => void doAirRuns(s)} onStop={() => { cancelAll(); setAirRun(null); }} onSelect={(id) => setSelected([{ type: 'node', id }])} /></Suspense></div>}
                 {bottom === 'forces' && result && <Suspense fallback={LOADING}><ForcesView net={act} result={result} tNow={tNow} tEnd={result.times[fEnd]} onSelect={(id) => setSelected([{ type: 'pipe', id }])} canExport={() => allowed(lic.features.exportFiles, 'Export is part of SurgeSpace Pro.')} /></Suspense>}
-                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New case'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a case. Open the cases under Operate.')}`]); }}
+                {bottom === 'protection' && <Suspense fallback={LOADING}><ProtectView net={net} onLimit={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, minPressure: v } }), 'Pressure limit')} onMargin={(v) => setNet((n) => ({ ...n, settings: { ...n.settings, pressureMargin: v || undefined } }), 'Pressure margin')} study={study} stale={!!study && study.net !== net} running={studyBusy} route={route} rates={rates} setRates={setRates} locked={!lic.features.protectionSizing} onStart={() => void doStudy()} onStop={() => { cancelAll(); setStudyBusy(false); }} onApply={applyDesign} onCase={(o) => { setProject(addCase(net, o.name), 'New scenario'); setNet((n) => ({ ...n, ...mergeActive(n, o.net) }), 'Design case'); setToast([`“${o.name}” ${tr('added as a scenario. Open it under Operate, Scenarios.')}`]); }}
                   manual={<ProtectionPanel net={net} setNet={(f) => setNet(f, 'Apply sizing')} busy={!!busy} onSizeVessel={doSize} onAirValves={doAir} sizing={sizing} airSugg={airSugg} />} /></Suspense>}
                 {bottom === 'eps' && <Suspense fallback={LOADING}><EPSPanel net={net} setNet={setNet} result={epsRes?.r ?? null} busy={!!busy} onRun={() => void doEPS()} k={Math.min(epsK, (epsRes?.r.times.length ?? 1) - 1)} setK={setEpsK} colour={epsColour} setColour={(c) => { setEpsColour(c); if (c !== 'none') setMode('plain'); }} onSurgeAt={surgeAt} selected={selected} /></Suspense>}
                 {bottom === 'live' && <Suspense fallback={LOADING}><LivePanel net={net} setNet={setNet} eps={epsRes?.r ?? null} onToast={setToast} /></Suspense>}
-                {!result && !['section', 'whatif', 'filling', 'report', 'forces', 'tables', 'cases', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty"><span>Results appear here after a run. Press <b>Run</b> (F5).</span></div> : result && (
+                {!result && !['section', 'whatif', 'filling', 'report', 'forces', 'tables', 'cases', 'events', 'protection', 'eps', 'live'].includes(bottom) ? <div className="empty"><span>Results appear here after a run. Press <b>Run</b> (F5).</span></div> : result && (
                   <>
                     {bottom === 'profile' && (
                       <div className="profile-wrap">
@@ -1428,7 +1445,7 @@ export default function App() {
                           const main = profView === 'section'
                             ? <ProfileView probe={probe?.from === 'map' ? probe : null} onProbe={(p2) => setProbe(p2 ? { ...p2, from: 'profile' } : null)} net={act} result={result} path={routePath} framePos={framePos} uEnv={unc?.envelopes} showNow={live} height={h} overlay={[...otherRuns.filter((o) => o.id === 'kept' && !runsOff.includes('kept')).map((o) => ({ name: o.name, envelopes: o.result.envelopes })), ...caseRes.filter((c) => overlayIds.includes(c.id) && c.id !== net.activeCase)]} pin={side ? histAt : null} onPin={setPin} />
                             : <PressureMap net={act} result={result} a={route[0]} b={route[1]} framePos={framePos} fEnd={fEnd} height={h} onPick={(p2, f) => { setPin(p2); setFramePos(f); setPlaying(false); }} />;
-                          return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><div className="duo-t">{tr('Pressure over time')} · {histAt.pipe} {tr('at')} {fmtQ(histAt.s, 'length', 0, units)}<span>{pin ? '' : tr('click the section to move')}</span></div><PointHistory net={act} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 24} /></div></div> : main;
+                          return side && histAt ? <div className="duo"><div className="duo-a">{main}</div><div className="duo-b"><PointPicker net={act} path={routePath} at={histAt} low={kpi?.minPipe ? { pipe: kpi.minPipe, s: kpi.minS } : null} high={kpi?.maxPipe ? { pipe: kpi.maxPipe, s: kpi.maxS } : null} onPin={setPin} picking={!!aim} onPick={pickPoint} /><PointHistory net={act} result={result} at={histAt} tNow={tNow} tEnd={result.times[fEnd]} height={h - 32} /></div></div> : main;
                         }}</Fill>
                       </div>
                     )}
@@ -1509,7 +1526,7 @@ export default function App() {
       </div>
 
       <footer className="statusbar">
-        <span>{activeCase ? <>{tr('Case')}: {net.cases!.length > 1 ? <select className="sb-case" value={activeCase.id} onChange={(e) => setProject(switchCase(net, e.target.value), 'Switch case')} aria-label={tr('Case')}>{net.cases!.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select> : <b>{activeCase.name}</b>}</> : <b>{net.name}</b>}</span>
+        <span>{activeCase ? <>{tr('Scenario')}: <b className="no-tr">{activeCase.name}</b></> : <b>{net.name}</b>}</span>
         <span className="sep" />
         <span>{net.nodes.length} {net.nodes.length === 1 ? 'node' : 'nodes'} · {net.pipes.length} {net.pipes.length === 1 ? 'pipe' : 'pipes'} · {net.pumps.length} {net.pumps.length === 1 ? 'pump' : 'pumps'} · {net.valves.length} {net.valves.length === 1 ? 'valve' : 'valves'}</span>
         <span className="sep" />

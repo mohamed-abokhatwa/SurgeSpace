@@ -1,5 +1,5 @@
 // Engine jobs, shared by the background worker and the main-thread fallback.
-import { activeNet } from './engine/active';
+import { runNet } from './engine/active';
 import { designChecks, sizeVessel, suggestAirValves, uncertainty } from './engine/analysis';
 import { solveSteady } from './engine/steady';
 import { runSettled } from './engine/transient';
@@ -38,7 +38,7 @@ export type JobRequest =
   | { id: number; type: 'optimise'; net: Network; vars?: OptVar[]; generations?: number; population?: number; pipes?: 'class' | 'diameter' };
 
 export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) => void) {
-  req = { ...req, net: activeNet(req.net) }; // without what is out of use in this case
+  req = { ...req, net: runNet(req.net) }; // without what is out of use in this case
   try {
     if (req.type === 'run') {
       const t0 = Date.now();

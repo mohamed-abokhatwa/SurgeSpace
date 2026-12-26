@@ -65,7 +65,7 @@ export function healthCheck(whole: Network): Issue[] {
     const st = [n.id];
     seen.add(n.id);
     while (st.length) { const k = st.pop()!; comp.push(k); for (const m of adj.get(k) ?? []) if (!seen.has(m) && nodeIds.has(m)) { seen.add(m); st.push(m); } }
-    if (!comp.some((id) => net.nodes.find((x) => x.id === id)?.kind === 'reservoir')) out.push({ level: 'error', title: `Part of the network has no source (${comp.length} nodes)`, detail: `Includes ${comp.slice(0, 5).join(', ')}${comp.length > 5 ? '…' : ''}.`, ref: { type: 'node', id: comp[0] } });
+    if (!comp.some((id) => net.nodes.find((x) => x.id === id)?.kind === 'reservoir')) out.push({ level: 'error', title: `Part of the network has no source (${comp.length} nodes)`, detail: `Includes ${comp.slice(0, 5).join(', ')}${comp.length > 5 ? '…' : ''}. A run leaves them out. Connect them to a source, or take them out of use.`, ref: { type: 'node', id: comp[0] }, fix: { label: 'Take them out of use', apply: (m) => { const c = new Set(comp); return { ...m, nodes: m.nodes.map((x) => (c.has(x.id) ? { ...x, off: true } : x)) }; } } });
   }
 
   for (const p of net.pipes) {

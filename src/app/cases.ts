@@ -8,7 +8,7 @@ import { GROUPS, ownWhatChanged, shareGroups, type Group } from './alternatives'
 import { clock, networkAt } from '../engine/eps';
 
 type Model = Omit<Network, 'cases' | 'activeCase'>;
-const strip = (n: Network): Model => { const { cases: _c, activeCase: _a, backdrops: _b, ...m } = n; void _c; void _a; void _b; return structuredClone(m); };
+const strip = (n: Network): Model => { const { cases: _c, activeCase: _a, backdrops: _b, leftOut: _l, ...m } = n; void _c; void _a; void _b; void _l; return structuredClone(m); };
 /** The project with this case open. Drawings under the model belong to the project. */
 const open = (n: Network, c: ModelCase, cases: ModelCase[]): Network => ({ ...structuredClone(c.model), ...(n.backdrops ? { backdrops: n.backdrops } : {}), cases, activeCase: c.id }) as Network;
 const newId = () => Math.random().toString(36).slice(2, 9);
@@ -104,7 +104,7 @@ export function resolveCases(cases: ModelCase[]): ModelCase[] {
 export function ensureCases(n: Network): Network {
   if (n.cases?.length && n.activeCase) return n;
   const id = newId();
-  return { ...n, cases: [{ id, name: 'Base case', model: strip(n) }], activeCase: id };
+  return { ...n, cases: [{ id, name: 'Base', model: strip(n) }], activeCase: id };
 }
 
 /** Store the model being edited into its case slot (as differences when the case has a parent) and bring every
@@ -142,7 +142,7 @@ export function detachCase(n: Network, id: string): Network {
 }
 /** Cases for saving: child cases keep only their differences. */
 export function casesForFile(cases: ModelCase[] | undefined): ModelCase[] | undefined {
-  return cases?.map((c) => (c.parent && c.diff ? ({ id: c.id, name: c.name, notes: c.notes, parent: c.parent, diff: c.diff, ...(c.share ? { share: c.share } : {}) } as ModelCase) : c));
+  return cases?.map((c) => (c.parent && c.diff ? ({ id: c.id, name: c.name, notes: c.notes, parent: c.parent, diff: c.diff, ...(c.share ? { share: c.share } : {}), ...(c.altNames ? { altNames: c.altNames } : {}) } as ModelCase) : c));
 }
 /** Share a group of data with another case, or (with no case) make it this case's own. The case need not be the one being edited. */
 export function shareWith(n: Network, id: string, g: Group, from: string | null): Network {
@@ -164,10 +164,23 @@ export function deleteCase(n: Network, id: string): Network {
 }
 
 /** A new case frozen at time t (s) of the daily operation: tank levels, demands and pump and valve states of that
- *  moment, with no patterns or controls, so they apply once. The base case keeps the daily data. */
+ *  moment, with no patterns or controls, so they apply once. The base scenario keeps the daily data. */
 export function surgeFromTime(cur: Network, t: number): Network {
   const at = networkAt(cur, t);
   const frozen = { ...at, nodes: at.nodes.map((x) => { const y = { ...x }; delete y.pattern; return y; }), patterns: undefined, controls: undefined, eps: undefined, name: `${cur.name} · surge from ${clock(t)}` };
   const withCase = addCase(cur, `Surge from ${clock(t)}`);
   return { ...frozen, cases: withCase.cases, activeCase: withCase.activeCase };
+}
+
+/** Change a scenario that need not be the one being edited. */
+export function editCase(n: Network, id: string, f: (m: Network) => Network): Network {
+  if (id === n.activeCase) return f(n); let cases = syncActive(n); const c = cases.find((x) => x.id === id); if (!c) return n; const model = strip(f(c.model as Network));
+  cases = cases.map((x) => (x.id === id ? ownWhatChanged({ ...x, model }, cases) : x)); const me = cases.find((x) => x.id === id)!, parent = me.parent ? cases.find((x) => x.id === me.parent) : undefined; if (parent) cases = cases.map((x) => (x.id === id ? { ...x, diff: diffModel(parent.model, model) } : x));
+  const next = resolveCases(cases), act = next.find((x) => x.id === n.activeCase); return act && JSON.stringify(act.model) !== JSON.stringify(strip(n)) ? open(n, act, next) : { ...n, cases: next };
+}
+/** Another place in the tree: the scenario keeps its data, and from now on only what differs from the new parent is its own. */
+export function reparent(n: Network, id: string, parent: string | null): Network {
+  const cases = syncActive(n), c = cases.find((x) => x.id === id), p = parent ? cases.find((x) => x.id === parent) : undefined; if (!c || parent === id) return n;
+  for (let q = p; q; q = q.parent ? cases.find((x) => x.id === q!.parent) : undefined) if (q.id === id) return n; // not below itself
+  return { ...n, cases: cases.map((x) => (x.id === id ? { ...x, parent: p?.id, diff: p ? diffModel(p.model, x.model) : undefined } : x)) };
 }

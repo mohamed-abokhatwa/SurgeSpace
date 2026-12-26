@@ -1,7 +1,7 @@
 // Autopilot, stage "Cases": the credible surge events for the system, as a surge engineer would list them for a
 // design report, and a run of each with the result that matters (worst high and low pressure, vapour cavities,
 // slams, failed checks). Pure functions: the same code runs in the app's worker and in the tests.
-import { activeNet } from '../../engine/active';
+import { runNet } from '../../engine/active';
 import { thin } from '../thin';
 import { classHead, designChecks, type Check } from '../../engine/results';
 import { solveSteady } from '../../engine/steady';
@@ -160,7 +160,7 @@ export function steadyLowest(net: Network): { p: number; at: string } {
 
 /** The standard cases for this system. `told` receives, in words, the operations that cannot run. */
 export function standardScenarios(whole: Network, told?: string[]): Scenario[] {
-  const net = activeNet(whole);
+  const net = runNet(whole);
   let list = allScenarios(net);
   // a main with several tanks whose pumps cannot fill them all at once is run to one at a time: every operation then belongs to a tank
   const all = list.find((s) => s.governing && s.id.startsWith('pf-all')), ends = all ? deliveryEnds(net) : [], why = ends.length > 1 && ends.length <= 4 ? notOperable(net, { ...all!, pumpsOn: undefined }, 1.05) : null;

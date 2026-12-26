@@ -18,7 +18,7 @@ import { ElIcon } from './Icons';
 import { tr } from '../app/i18n';
 import { FIELDS, applyFields, type ElType } from '../app/schema';
 import { anyOff } from '../engine/active';
-import { setUse } from '../app/edit';
+import { setUse, toDryPump, toSubmersible } from '../app/edit';
 import { defaultTank, tankBase } from '../engine/tanks';
 import { TankForm } from './TankEditor';
 import { FRICTION, materialRough } from '../app/friction';
@@ -55,7 +55,7 @@ export function UseSwitch({ net, setNet, refs }: { net: Network; setNet: SetNet;
   const has = new Set(refs.map((r) => `${r.type}:${r.id}`)), all = [...net.nodes.map((x) => ({ k: `node:${x.id}`, off: x.off })), ...net.pipes.map((x) => ({ k: `pipe:${x.id}`, off: x.off })), ...net.pumps.map((x) => ({ k: `pump:${x.id}`, off: x.off })), ...net.valves.map((x) => ({ k: `valve:${x.id}`, off: x.off }))].filter((x) => has.has(x.k)), on = all.filter((x) => !x.off).length;
   const one = refs.length === 1 && refs[0].type !== 'node' ? [...net.pipes, ...net.pumps, ...net.valves].find((l) => l.id === refs[0].id) : undefined, dead = one && !one.off ? [one.from, one.to].filter((id) => net.nodes.find((n) => n.id === id)?.off) : [];
   return <>
-    <label className="row dev-check use-switch"><input type="checkbox" checked={on === all.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < all.length; }} onChange={(e) => setNet((n) => setUse(n, refs, e.target.checked), e.target.checked ? 'Put in use' : 'Take out of use')} /> {tr('In use')}{net.cases && net.cases.length > 1 ? ` ${tr('in this case')}` : ''}</label>
+    <label className="row dev-check use-switch"><input type="checkbox" checked={on === all.length} ref={(e) => { if (e) e.indeterminate = on > 0 && on < all.length; }} onChange={(e) => setNet((n) => setUse(n, refs, e.target.checked), e.target.checked ? 'Put in use' : 'Take out of use')} /> {tr('In use')}{net.cases && net.cases.length > 1 ? ` ${tr('in this scenario')}` : ''}</label>
     {on < all.length && <p className="hint">{tr('Out of use: it stays on the drawing, and nothing is calculated with it. Its pipes go with a node.')}</p>}
     {dead.length > 0 && <p className="hint warn">{tr('It is out of use, because its end is')}: {dead.join(', ')}.</p>}
   </>;
@@ -390,7 +390,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
 }
 
 function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet: SetNet; p: Pump; result: TransientResult | null; onRenamed: (id: string) => void }) {
-  const units = useUnits();
+  const units = useUnits(), [ask, setAsk] = useState(false);
   const set = (q: Partial<Pump>) => setNet((n) => ({ ...n, pumps: n.pumps.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }));
   const qr = pumpRatedQ(p);
   const hr = p.curve[dutyIndex(p)]?.[1] ?? 0;
@@ -431,8 +431,9 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         </div>
       </Group>
       <Group title={tr('Submersible pump')} open={!!p.submersible}>
-        <label className="row small"><input type="checkbox" checked={!!p.submersible} onChange={(e) => set({ submersible: e.target.checked || undefined, ...(e.target.checked && !p.submersible ? { inertia: +(est * 0.25).toFixed(4) } : {}) })} /> {tr('The pump hangs in the water of the well or tank it draws from')}</label>
-        {p.submersible && <p className="hint">{tr('No suction pipe is needed: connect it to the well itself. Its rotor is thin, so it stops much faster than a dry pump and the pressure falls more sharply. Enter the inertia of the maker; a quarter of the usual estimate was put in.')} {net.nodes.find((x) => x.id === p.from)?.kind !== 'reservoir' && <b>{tr('It draws from a junction now, not from a well.')}</b>}</p>}
+        <label className="row small"><input type="checkbox" checked={!!p.submersible} onChange={(e) => { const on = e.target.checked, all = net.pumps.filter((q) => q.from === p.from && q.to === p.to).map((q) => q.id), J = +(est * (on ? 0.25 : 1)).toFixed(4), next = on ? toSubmersible(net, p.id) : toDryPump(net, p.id); setAsk(on && !next); if (next) setNet(() => ({ ...next, pumps: next.pumps.map((q) => (all.includes(q.id) ? { ...q, inertia: J } : q)) }), on ? 'Submersible pump' : 'Dry pump'); }} /> {tr('The pump hangs in the water of the well or tank it draws from')}</label>
+        {ask && !p.submersible && <label className="field" style={{ marginTop: 6 }}><span>{tr('It draws from a line. In which well or tank does it hang?')}</span><select defaultValue="" onChange={(e) => { const next = toSubmersible(net, p.id, e.target.value); if (next) { setNet(() => ({ ...next, pumps: next.pumps.map((q) => (q.id === p.id ? { ...q, inertia: +(est * 0.25).toFixed(4) } : q)) }), 'Submersible pump'); setAsk(false); } }}><option value="" disabled>{tr('Choose…')}</option>{net.nodes.filter((n) => n.kind === 'reservoir').map((n) => <option key={n.id} value={n.id}>{n.label || n.id}</option>)}</select></label>}
+        {p.submersible && <p className="hint">{tr('It stands in the well; the pipe above it is its riser. Its rotor is thin, so it stops much faster than a dry pump and the pressure falls more sharply. A quarter of the usual inertia was put in: enter the inertia of the maker.')}</p>}
       </Group>
       <Group title="Inertia">
         <QNum label="Pump + motor inertia" q="inertia" assumed={isAssumed(p, 'inertia')} value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />

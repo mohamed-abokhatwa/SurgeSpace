@@ -30,3 +30,16 @@ export function mergeActive(whole: Network, design: Pick<Network, 'nodes' | 'pip
   const nodes = put(whole.nodes, used.nodes, design.nodes).map((n) => { const w = whole.nodes.find((x) => x.id === n.id); if (!w?.idle?.length || w === n) return n; const x = { ...n, idle: w.idle } as NetNode; for (const k of w.idle) if (x[k as DeviceKey] === undefined) (x as unknown as Record<string, unknown>)[k] = w[k as DeviceKey]; else x.idle = x.idle!.filter((q) => q !== k); return x; });
   return { nodes, pipes: put(whole.pipes, used.pipes, design.pipes), pumps: put(whole.pumps, used.pumps, design.pumps), valves: put(whole.valves, used.valves, design.valves) };
 }
+
+const fed = new WeakMap<Network, Network>();
+/** What no pipe, pump or valve, open or shut, joins to a source: nothing can be calculated there. Empty while the model has no source at all. */
+export function unfedNodes(net: Network): Set<string> {
+  const up = new Map<string, string>(net.nodes.map((n) => [n.id, n.id])), top = (a: string) => { let r = a; while (up.get(r) !== r) r = up.get(r)!; while (up.get(a) !== r) { const n = up.get(a)!; up.set(a, r); a = n; } return r; };
+  for (const l of [...net.pipes, ...net.pumps, ...net.valves]) if (up.has(l.from) && up.has(l.to)) up.set(top(l.from), top(l.to));
+  const live = new Set(net.nodes.filter((n) => n.kind === 'reservoir').map((n) => top(n.id))); return live.size ? new Set(net.nodes.filter((n) => !live.has(top(n.id))).map((n) => n.id)) : new Set();
+}
+/** The network that is calculated: what is in use, without the parts that no source reaches. */
+export function runNet(whole: Network): Network {
+  const net = activeNet(whole), had = fed.get(net); if (had) return had; const dry = unfedNodes(net), off = <T extends { id: string }>(l: T[], f: (x: T) => boolean) => l.map((x) => (f(x) ? { ...x, off: true } : x));
+  const out = dry.size ? { ...activeNet({ ...net, nodes: off(net.nodes, (n) => dry.has(n.id)) }), leftOut: [...dry] } : net; fed.set(net, out); fed.set(out, out); return out;
+}

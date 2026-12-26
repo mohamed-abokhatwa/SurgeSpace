@@ -183,13 +183,22 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     return !(areas.get(net.valves[l.ref].id)! > 0);
   });
   const demand = net.nodes.map((n) => (n.kind === 'reservoir' ? 0 : n.demand ?? 0));
+  // behind closed valves and stopped pumps no water arrives: a demand there cannot be served, and no head can be found that would
+  const cutOff: number[] = [];
+  if (closed.some(Boolean)) {
+    const up = Int32Array.from({ length: N }, (_, i) => i), top = (a: number) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; }; links.forEach((l, k) => { if (!closed[k]) up[top(l.i)] = top(l.j); });
+    const live = new Set<number>(); fixed.forEach((f, i) => { if (f) live.add(top(i)); });
+    for (let i = 0; i < N; i++) if (!live.has(top(i))) { if (demand[i] || net.nodes[i].emitter) cutOff.push(i); }
+    if (cutOff.length) { const q = cutOff.reduce((s, i) => s + demand[i], 0); warnings.push(`${cutOff.length === 1 ? `Node ${net.nodes[cutOff[0]].id} is` : `${cutOff.length} nodes (${cutOff.slice(0, 3).map((i) => net.nodes[i].id).join(', ')}${cutOff.length > 3 ? '…' : ''}) are`} shut off from every source by closed pipes, valves or stopped pumps${q > 0 ? `: ${(q * 1000).toFixed(1)} L/s of demand there ${cutOff.length === 1 ? 'is' : 'are'} not served` : ''}.`); for (const i of cutOff) demand[i] = 0; }
+  }
+  const cut = new Set(cutOff);
   const curves = net.pumps.map((p) => pumpCurve(p));
   // emitters and pressure-driven demands: flows from a node to a virtual source at the node elevation, with a head
   // loss that grows with the flow (EPANET 2.2's treatment)
   const st = net.settings;
   const gEm = Math.max(st.emitterExp ?? 0.5, 0.05);
   // an outlet that runs before the event and closes in it is an orifice here
-  const emC = net.nodes.map((n) => (n.kind === 'reservoir' ? 0 : Math.max(n.emitter ?? 0, 0) + (n.outlet?.closes && !(n.outlet.initialAir! > 0) ? (n.outlet.cd ?? 0.6) * (Math.PI / 4) * n.outlet.diameter ** 2 * Math.sqrt(2 * G) : 0)));
+  const emC = net.nodes.map((n, k0) => (n.kind === 'reservoir' || cut.has(k0) ? 0 : Math.max(n.emitter ?? 0, 0) + (n.outlet?.closes && !(n.outlet.initialAir! > 0) ? (n.outlet.cd ?? 0.6) * (Math.PI / 4) * n.outlet.diameter ** 2 * Math.sqrt(2 * G) : 0)));
   const qEm = emC.map((c, i) => (c > 0 ? c * Math.sqrt(Math.max((init?.heads.get(net.nodes[i].id) ?? maxFixed) - net.nodes[i].elev, 1)) : 0));
   const pda = st.demandModel === 'PDA';
   const pMin = st.pdaMin ?? 0, pReq = Math.max(st.pdaReq ?? 0.1, pMin + 0.01), pExp = Math.max(st.pdaExp ?? 0.5, 0.05);
@@ -413,9 +422,9 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     if (closed[k]) Q[k] = 0;
     if (l.kind === 'pump' && net.pumps[l.ref].on && closed[k]) warnings.push(`Pump ${l.id} cannot deliver against the system head (shut-off head too low).`);
   });
-  net.nodes.forEach((n, i) => {
-    if (n.kind !== 'reservoir' && H[i] - n.elev < 0) warnings.push(`Node ${n.id} has negative steady pressure (${(H[i] - n.elev).toFixed(1)} m).`);
-  });
+  const under = net.nodes.map((n, i) => ({ id: n.id, p: H[i] - n.elev, r: n.kind === 'reservoir' })).filter((x) => !x.r && x.p < 0).sort((a, b) => a.p - b.p);
+  for (const x of under.length > 6 ? under.slice(0, 3) : under) warnings.push(`Node ${x.id} has negative steady pressure (${x.p.toFixed(1)} m).`);
+  if (under.length > 6) warnings.push(`${under.length - 3} more nodes have negative steady pressure; the three lowest are named.`);
   return {
     heads: new Map(net.nodes.map((n, i) => [n.id, H[i]])),
     flows: new Map(links.map((l, k) => [l.id, Q[k]])),
@@ -423,7 +432,7 @@ function solveFixed(net: Network, areas: Map<string, number>, withControl = fals
     converged,
     warnings,
     openings: new Map(areas),
-    ...(emC.some((c) => c > 0) || pda ? { outflow: new Map(net.nodes.flatMap((n, i) => (emC[i] > 0 || pdaNode[i] ? [[n.id, outOf(i)] as [string, number]] : []))) } : {}),
+    ...(emC.some((c) => c > 0) || pda || cutOff.length ? { outflow: new Map(net.nodes.flatMap((n, i) => (emC[i] > 0 || pdaNode[i] || cut.has(i) ? [[n.id, outOf(i)] as [string, number]] : []))) } : {}),
     ...(emC.some((c) => c > 0) ? { emitterFlow: new Map(net.nodes.flatMap((n, i) => (emC[i] > 0 ? [[n.id, qEm[i]] as [string, number]] : []))) } : {}),
     ...(withControl ? { controlStatus: new Map(links.flatMap((l, k) => (cst[k] ? [[l.id, cst[k]!] as [string, CtlStatus]] : []))) } : {}),
   };

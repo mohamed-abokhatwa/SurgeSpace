@@ -79,7 +79,7 @@ export function ProtectView({ net, onLimit, onMargin, study, stale, running, rou
         {cur ? <>
           {drains.map((d) => <p className="pv-note" key={d.high.where}>{drainText(d)}</p>)}
           <div className="pv-title"><div><h3>{cur.name}</h3><p>{cur.description}</p></div>
-            <div className="pv-act"><button className="btn primary" disabled={running || stale} onClick={() => onApply(cur)}>{tr('Use this design')}</button><button className="btn" disabled={running || stale} onClick={() => onCase(cur)} title={tr('Keeps the present model and adds this design as a new case')}>{tr('Add as a case')}</button></div></div>
+            <div className="pv-act"><button className="btn primary" disabled={running || stale} onClick={() => onApply(cur)}>{tr('Use this design')}</button><button className="btn" disabled={running || stale} onClick={() => onCase(cur)} title={tr('Keeps the present model and adds this design as a new scenario')}>{tr('Add as a scenario')}</button></div></div>
           <BeforeAfter net={study.net} after={cur.net} before={study.base} results={cur.results} route={route} />
           <div className="pv-tables">
             <table className="grid"><thead><tr><th>{tr('What it needs')}</th><th>{tr('Size')}</th><th className="num">{tr('Cost')}</th></tr></thead><tbody>

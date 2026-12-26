@@ -17,7 +17,7 @@ follows the order of a typical study.
 | Splitter | Drag the bar between the drawing and the charts to share the height; double-click to reset. The three buttons at the right of the tabs show the drawing only, both, or the charts only |
 | Playback bar | Along the bottom once there are results: play, the time, the rise and drop of the whole system over time (click anywhere to go there), the highest rise and the deepest drop with their times, and the speed (Auto plays the active part of the run in about 20 s) |
 | Right pane | **Properties** of the selected elements (with nothing selected: in Build the **key data** of the study, each value marked entered or assumed; after a run, **what happened** and what to do next), **Copilot** (AI) |
-| Results dock | The tabs of the stage: Build (long section, data sheets), Operate (cases to run, fill and drain, daily operation, live data), Run & Results (long section, pressure map, time histories, checks, pipe forces, tables), Protect (compare options, what if, uncertainty, checks), Report. Each stage opens on the tab last used there; the run log opens from the status bar |
+| Results dock | The tabs of the stage: Build (long section, data sheets), Operate (scenarios, surge events, fill and drain, daily operation, live data), Run & Results (long section, pressure map, time histories, checks, pipe forces, tables), Protect (compare options, what if, uncertainty, checks), Report. Each stage opens on the tab last used there; the run log opens from the status bar |
 
 Colours: orange marks only the main action (Run) and the active stage; blue is selection; green, amber and red mean
 pass, warning and fail. On the drawing, pressure runs from light to dark blue up to 90 % of the pipe class, amber to
@@ -91,7 +91,7 @@ right as it is" confirms what is left.
      recommendation with its results and robustness, and the detailed report of the governing case as an appendix.
      Print it or save it as PDF, or download the Word edition.
   The result screen shows the recommendation, every case with and without it, the options compared, the
-  assumptions and the checks. **Open the recommended model** opens it with every case in the Cases tab, to run,
+  assumptions and the checks. **Open the recommended model** opens it with every case as a scenario, to run,
   play and check yourself. The Autopilot proposes; the engineer decides. It needs SurgeSpace Pro or the evaluation.
 - **Model from documents (AI):** start page → Build from drawings with AI, or AI → Model from documents. Five
   steps:
@@ -190,8 +190,10 @@ drawing and the other way round.
 
 The **long section** shows the head, or the pressure (switch at its top right). Red along the pipe marks where the
 pressure falls below the limit, purple where it passes the pipe class; the highest and lowest points are labelled.
-Beside it, **Pressure over time** shows one point: the lowest-pressure point at first, then any point you click on
-the section. Click a name in the legend to hide or show that line, drag across a chart to zoom in, double-click to
+Beside it, **Pressure over time** shows one point: the lowest-pressure point at first. Choose another in the list above
+it, pull the blue marker in the section, or press *Pick on the drawing* and click any pipe or node; a ring on the
+drawing shows where the point is. The button with the two ends of the route opens its settings; **Pick route** draws the
+route on the network click by click, also into a branch, and *Finish and save* keeps it under a name. Click a name in the legend to hide or show that line, drag across a chart to zoom in, double-click to
 zoom out. Run on a model with no operation asks what happens in the run (power failure, a valve closing, something
 else, or the steady state only).
 
@@ -238,15 +240,17 @@ the day colours the drawing hour by hour with the tank levels.
    the range. Where the water column separates it also re-runs at half the time step, with quasi-steady friction and
    with ten times less free gas: the peak when a cavity collapses depends on these modelling choices (unsteady
    friction damps the spikes; most series codes use quasi-steady friction and give higher peaks), so quote the range.
-6. **Cases:** keep variants side by side (with/without a vessel, closure times, one or two pumps…). Run all cases
-   compares them in one table; the cases run in parallel on the spare processor cores. A **child case** keeps only
-   its own changes: a correction made later in its parent (a pipe length, a pump curve, the run setup) flows into it
-   unless the child changed that same property. Detach turns it into an independent copy.
+6. **Scenarios:** keep variants side by side (with/without a vessel, closure times, one or two pumps…), under Operate →
+   Scenarios. *Overview* is the tree, with what each scenario changes from the one it builds on. *Alternatives* shows which
+   scenarios work with the same demands, pumps, protection and so on: the same letter is the same data, and a click gives a
+   scenario the data of another. *Active elements* ticks what is in use in which scenario. *Results* compares them after a
+   run, which uses the spare processor cores. A **child** keeps only its own changes: a correction made later in its parent
+   flows into it unless the child changed that same property. The scenario being edited is chosen in the title bar.
 
 > **Worked examples** on abokhatwa.com, each with a Script console run and the numbers it prints: [which scenario governs](https://abokhatwa.com/surge-scenarios-pump-stations.html), [wave speed](https://abokhatwa.com/wave-speed-surge-analysis.html), [pump trip data](https://abokhatwa.com/pump-trip-data-inertia-specific-speed.html), [time step and convergence](https://abokhatwa.com/surge-model-time-step-convergence.html), [sizing a vessel](https://abokhatwa.com/surge-vessel.html), [air valves](https://abokhatwa.com/air-admission-networks.html), [choosing protection](https://abokhatwa.com/choosing-surge-protection.html), [sensitivity and uncertainty](https://abokhatwa.com/surge-sensitivity-uncertainty.html), [pressure limits](https://abokhatwa.com/surge-envelope-pipe-pressure-limits.html). The whole reading order is the [surge analysis course](https://abokhatwa.com/surge-course.html).
 
-### Cases, checks and protection
-- **Operate → Cases to run:** the cases a surge study normally covers for your system. Run them all to get one table of
+### Surge events, checks and protection
+- **Operate → Surge events:** the cases a surge study normally covers for your system. Run them all to get one table of
   lowest and highest pressure, cavities and the result; *Open* sets one in the model.
 - **Checks:** what fails comes first, with **why** it happened (from the figures of the run), **Show me** (the place and
   the moment) and the usual cure.
@@ -271,7 +275,7 @@ the day colours the drawing hour by hour with the tank levels.
   and the lowest and highest pressures are drawn against it, if you like for three values of a second input. The panel
   says from where every check passes; click a point to use its value.
 - **Time histories:** pressures, flows, speeds and forces stacked over one time axis. *Keep this run to compare* draws
-  the next run beside this one; cases of the project can be added too.
+  the next run beside this one; scenarios of the project can be added too.
 - **Pressure map:** distance across, time up, colour for the change of pressure: every wave is a slanted band.
 - **Pipe forces:** the axial force on each straight section over time and its frequency content; export the histories
   for a stress program.
@@ -309,13 +313,14 @@ Results dock → Live data.
 > **Worked examples:** [surge and SCADA](https://abokhatwa.com/transient-analysis-scada.html) (what a historian records of a pump trip, and the vessel air alarm) and [field validation of a surge model](https://abokhatwa.com/surge-model-field-validation.html).
 
 ### Drawings and maps under the model
-The **Maps** tab of the left panel takes DWG, DXF, shapefiles (with .dbf and .prj, or a zip), GeoJSON, Google Earth files (KML, KMZ), pictures and PDF sheets. Each can be shown or hidden, layer by layer, in one colour or in its own. A drawing lies where its coordinates say; one that lies elsewhere is put over the model and can be lined up with two points. Drawings belong to the project, not to a case, and change no result.
+The **Maps** tab of the left panel takes DWG, DXF, shapefiles (with .dbf and .prj, or a zip), GeoJSON, Google Earth files (KML, KMZ), pictures and PDF sheets. Each can be shown or hidden, layer by layer, in one colour or in its own. A drawing lies where its coordinates say; one that lies elsewhere is put over the model and can be lined up with two points. Drawings belong to the project, not to a scenario, and change no result.
 
-### Several cases
-- A case can leave elements and devices out of use: they stay on the drawing, faint, and nothing is calculated with them (right-click, or *In use* at the top of Properties).
-- *Combine cases* makes a case from parts of others (the demands of one, the protection of another). A shared part follows its source until it is edited.
-- A model database with several scenarios can be opened with all of them as cases.
-- *Profiles* above the long section keeps several routes; ticked ones are shown side by side or on one chart, and printed in the report.
+### Several scenarios
+- A scenario can leave elements and devices out of use: they stay on the drawing, faint, and nothing is calculated with them (*Active elements*, right-click, or *In use* at the top of Properties).
+- *Combine* makes a scenario from parts of others (the demands of one, the protection of another). A shared part follows its source until it is edited.
+- A model database is opened with all its scenarios.
+- Parts that no source reaches in a scenario are left out of the calculation, and the checks name them.
+- The route button above the long section keeps several routes; ticked ones are shown side by side or on one chart, and printed in the report.
 
 ## 7. Reports and exchange
 

@@ -1,3 +1,4 @@
+import { runNet } from '../engine/active';
 import type { Network } from '../engine/types';
 
 export const fmt = (v: number, d = 1) => (Number.isFinite(v) ? (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
@@ -124,7 +125,8 @@ export function branchRoutes(net: Network, most = 8): string[][] {
 }
 
 /** Default profile route: from the source feeding the first pump (or the first reservoir) to the farthest node by length. */
-export function defaultRoute(net: Network): [string, string] {
+export function defaultRoute(whole: Network): [string, string] {
+  const net = runNet(whole);
   const src = net.nodes.find((n) => n.kind === 'reservoir');
   const pumpSuction = net.pumps[0]?.from;
   const start = pumpSuction ? net.nodes.find((n) => n.kind === 'reservoir' && net.pipes.some((p) => (p.from === n.id && p.to === pumpSuction) || (p.to === n.id && p.from === pumpSuction)))?.id ?? src?.id : src?.id;
@@ -146,3 +148,16 @@ export function download(name: string, text: string, type = 'text/plain') {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+export type RouteHit = { node?: string; link?: { type: 'pipe' | 'pump' | 'valve'; id: string } };
+/** The route made longer by what was clicked: a node, or a pipe with both its ends. Null when nothing joins them. */
+export function extendRoute(net: Network, path: string[], hit: RouteHit): string[] | null {
+  const last = path[path.length - 1], way = (a: string, b: string) => (a === b ? 0 : findPath(net, a, b)?.reduce((s, h) => s + h.length, 0) ?? Infinity);
+  if (hit.node) { if (hit.node === last) return path; if (!last) return [hit.node]; return Number.isFinite(way(last, hit.node)) ? [...path, hit.node] : null; }
+  if (!hit.link) return path; const l = [...net.pipes, ...net.pumps, ...net.valves].find((x) => x.id === hit.link!.id); if (!l) return path;
+  if (!last) return [l.from, l.to]; if (path.length > 1 && ((path[path.length - 2] === l.from && last === l.to) || (path[path.length - 2] === l.to && last === l.from))) return path; const a = way(last, l.from), b = way(last, l.to); if (!Number.isFinite(Math.min(a, b))) return null;
+  const [near, far] = a <= b ? [l.from, l.to] : [l.to, l.from]; return near === last ? [...path, far] : [...path, near, far];
+}
+
+/** Where on the route a node stands, as a point of a pipe. */
+export function pointAtNode(net: Network, id: string, prefer?: Set<string>): { pipe: string; s: number } | null { const ps = net.pipes.filter((p) => (p.from === id || p.to === id) && !p.closed), p = ps.find((x) => prefer?.has(x.id)) ?? ps[0]; return p ? { pipe: p.id, s: p.from === id ? 0 : p.length } : null; }

@@ -298,7 +298,7 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
         </div>
         <div className="ap-verdict-act">
           <button className="btn primary big" onClick={open}><Ic name="open" /> {tr('Open the recommended model')}</button>
-          <span className="small muted">{tr('With every case in the Cases tab, to run, play and check yourself.')}</span>
+          <span className="small muted">{tr('With every case as a scenario, to run, play and check yourself.')}</span>
         </div>
       </div>
 
@@ -341,7 +341,7 @@ function JudgeView({ S, rates, setRates, rerank, running, open }: { S: Autopilot
           <ul className="ap-assume">{studyQuality(st).map((q) => <li key={q.what}><span className={q.ok ? 'pass' : 'fail'}>{q.ok ? '✓' : '✗'}</span> {tr(q.what)} <span className="small muted">{q.detail}</span></li>)}</ul>
         </div>
       </section>
-      <p className="small muted ap-disclaimer">{tr('The Autopilot proposes; the engineer decides. Check the assumptions, open the model and review the cases before the design is issued.')}</p>
+      <p className="small muted ap-disclaimer">{tr('The Autopilot proposes; the engineer decides. Check the assumptions, open the model and review the scenarios before the design is issued.')}</p>
     </div>
   );
 }

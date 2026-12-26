@@ -54,6 +54,7 @@ const ACTIONS = {
   setup: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
   catalogue: <><path d="M4 4h6a2 2 0 012 2v14a2 2 0 00-2-2H4z" /><path d="M20 4h-6a2 2 0 00-2 2v14a2 2 0 012-2h6z" /></>,
   wave: <><path d="M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0 2 3 2 3" /></>,
+  target: <><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></>,
   profile: <><path d="M3 18l5-7 4 3 4-6 5 4" /><path d="M3 21h18" /></>,
   graph: <><path d="M3 3v18h18" /><path d="M6 15l4-5 3 3 6-7" /></>,
   ops: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6" /></>,

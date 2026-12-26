@@ -1,6 +1,6 @@
 // Model editing operations used by the drawing canvas, the explorer and the menus. All are pure: they take a
 // network and return a new one, so undo / redo is a stack of snapshots.
-import { defaultTank } from '../engine/tanks';
+import { defaultTank, tankBase } from '../engine/tanks';
 import { allEvents, type Network, type NetNode, type Pipe, type Pump, type Valve, type TransientEvent } from '../engine/types';
 import { deviceDefaults, type ElementKind } from './elements';
 
@@ -22,13 +22,20 @@ export interface ElementDefaults {
 export const DEFAULTS: ElementDefaults = { pipeDiameter: 0.3, pipeRoughness: 0.1, wavespeed: 1000, pressureClass: 100, autoLength: true, elevation: 0 };
 
 const allIds = (net: Network) => new Set([...net.nodes.map((n) => n.id), ...net.pipes.map((p) => p.id), ...net.pumps.map((p) => p.id), ...net.valves.map((v) => v.id)]);
-/** First free id like J-12 (numbers continue after the highest one in use). */
+const flat = (id: string) => id.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').replace(/(\D)0+(?=\d)/g, '$1');
+/** The names a kind of element already has in this model, when most of them follow one pattern: PU1, PU2 → "PU". */
+function ownPrefix(ids: string[]): string | null {
+  const by = new Map<string, number>(); for (const id of ids) { const m = /^(\p{L}[\p{L}\p{N} _.-]*?)(\d{1,5})$/u.exec(id); if (m) by.set(m[1], (by.get(m[1]) ?? 0) + 1); }
+  const top = [...by].sort((a, b) => b[1] - a[1])[0]; return top && top[1] * 2 > ids.length ? top[0] : null;
+}
+/** First free name for a new element: numbered like its kind in this model (after PU1 comes PU2), else with the usual letters. A name that differs from another only by a dash, a space or a capital (PU1, PU-1) is not given. */
 export function uniqueId(net: Network, prefix: string): string {
+  const list = prefix === 'P-' ? net.pipes : prefix === 'PU-' ? net.pumps.filter((p) => !p.submersible) : prefix === 'SP-' ? net.pumps.filter((p) => p.submersible) : prefix === 'V-' ? net.valves.filter((v) => !v.check && !v.control && !v.orifice && !v.turbine) : prefix === 'NRV-' ? net.valves.filter((v) => v.check) : null;
+  const own = list ? ownPrefix(list.map((x) => x.id)) : null, ids = new Set([...allIds(net)].map(flat)), p = own ?? prefix;
   // the first free number, so the number of a deleted or converted element is used again
-  const ids = allIds(net);
   let k = 1;
-  while (ids.has(`${prefix}${k}`)) k++;
-  return `${prefix}${k}`;
+  while (ids.has(flat(`${p}${k}`))) k++;
+  return `${p}${k}`;
 }
 
 /** Polyline of a pipe on the drawing (from node, bends, to node). */
@@ -387,4 +394,32 @@ export function joinTank(net: Network, tankId: string): { net: Network; at: stri
 export function setUse(net: Network, refs: ElRef[], on: boolean): Network {
   const has = new Set(refs.map((r) => `${r.type}:${r.id}`)), f = <T extends { id: string; off?: boolean }>(l: T[], type: ElRef['type']) => (l.some((x) => has.has(`${type}:${x.id}`) && !!x.off === on) ? l.map((x) => { if (!has.has(`${type}:${x.id}`)) return x; const y = { ...x }; if (on) delete y.off; else y.off = true; return y; }) : l);
   return { ...net, nodes: f(net.nodes, 'node'), pipes: f(net.pipes, 'pipe'), pumps: f(net.pumps, 'pump'), valves: f(net.valves, 'valve') };
+}
+
+/** What feeds a pump from its suction side, when that is one pipe from a well or tank and nothing else. */
+const suctionOf = (net: Network, p: Pump) => {
+  const at = net.nodes.find((n) => n.id === p.from); if (!at || at.kind === 'reservoir') return null; const twins = net.pumps.filter((q) => q.from === p.from && q.to === p.to).map((q) => q.id);
+  const pipes = net.pipes.filter((q) => q.from === at.id || q.to === at.id), other = [...net.pumps.filter((q) => !twins.includes(q.id)), ...net.valves].some((q) => q.from === at.id || q.to === at.id); if (pipes.length !== 1 || other || at.demand || at.vessel || at.airValve || at.tank || at.relief || at.sav || at.outlet) return null;
+  const well = net.nodes.find((n) => n.id === (pipes[0].from === at.id ? pipes[0].to : pipes[0].from)); return well?.kind === 'reservoir' ? { at, pipe: pipes[0], well } : null;
+};
+/** Turn a pump, with those beside it, into submersible pumps. The pump goes down into the well at the far end of its suction pipe, and that pipe becomes the riser
+ *  above it, so nothing is left loose. A pump that stands alone gets a well. Null when the pump draws from a line: then the well has to be chosen (`well`). */
+export function toSubmersible(net: Network, id: string, well?: string): Network | null {
+  const p = net.pumps.find((x) => x.id === id); if (!p) return null; const twins = new Set(net.pumps.filter((q) => q.from === p.from && q.to === p.to).map((q) => q.id)), at = net.nodes.find((n) => n.id === p.from), put = (n: Network, x: Partial<Pump>): Network => ({ ...n, pumps: n.pumps.map((q) => (twins.has(q.id) ? { ...q, ...x, submersible: true } : q)) });
+  if (!at) return null; if (at.kind === 'reservoir') return put(net, {}); const s = suctionOf(net, p);
+  if (s) {
+    const top = net.nodes.find((n) => n.id === p.to)!, gap = Math.max(Math.hypot(top.x - s.well.x, top.y - s.well.y), 1e-6), low: NetNode = { ...s.at, x: s.well.x + ((top.x - s.well.x) / gap) * gap * 0.3, y: s.well.y + ((top.y - s.well.y) / gap) * gap * 0.3 + gap * 0.12, elev: Math.round((tankBase(s.well) + 0.5) * 100) / 100 };
+    const n = put(net, { from: s.well.id, to: low.id }); return { ...n, nodes: n.nodes.map((q) => (q.id === low.id ? low : q)), pipes: n.pipes.map((q) => (q.id === s.pipe.id ? { ...q, from: low.id, to: p.to, vertices: undefined, profile: undefined, checkValve: undefined } : q)) };
+  }
+  if (well && net.nodes.some((n) => n.id === well && n.kind === 'reservoir')) { const n = put(net, { from: well }), loose = ![...n.pipes, ...n.pumps, ...n.valves].some((l) => l.from === at.id || l.to === at.id) && !at.demand; return loose ? { ...n, nodes: n.nodes.filter((q) => q.id !== at.id) } : n; }
+  if (![...net.pipes, ...net.valves].some((l) => l.from === at.id || l.to === at.id) && !at.demand) { const bottom = at.elev - 8; return put({ ...net, nodes: net.nodes.map((n) => (n.id === at.id ? { id: n.id, kind: 'reservoir' as const, x: n.x, y: n.y, elev: bottom, head: bottom + 3, storage: { initLevel: 3, minLevel: 0, maxLevel: 7.5, diameter: 3, overflow: true }, guess: ['head', 'elev'] } : n)) }, {}); }
+  return null;
+}
+/** The way back: a dry pump beside its well, with a suction pipe. */
+export function toDryPump(net: Network, id: string): Network {
+  const p = net.pumps.find((x) => x.id === id); if (!p) return net; const twins = new Set(net.pumps.filter((q) => q.from === p.from && q.to === p.to).map((q) => q.id)), well = net.nodes.find((n) => n.id === p.from), low = net.nodes.find((n) => n.id === p.to), put = (n: Network, x: Partial<Pump>): Network => ({ ...n, pumps: n.pumps.map((q) => (twins.has(q.id) ? { ...q, ...x, submersible: undefined } : q)) });
+  if (well?.kind !== 'reservoir' || !low) return put(net, {}); const riser = net.pipes.filter((q) => q.from === low.id || q.to === low.id), alone = riser.length === 1 && low.kind === 'junction' && !low.demand && !low.vessel && !low.airValve && !net.valves.some((v) => v.from === low.id || v.to === low.id);
+  if (alone) { const topId = riser[0].from === low.id ? riser[0].to : riser[0].from, top = net.nodes.find((n) => n.id === topId); if (top && top.kind !== 'reservoir') { const n = put(net, { from: low.id, to: topId }); return { ...n, nodes: n.nodes.map((q) => (q.id === low.id ? { ...q, x: well.x + (top.x - well.x) * 0.45, y: well.y + (top.y - well.y) * 0.45, elev: Math.round(Math.min(top.elev, (well.head ?? well.elev) - 0.5) * 100) / 100 } : q)), pipes: n.pipes.map((q) => (q.id === riser[0].id ? { ...q, from: well.id, to: low.id, vertices: undefined, profile: undefined } : q)) }; } }
+  const inId = uniqueId(net, 'J-'), withNode: Network = { ...net, nodes: [...net.nodes, { id: inId, kind: 'junction', x: (well.x + low.x) / 2, y: (well.y + low.y) / 2, elev: Math.round(((well.head ?? well.elev) - 0.5) * 100) / 100, demand: 0 }] }, like = riser[0], pipeId = uniqueId(withNode, 'P-');
+  return put({ ...withNode, pipes: [...withNode.pipes, { id: pipeId, from: well.id, to: inId, length: 10, diameter: like?.diameter ?? 0.3, roughness: like?.roughness ?? 0.1, wavespeed: like?.wavespeed ?? 1000, pressureClass: like?.pressureClass ?? 100, guess: ['length', 'diameter'] }] }, { from: inId });
 }

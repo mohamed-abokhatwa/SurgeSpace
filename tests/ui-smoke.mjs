@@ -125,6 +125,8 @@ try {
   t('stages in Arabic', (await p.locator('.stagebar').textContent()).includes('البناء'));
   await p.locator('.stage').nth(1).click(); await p.waitForTimeout(200);
   await p.locator('.dtab').first().click(); await p.waitForTimeout(300);
+  t('the scenario manager in Arabic', (await p.locator('.sm').textContent()).includes('السيناريوهات') || (await p.locator('.sm-empty').textContent()).includes('سيناريو'));
+  await p.locator('.dtab').nth(1).click(); await p.waitForTimeout(300);
   const arPanel = await p.evaluate(() => document.body.innerText.includes('الحالات المطلوبة لهذا النظام'));
   t('panel contents are in Arabic', arPanel);
   await p.locator('.menu-btn').nth(2).click();

@@ -8,6 +8,7 @@ import type { PipeEnvelope, TransientResult } from '../engine/transient';
 import { HB, HV, area, type Network, type NetNode } from '../engine/types';
 import { placedBox } from '../app/backdrop';
 import { BackPicture } from './backdropDraw';
+import { pumpRatedQ } from '../engine/hydraulics';
 import { pressureColor } from './util';
 import { EL, deviceDefaults, nodeDevices, valveKind, type ElementKind } from '../app/elements';
 import { addLink, addNode, addPipe, insertOnPipe, moveNodes, nearestFraction, nodeToSource, pipePath, placeLinkStandalone, placeSubmersible, replaceNodeWithLink, splitPipe, type ElRef, type ElementDefaults } from '../app/edit';
@@ -115,7 +116,7 @@ type Preview = { kind: 'node'; ids: string[]; dx: number; dy: number } | { kind:
 
 export function Canvas({
   net: netIn, ghosts, result, envelopes, framePos, mode, selected, onSelect, route, flowDashes, playing, sScale = 1,
-  tool, onEdit, view: vo, defaults, onCursor, fitKey, onContext, onToolEnd, colorFn, bottomInset = 0, probe, onProbe, tankFill, aim, look,
+  tool, onEdit, view: vo, defaults, onCursor, fitKey, onContext, onToolEnd, colorFn, bottomInset = 0, probe, onProbe, tankFill, aim, look, mark, picking, onTouch,
 }: {
   net: Network;
   /** The whole model, when some of it is out of use in this case: the rest is drawn faint and can still be picked. */
@@ -149,7 +150,13 @@ export function Canvas({
   /** Daily operation: storage tank fill (0–1) at the time shown. */
   tankFill?: (nodeId: string) => number | null;
   /** The next click is a point asked for by a panel, not a selection. */
-  aim?: { label: string; onPoint: (p: { x: number; y: number }, node?: string) => void } | null;
+  aim?: { label: string; onPoint: (p: { x: number; y: number }, node?: string, link?: { type: 'pipe' | 'pump' | 'valve'; id: string; u: number }) => void } | null;
+  /** The point whose pressure is drawn over time. */
+  mark?: { pipe: string; s: number } | null;
+  /** The nodes clicked so far while a route is picked. */
+  picking?: string[] | null;
+  /** A pipe or node was clicked, and where. */
+  onTouch?: (ref: ElRef, u?: number) => void;
   /** Bring this part of the map into view (a new `key` each time). */
   look?: { box: { x0: number; y0: number; x1: number; y1: number }; key: number };
 }) {
@@ -263,13 +270,20 @@ export function Canvas({
     net.pumps.forEach((p) => g.set(`${p.from}>${p.to}`, [...(g.get(`${p.from}>${p.to}`) ?? []), p.id]));
     return [...g.entries()].map(([k, ids]) => ({ from: k.split('>')[0], to: k.split('>')[1], ids }));
   }, [net.pumps]);
+  /** Where the pumps of a group stand on the screen: pumps in parallel each at its own place, one above the other, up to four. */
+  const pumpSpots = (g: { from: string; to: string; ids: string[] }, r: number) => {
+    const { s, ox, oy } = view.current, a = geo.pos.get(g.from), b = geo.pos.get(g.to); if (!a || !b) return null; const ax = (a.x - ox) * s, ay = (a.y - oy) * s, bx = (b.x - ox) * s, by = (b.y - oy) * s, mx = (ax + bx) / 2, my = (ay + by) / 2, ang = Math.atan2(by - ay, bx - ax), k = g.ids.length, apart = r * 3.1;
+    if (k < 2 || k > 4) return { ax, ay, bx, by, ang, at: [{ x: mx, y: my, ids: g.ids }] }; return { ax, ay, bx, by, ang, at: g.ids.map((id, i) => { const o = (i - (k - 1) / 2) * apart; return { x: mx - Math.sin(ang) * o, y: my + Math.cos(ang) * o, ids: [id] }; }) };
+  };
+  const hangStep = (k: number) => Math.min(0.7, 1.5 / Math.max(1, k)); // pumps side by side in one well, as a share of its half width
+  const pumpR = () => { const s = view.current.s, bw = Math.max(2, Math.min(5.4, (geo.typical * s) / 36)); return Math.max(9.5, Math.min(14, bw * 3.6)); };
   const selSet = useMemo(() => new Set(selected.map((r) => `${r.type}:${r.id}`)), [selected]);
 
   const anim = useRef({ phase: new Map<string, number>(), rotor: new Map<string, number>(), last: performance.now(), reveal: 0, needMore: false });
   // results sweep in across the drawing when a run finishes
   useEffect(() => { if (result) anim.current.reveal = performance.now(); }, [result]);
-  const props = useRef({ framePos, mode, route, flowDashes, playing, drawing, tool, vo, selSet, probe });
-  props.current = { framePos, mode, route, flowDashes, playing, drawing, tool, vo, selSet, probe };
+  const props = useRef({ framePos, mode, route, flowDashes, playing, drawing, tool, vo, selSet, probe, mark, picking });
+  props.current = { framePos, mode, route, flowDashes, playing, drawing, tool, vo, selSet, probe, mark, picking };
 
   const toWorld = (sx: number, sy: number) => ({ x: view.current.ox + sx / view.current.s, y: -(view.current.oy + sy / view.current.s) });
   const snapW = (q: { x: number; y: number }) => {
@@ -393,9 +407,10 @@ export function Canvas({
 
     // route highlight
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    if (!fresh) for (const p of geo.pipes) {
+    const lead = props.current.picking;
+    if (!fresh || lead) for (const p of geo.pipes) {
       if (!rt.has(p.id)) continue;
-      ctx.strokeStyle = theme.sel; ctx.globalAlpha = 0.13; ctx.lineWidth = baseW * p.w + 8;
+      ctx.strokeStyle = theme.sel; ctx.globalAlpha = lead ? 0.4 : 0.13; ctx.lineWidth = baseW * p.w + (lead ? 13 : 8);
       ctx.beginPath(); full(ctx, SP.get(p.id)!); ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -528,6 +543,11 @@ export function Canvas({
         }
       }
     }
+    // the point whose pressure is drawn over time
+    const mk = props.current.mark, mg = mk ? geo.pipes.find((q) => q.id === mk.pipe) : undefined;
+    if (mk && mg && result) { const [x, y] = at(mg, SP.get(mg.id)!, Math.max(0, Math.min(1, mk.s / Math.max(mg.L, 1e-6)))); ctx.beginPath(); ctx.arc(x, y, 7.5, 0, Math.PI * 2); ctx.fillStyle = theme.panel; ctx.fill(); ctx.strokeStyle = theme.sel; ctx.lineWidth = 2.6; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.fill(); }
+    // the clicks of a route that is being picked
+    for (const [i, id] of (props.current.picking ?? []).entries()) { const q = geo.pos.get(id); if (!q) continue; ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), 8.5, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.fill(); ctx.strokeStyle = theme.panel; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.font = '700 10px Inter, system-ui'; ctx.textAlign = 'center'; ctx.fillText(String(i + 1), X(q.x), Y(q.y) + 3.6); ctx.textAlign = 'left'; }
     // probe from the profile or graphs: a pulsing marker at the point
     const pr = props.current.probe;
     if (pr) {
@@ -568,9 +588,18 @@ export function Canvas({
       const rot = (anim.current.rotor.get(g.ids[0]) ?? 0) + (live ? alpha * 9 * dtReal : 0);
       anim.current.rotor.set(g.ids[0], rot);
       const isS = g.ids.some((id) => sel('pump', id)), pu = pumpById.get(g.ids[0]);
+      if (pu && !pu.submersible && fresh && g.ids.length > 1 && g.ids.length < 5) {
+        // pumps in parallel: a header on each side, and every pump with its own name
+        const rp = pumpR(), sp = pumpSpots(g, rp)!, c = Math.cos(ang), q = Math.sin(ang), half = Math.min(rp * 2.6, Math.hypot(sp.bx - sp.ax, sp.by - sp.ay) * 0.42); ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = Math.max(2, baseW * 0.8); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const e of sp.at) { const one = e.ids[0], P = pumpById.get(one)!, res = result?.pumps[one], al = res ? res.speed[f0] + (res.speed[f1] - res.speed[f0]) * wf : 1, turn = (anim.current.rotor.get(one) ?? 0) + (live && one !== g.ids[0] ? al * 9 * dtReal : 0), S = sel('pump', one); if (one !== g.ids[0]) anim.current.rotor.set(one, turn);
+          ctx.beginPath(); ctx.moveTo(sp.ax, sp.ay); ctx.lineTo(mx - c * half, my - q * half); ctx.lineTo(e.x - c * half, e.y - q * half); ctx.lineTo(e.x + c * half, e.y + q * half); ctx.lineTo(mx + c * half, my + q * half); ctx.lineTo(sp.bx, sp.by); ctx.stroke();
+          if (S) { ctx.beginPath(); ctx.arc(e.x, e.y, rp * 1.6, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1; }
+          ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(ang); ctx.lineWidth = 1.5; drawPump(ctx, P, rp, turn, al, S ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); boxes.push([e.x - rp * 1.35, e.y - rp * 1.3, e.x + rp * (P.checkValve ? 2.1 : 1.6), e.y + rp * 1.3]); }
+        ctx.lineCap = 'butt'; continue;
+      }
       if (pu && (pu.submersible || fresh)) {
         ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = Math.max(2, baseW * 0.9); ctx.lineCap = 'round';
-        if (pu.submersible) { hung.push({ x: X(a.x), y: Y(a.y), tx: X(b.x), ty: Y(b.y), alpha: live ? alpha : 1, isS, n: g.ids.length }); continue; }
+        if (pu.submersible) { for (const one of g.ids.length < 5 ? g.ids : [g.ids[0]]) { const res = result?.pumps[one], al = res ? res.speed[f0] + (res.speed[f1] - res.speed[f0]) * wf : 1; hung.push({ x: X(a.x), y: Y(a.y), tx: X(b.x), ty: Y(b.y), alpha: live ? al : 1, isS: g.ids.length < 5 ? sel('pump', one) : isS, n: g.ids.length < 5 ? 1 : g.ids.length }); } continue; }
         ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke(); ctx.lineCap = 'butt'; const rp = Math.max(9.5, Math.min(14, baseW * 3.6));
         if (isS) { ctx.beginPath(); ctx.arc(mx, my, rp * 1.75, 0, Math.PI * 2); ctx.fillStyle = theme.sel; ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1; }
         ctx.save(); ctx.translate(mx, my); ctx.rotate(ang); ctx.lineWidth = 1.5; drawPump(ctx, pu, rp, rot, alpha, isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); boxes.push([mx - rp * 1.35, my - rp * 1.3, mx + rp * (pu.checkValve ? 2.1 : 1.6), my + rp * 1.3]);
@@ -685,7 +714,7 @@ export function Canvas({
         const well = here.length > 0, r = well ? Math.max(18, r0 * 1.7) : Math.max(11, r0 * 1.15), su = n.storage, zb = tankBase(n), span = su ? Math.max(su.maxLevel, 1e-6) : 0, h1 = live && result.nodeHead[n.id] ? result.nodeHead[n.id][f0] : n.head ?? n.elev, st1 = n.storage ? tankFill?.(n.id) ?? null : null;
         const share = st1 ?? (su ? (h1 - zb) / span : 0.62), k = isS ? { ...ink, ink: theme.sel } : ink;
         ctx.save(); ctx.translate(x, y); ctx.lineWidth = 1.6; const lap = n.headSchedule ? Math.sin(now / 500) * 2 : live ? Math.sin(now / 600) * 0.8 : 0; if (n.storage || well) drawTank(ctx, r, share, k, lap); else drawReservoir(ctx, r, k, lap);
-        for (const [i, q] of here.entries()) { const dx = (i - (here.length - 1) / 2) * r * 0.7; ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(dx, r * 0.1); ctx.lineTo(dx, -r * 1.05); ctx.lineTo(q.tx - x, -r * 1.05); ctx.lineTo(q.tx - x, q.ty - y); ctx.stroke(); ctx.lineWidth = 1.3; ctx.save(); ctx.translate(dx, r * 0.6); drawSubmersible(ctx, r * 0.95, q.alpha, q.isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); if (q.n > 1) { ctx.fillStyle = theme.muted; ctx.font = '700 9.5px Inter, system-ui'; ctx.fillText(`×${q.n}`, r + 3, -r * 0.3); } }
+        for (const [i, q] of here.entries()) { const dx = (i - (here.length - 1) / 2) * r * hangStep(here.length); ctx.strokeStyle = theme.dark ? '#7f93ad' : '#5b6b80'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(dx, r * 0.1); ctx.lineTo(dx, -r * 1.05); ctx.lineTo(q.tx - x, -r * 1.05); ctx.lineTo(q.tx - x, q.ty - y); ctx.stroke(); ctx.lineWidth = 1.3; ctx.save(); ctx.translate(dx, r * 0.6); drawSubmersible(ctx, r * 0.95, q.alpha, q.isS ? { ...ink, ink: theme.sel } : ink, live); ctx.restore(); if (q.n > 1) { ctx.fillStyle = theme.muted; ctx.font = '700 9.5px Inter, system-ui'; ctx.fillText(`×${q.n}`, r + 3, -r * 0.3); } }
         ctx.restore(); boxes.push([x - r - 2, y - r * (well ? 1.2 : 0.8), x + r + 2, y + r * 0.8]);
       } else if (n.kind === 'reservoir') {
         const r = r0 * 1.05;
@@ -886,7 +915,7 @@ export function Canvas({
         if (txt) pill(txt, mx + 6, my - 6, sel('pipe', p.id) ? theme.sel : theme.faint, sel('pipe', p.id));
       }
       if (showIds && fresh) {
-        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (!a || !b || !pumpGroups.find((g) => g.ids[0] === pu.id)) continue; if (pu.submersible) tag(nameOf(pu), X(a.x), Y(a.y), Math.max(18, r0 * 1.7), theme.muted); else tag(nameOf(pu), (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.6)) + 3, theme.muted); }
+        for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); const g = pumpGroups.find((x) => x.ids.includes(pu.id)); if (!a || !b || !g) continue; if (!pu.submersible && g.ids.length > 1 && g.ids.length < 5) { const e = pumpSpots(g, pumpR())?.at.find((x) => x.ids[0] === pu.id); if (e) tag(nameOf(pu), e.x, e.y, pumpR() + 3, theme.muted); continue; } if (g.ids[0] !== pu.id) continue; if (pu.submersible) tag(g.ids.length < 5 ? g.ids.map((id) => nameOf(pumpById.get(id)!)).join(', ') : nameOf(pu), X(a.x), Y(a.y), Math.max(18, r0 * 1.7), theme.muted); else tag(nameOf(pu), (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.6)) + 3, theme.muted); }
         for (const v of net.valves) { const a = geo.pos.get(v.from), b = geo.pos.get(v.to); if (a && b) tag(v.id, (X(a.x) + X(b.x)) / 2, (Y(a.y) + Y(b.y)) / 2, Math.max(9, Math.min(14, baseW * 3.4)), theme.muted); }
       } else if (showIds) {
         for (const pu of net.pumps) { const a = geo.pos.get(pu.from), b = geo.pos.get(pu.to); if (a && b && pumpGroups.find((g) => g.ids[0] === pu.id)) pill(nameOf(pu), (X(a.x) + X(b.x)) / 2 - 10, (Y(a.y) + Y(b.y)) / 2 + r0 + 14, theme.muted); }
@@ -997,7 +1026,7 @@ export function Canvas({
     const loop = () => { anim.current.needMore = false; draw(); if (continuous || anim.current.needMore) raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [draw, liveFrame, dropTag, mode, selected, route, flowDashes, playing, result, vo, drawing, tool, probe]);
+  }, [draw, liveFrame, dropTag, mode, selected, route, flowDashes, playing, result, vo, drawing, tool, probe, mark?.pipe, mark?.s, picking]);
 
   redraw.current = draw;
   useEffect(() => {
@@ -1019,7 +1048,7 @@ export function Canvas({
     bd = 14;
     const mid = (from: string, to: string) => { const a = geo.pos.get(from), b = geo.pos.get(to); return a && b ? { x: (X(a.x) + X(b.x)) / 2, y: (Y(a.y) + Y(b.y)) / 2 } : { x: 1e9, y: 1e9 }; };
     if (!only) {
-      for (const p of net.pumps) { const m = mid(p.from, p.to); const d = Math.hypot(m.x - sx, m.y - sy); if (d < bd) { bd = d; best = { ref: { type: 'pump', id: p.id } }; } }
+      for (const g of pumpGroups) { const sp = pumpSpots(g, pumpR()); if (!sp) continue; const under = net.pumps.find((p) => p.id === g.ids[0])?.submersible; for (const e of under ? (() => { const mates = pumpGroups.filter((x) => x.from === g.from && net.pumps.find((p) => p.id === x.ids[0])?.submersible).flatMap((x) => (x.ids.length < 5 ? x.ids : [x.ids[0]])), rr = Math.max(18, Math.max(8, Math.min(15, Math.max(2, Math.min(5.4, (geo.typical * view.current.s) / 36)) * 3.2)) * 1.7); return (g.ids.length < 5 ? g.ids : [g.ids[0]]).map((id) => ({ x: sp.ax + (mates.indexOf(id) - (mates.length - 1) / 2) * rr * hangStep(mates.length), y: sp.ay + rr * 0.6, ids: [id] })); })() : vo.fresh ? sp.at : [{ x: (sp.ax + sp.bx) / 2, y: (sp.ay + sp.by) / 2, ids: g.ids }]) { const d = Math.hypot(e.x - sx, e.y - sy); if (d < bd + (g.ids.length > 1 ? 2 : 0)) { bd = d; best = { ref: { type: 'pump', id: e.ids[0] } }; } } }
       for (const v of net.valves) { const m = mid(v.from, v.to); const d = Math.hypot(m.x - sx, m.y - sy); if (d < bd) { bd = d; best = { ref: { type: 'valve', id: v.id } }; } }
       if (best) return best;
     }
@@ -1230,7 +1259,12 @@ export function Canvas({
     } else if (sel.type === 'pump') {
       title = `Pump ${sel.id}`;
       const ps = result?.pumps[sel.id];
-      if (ps) { lines.push(['Speed now', `${(ps.speed[f] * 100).toFixed(0)} %`]); lines.push(['Flow now', fmtQ(ps.flow[f], 'flow', 1, u)]); }
+      if (ps) {
+        const T = result!.times[f], now = ps.speed[f], was = ps.speed[0], ev = [net.event, ...(net.extraEvents ?? [])].find((e) => e.targets.includes(sel.id) && e.kind === 'pumpTrip');
+        lines.push(['Before the event', `${(was * 100).toFixed(0)} % · ${fmtQ(ps.flow[0], 'flow', 1, u)}`]);
+        if (T > 0) lines.push([`At ${T.toFixed(1)} s`, `${(now * 100).toFixed(0)} % · ${fmtQ(ps.flow[f], 'flow', 1, u)}`]);
+        if (ev && T > ev.start && now < 0.05 && was > 0.05) lines.push(['State', !ev.pumpMode || ev.pumpMode === 'trip' ? `Stopped: power failed at ${ev.start} s` : 'Stopped']); else if (ev && T > ev.start && now < was - 0.02) lines.push(['State', !ev.pumpMode || ev.pumpMode === 'trip' ? 'Running down after the power failure' : 'Slowing down']);
+      } else { const p = net.pumps.find((x) => x.id === sel.id); if (p) { lines.push(['Rated flow', fmtQ(pumpRatedQ(p), 'flow', 1, u)]); lines.push(['State', p.on ? 'Running' : 'Stopped']); } }
     } else {
       const v = net.valves.find((x) => x.id === sel.id);
       title = `${v ? EL[valveKind(v)].name : 'Valve'} ${sel.id}`;
@@ -1345,11 +1379,12 @@ export function Canvas({
           }
           setPv(null);
           if (d.moved) return;
-          if (aim) { const hit = pick(p.x, p.y, 'node'); aim.onPoint(toWorld(p.x, p.y), hit?.ref.id); return; }
+          if (aim) { const hit = pick(p.x, p.y); aim.onPoint(toWorld(p.x, p.y), hit?.ref.type === 'node' ? hit.ref.id : undefined, hit && hit.ref.type !== 'node' ? { type: hit.ref.type, id: hit.ref.id, u: hit.u ?? 0.5 } : undefined); return; }
           if (tool === 'select' || tool === 'pan') {
             if (tool === 'pan') return;
             const hit = pick(p.x, p.y);
             onSelect(hit ? [hit.ref] : [], d.additive);
+            if (hit && !d.additive) onTouch?.(hit.ref, hit.u);
             return;
           }
           clickTool(p, e.shiftKey);
@@ -1381,7 +1416,7 @@ export function Canvas({
         <button className="btn small icon" onClick={() => zoomAt(size.w / 2, size.h / 2, 1 / 1.3)} aria-label="Zoom out" title="Zoom out">−</button>
         <button className="btn small icon" onClick={() => { fit(); draw(); }} aria-label="Zoom to fit" title="Zoom to fit (double-click empty space)">⤢</button>
       </div>
-      {aim && <div className="tool-hint">{aim.label} <span className="muted">Esc</span></div>}
+      {aim?.label && <div className="tool-hint">{aim.label} <span className="muted">Esc</span></div>}
       {drawing && (
         <div className="tool-hint">
           {drawing.kind === 'pipe' ? (drawing.from ? <>Drawing from <b>{drawing.from}</b>: click a node, a pipe or empty space · <b>Shift+click</b> adds a bend · <b>Esc</b> or right-click to stop</> : 'Click a node or empty space to start the pipe')

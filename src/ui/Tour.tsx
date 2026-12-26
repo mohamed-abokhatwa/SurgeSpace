@@ -9,7 +9,7 @@ const STEPS: { sel: string; title: string; text: string }[] = [
   { sel: '.canvas-wrap', title: 'The drawing', text: 'Click to select, drag to move, scroll to zoom. After a run the pipes show the pressures; Space plays the surge.' },
   { sel: '.pane.right', title: 'Properties and Copilot', text: 'Edit what you select. With nothing selected it shows where the project stands. The Copilot is an AI engineer that works through the same commands you use.' },
   { sel: '.ribbon .rb.run', title: 'Run', text: 'F5 runs the surge analysis: steady state, surge run and design checks. The results summary then shows what passes and what fails.' },
-  { sel: '.dock', title: 'Results', text: 'Charts (long section, waterfall, time histories), checks, tables and cases; the Protect stage adds sizing and uncertainty.' },
+  { sel: '.dock', title: 'Results', text: 'Charts (long section, waterfall, time histories), checks, tables and scenarios; the Protect stage adds sizing and uncertainty.' },
   { sel: '', title: 'Find anything', text: 'Ctrl+K opens the command palette: every command, element and setting by name. File opens the file screen; the logo brings you back to the start page.' },
 ];
 

@@ -1,3 +1,4 @@
+import { tr } from '../app/i18n';
 import { useState } from 'react';
 import { buildFromProfile, importDxf, importTables, parseTable } from '../engine/importers';
 import { parseInp } from '../engine/inp';
@@ -10,6 +11,11 @@ type Tab = 'epanet' | 'db' | 'kypipe' | 'sheet' | 'profile' | 'dxf';
 const NODE_TEMPLATE = 'id\tx\ty\televation\tdemand (L/s)\ttype\thead\nR1\t0\t0\t100\t\treservoir\t105\nJ1\t500\t0\t92\t5\tjunction\t\nJ2\t1200\t150\t88\t8\tjunction\t\n';
 const PIPE_TEMPLATE = 'id\tfrom\tto\tlength (m)\tdiameter (mm)\troughness (mm)\twave speed (m/s)\tclass (bar)\nP1\tR1\tJ1\t500\t300\t0.1\t1100\tPN16\nP2\tJ1\tJ2\t720\t250\t0.1\t1100\tPN16\n';
 const PROFILE_TEMPLATE = 'chainage (m)\tlevel (m)\tdiameter (mm)\n0\t95\t600\n400\t101\t600\n900\t116\t600\n1200\t121\t600\n1900\t136\t600\n2600\t146\t600\n3200\t140\t600\n3800\t138\t600\n4400\t143\t600\n5000\t147\t600\n';
+
+const SOURCES: [Tab, string, string][] = [
+  ['epanet', 'EPANET', '.inp, from any network program'], ['db', 'Bentley', '.sqlite, with its scenarios'], ['kypipe', 'KYPipe', '.p2k'],
+  ['sheet', 'Spreadsheet', 'Excel or CSV tables'], ['profile', 'Long section', 'chainage and level'], ['dxf', 'CAD drawing', '.dwg or .dxf: lines become pipes'],
+];
 
 export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImport: (net: Network, notes: string[]) => void }) {
   const [tab, setTab] = useState<Tab>('epanet');
@@ -68,16 +74,12 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
 
   return (
     <div className="modal-back" onClick={onClose}>
-      <div className="modal" style={{ padding: 18 }} onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Import a model</h2>
-          <button className="btn ghost" onClick={onClose} aria-label="Close">×</button>
-        </div>
-        <div className="tabs" style={{ padding: 0, margin: '10px 0 14px' }}>
-          {([['epanet', 'EPANET file'], ['db', 'Bentley model (.sqlite)'], ['kypipe', 'KYPipe model (.p2k)'], ['sheet', 'Spreadsheet'], ['profile', 'Long-section profile'], ['dxf', 'CAD drawing (DWG, DXF)']] as const).map(([k, l]) => (
-            <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => { setTab(k); setErr(''); }}>{l}</button>
-          ))}
-        </div>
+      <div className="modal imp" role="dialog" aria-label={tr('Import a model')} onClick={(e) => e.stopPropagation()}>
+        <header><h2>{tr('Import a model')}</h2><button className="btn ghost" onClick={onClose} aria-label={tr('Close')}>×</button></header>
+        <div className="imp-two">
+        <nav aria-label={tr('Kind of file')}>{SOURCES.map(([k, name, what]) => <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k} onClick={() => { setTab(k); setErr(''); }}><b>{tr(name)}</b><small>{tr(what)}</small></button>)}</nav>
+        <div className="imp-main">
+        <h3>{tr(SOURCES.find(([k]) => k === tab)![1])}</h3>
         {err && <div className="hint" style={{ color: 'var(--bad)', borderColor: 'var(--bad)', marginBottom: 10 }}>{err}</div>}
 
         {tab === 'epanet' && (
@@ -104,9 +106,9 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
               {db.moments.length > 1 && <label className="field" style={{ marginTop: 8 }}><span>The demands change with time (irrigation blocks, day and night). Start the surge at</span>
                 <select value={db.time} onChange={(e) => setDb({ ...db, time: +e.target.value })}>{db.moments.map((m) => <option key={m.time} value={m.time}>{(m.time / 3600).toFixed(m.time % 3600 ? 1 : 0)} h · {m.label} · {(m.flow * 1000).toFixed(0)} L/s</option>)}</select></label>}
               <div className="row" style={{ gap: 6, marginTop: 10 }}>
-                {db.list.length > 1 && <button className="btn primary" disabled={busyAll} onClick={() => void takeScenarios()} title="One drawing with everything in it; what a scenario does not use stands there out of use">{busyAll ? 'Opening…' : `Open all ${db.list.length} scenarios as cases`}</button>}
+                {db.list.length > 1 && <button className="btn primary" disabled={busyAll} onClick={() => void takeScenarios()} title="One drawing with everything in it; what a scenario does not use stands there out of use">{busyAll ? 'Opening…' : `Open all ${db.list.length} scenarios`}</button>}
                 <button className={`btn ${db.list.length > 1 ? '' : 'primary'}`} onClick={() => void take(false)}>{db.list.length > 1 ? 'Only this one' : 'Open'}</button>
-                {db.moments.length > 1 && db.moments.length <= 48 && <button className="btn" title="One case for each moment, to run together: which one governs is not known beforehand" onClick={() => void take(true)}>Open all {db.moments.length} moments as cases</button>}
+                {db.moments.length > 1 && db.moments.length <= 48 && <button className="btn" title="One scenario for each moment, to run together: which one governs is not known beforehand" onClick={() => void take(true)}>Open all {db.moments.length} moments as scenarios</button>}
               </div>
             </div>}
           </div>
@@ -161,7 +163,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
 
         {tab === 'dxf' && (
           <div>
-            <p className="small muted">Open a DXF drawing (save as DXF from AutoCAD, Civil 3D, BricsCAD, QGIS…). Lines and polylines become pipes, their vertices become nodes. Levels come from the vertex Z or the polyline elevation; leave Z at 0 to enter levels afterwards.</p>
+            <p className="small muted">Open a drawing from AutoCAD, Civil 3D, BricsCAD or QGIS. Lines and polylines become pipes, their vertices become nodes. Levels come from the vertex Z or the polyline elevation; leave Z at 0 to enter levels afterwards. To see a drawing under the model without making pipes of it, use <b>Maps</b> in the left panel.</p>
             <div className="grid2">
               <label className="field"><span>Drawing units → metres (×)</span><input type="number" value={dxfOpt.scale} onChange={(e) => setDxfOpt({ ...dxfOpt, scale: +e.target.value })} /></label>
               <label className="field"><span>Snap tolerance (drawing units)</span><input type="number" value={dxfOpt.tol} onChange={(e) => setDxfOpt({ ...dxfOpt, tol: +e.target.value })} /></label>
@@ -180,6 +182,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
             }))}>Choose a .dwg or .dxf file</button>
           </div>
         )}
+        </div></div>
       </div>
     </div>
   );

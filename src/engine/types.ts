@@ -219,7 +219,7 @@ export interface SurgeAnticipationValve {
 
 /** Fields of an element that still hold an automatic value (a drawing default), neither entered nor confirmed by the
  *  engineer. The run uses them, but the results are marked as preliminary (see app/guess.ts). */
-export type Guessed = { guess?: string[]; /** Out of use in this case: drawn, but not calculated. */ off?: boolean };
+export type Guessed = { guess?: string[]; /** Out of use in this scenario: drawn, but not calculated. */ off?: boolean };
 
 export interface NetNode extends Guessed {
   id: string;
@@ -822,6 +822,8 @@ export interface Network {
   profiles?: Profile[];
   /** Background picture under the drawing (site plan, aerial photo, scanned drawing), placed by its corners. */
   background?: BackgroundImage;
+  /** Only in the network that is calculated: nodes left out because nothing joins them to a source (engine/active.ts). */
+  leftOut?: string[];
   /** Drawings, GIS layers and pictures under the model. They belong to the project: all cases have the same. */
   backdrops?: Backdrop[];
   /** Extended-period simulation: patterns, controls and settings (daily operation, tank levels, water quality). */
@@ -883,6 +885,8 @@ export interface ModelCase {
   notes?: string;
   /** The model of this case (without its own cases list). For a child case it is resolved from the parent. */
   model: Omit<Network, 'cases' | 'activeCase'>;
+  /** Names given to this scenario's own sets of data, by group (app/alternatives.ts). */
+  altNames?: Record<string, string>;
   /** Parent case: this case inherits everything it does not change itself. */
   parent?: string;
   /** Groups of data this case shares with another case (app/alternatives.ts): group → case. */

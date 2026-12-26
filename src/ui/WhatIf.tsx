@@ -5,6 +5,7 @@ import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 import { allEvents, type Network } from '../engine/types';
 import { fmtQ, unitOf, useUnits } from '../app/units';
 import { tr } from '../app/i18n';
+import { runNet } from '../engine/active';
 import { callParallel, cancelAll } from './client';
 import { Chart, Fill, type Series } from './Chart';
 import { download } from './util';
@@ -53,6 +54,7 @@ export function WhatIf({ net, run, setRun, locked, onNeedPro, onUse }: { net: Ne
         <div className="grid3"><label className="field"><span>{tr('From')} <em className="unit">{ua.u}</em></span><input inputMode="decimal" value={lo} onChange={(e) => setLo(e.target.value)} /></label><label className="field"><span>{tr('To')} <em className="unit">{ua.u}</em></span><input inputMode="decimal" value={hi} onChange={(e) => setHi(e.target.value)} /></label><label className="field"><span>{tr('Steps')}</span><input type="number" min={3} max={25} value={n} onChange={(e) => setN(Math.max(3, Math.min(25, Math.round(Number(e.target.value)) || 9)))} /></label></div>
         <label className="field"><span>{tr('Repeat for a second input (optional)')}</span><select value={b?.id ?? ''} onChange={(e) => setB(e.target.value)}><option value="">{tr('No')}</option>{opts(a.id)}</select></label>
         {busy ? <div className="row" style={{ gap: 8 }}><span className="spinner" />{busy}<button className="btn small" onClick={() => { cancelAll(); setBusy(null); }}>{tr('Stop')}</button></div> : <button className="btn primary" disabled={!ok} onClick={() => void start()}>{tr('Run the steps')}</button>}
+        {(runNet(net).leftOut?.length ?? 0) > 0 && <p className="hint">{runNet(net).leftOut!.length} {tr('nodes are joined to no source in this scenario and are left out of the calculation.')}</p>}
         {!event && <p className="hint">{tr('Set an operation first (Operate): without an event there is no surge.')}</p>}
         {live && <div className={`wi-say ${range ? 'good' : 'bad'}`}>{!range ? tr('No value in this range passes every check.') : range.all ? tr('Every value in this range passes.') : range.from !== undefined && range.to !== undefined ? `${tr('Every check passes between')} ${val(range.from)} ${tr('and')} ${val(range.to)}.` : range.from !== undefined ? `${tr('Every check passes from')} ${val(range.from)} ${tr('up')}.` : `${tr('Every check passes up to')} ${val(range.to!)}.`}</div>}
         {live && near !== null && <button className="btn" onClick={() => onUse((m) => a.apply(m, near), a.label)}>{`${tr('Use')} ${val(near)}`}</button>}

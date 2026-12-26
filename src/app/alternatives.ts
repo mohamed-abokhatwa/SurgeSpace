@@ -2,18 +2,19 @@
 // with another case. What is shared follows its source: change the demands there and every case that shares them has the new ones. A group
 // that is edited in a case becomes its own.
 import type { ModelCase, NetNode, Network } from '../engine/types';
+import { allEvents } from '../engine/types';
 
 type Model = Omit<Network, 'cases' | 'activeCase'>;
 type Rec = Record<string, unknown>;
 export type Group = 'use' | 'demands' | 'levels' | 'pipes' | 'pumps' | 'valves' | 'state' | 'protection' | 'operations' | 'setup';
 export const GROUPS: { key: Group; name: string; what: string }[] = [
-  { key: 'use', name: 'What is in use', what: 'Elements and devices that work in this case' },
+  { key: 'use', name: 'Active elements', what: 'Elements and devices that are in use' },
   { key: 'demands', name: 'Demands', what: 'Demands, their patterns, leakage' },
-  { key: 'levels', name: 'Water levels and tanks', what: 'Reservoirs, tanks, their levels and sizes' },
+  { key: 'levels', name: 'Levels and tanks', what: 'Reservoirs, tanks, their levels and sizes' },
   { key: 'pipes', name: 'Pipes', what: 'Diameters, materials, wave speeds, classes, long sections' },
   { key: 'pumps', name: 'Pumps', what: 'Curves, speeds, inertia, their valves' },
   { key: 'valves', name: 'Valves', what: 'Sizes, losses, set points' },
-  { key: 'state', name: 'Before the event', what: 'Which pumps run, which pipes and valves are open' },
+  { key: 'state', name: 'Initial state', what: 'Which pumps run, which pipes and valves are open' },
   { key: 'protection', name: 'Protection', what: 'Vessels, air valves, surge tanks, relief valves' },
   { key: 'operations', name: 'Operations', what: 'What happens in the run, and the controls of a day' },
   { key: 'setup', name: 'Run setup', what: 'Liquid, friction, limits, time settings, electricity' },
@@ -50,3 +51,35 @@ export function ownWhatChanged(c: ModelCase, cases: ModelCase[]): ModelCase {
 /** Groups of a case that hold the same data as another case, for the table of cases. */
 export const groupsLike = (a: Model, b: Model) => GROUPS.filter((g) => sameGroup(a, b, g.key)).map((g) => g.key);
 export type { NetNode };
+
+// ── for the scenario manager: which scenarios hold the same data, and what differs ──
+const parts = new WeakMap<object, Partial<Record<Group, Map<string, string>>>>();
+/** The data of a group, item by item: "node:J-1" → its values. */
+export function groupItems(m: Model, g: Group): Map<string, string> {
+  let had = parts.get(m); if (!had) parts.set(m, (had = {})); if (had[g]) return had[g]!; const out = new Map<string, string>();
+  const put = (key: string, o: Rec, keys: string[]) => { const v = keys.filter((k) => o[k] !== undefined && o[k] !== false && !(Array.isArray(o[k]) && !(o[k] as unknown[]).length)).sort().map((k) => `${k}=${JSON.stringify(o[k])}`).join(';'); if (v) out.set(key, v); };
+  const nk = NODE[g]; if (nk) for (const n of m.nodes as unknown as Rec[]) put(`node:${n.id}`, n, [...nk, ...((g === 'demands' && n.kind === 'junction') || (g === 'levels' && n.kind === 'reservoir') ? ['pattern'] : [])]);
+  for (const l of ['pipes', 'pumps', 'valves'] as const) { const L = LINK[l], one = l.slice(0, -1); for (const x of m[l] as unknown as Rec[]) { if (g === L.own) put(`${one}:${x.id}`, x, Object.keys(x).filter((k) => !L.fixed.includes(k) && k !== L.state)); else if (g === 'state') put(`${one}:${x.id}`, { [L.state]: l === 'pumps' ? (x.on ? 'on' : 'off') : x[L.state] }, [L.state]); else if (g === 'use') put(`${one}:${x.id}`, x, ['off']); } }
+  for (const f of FIELDS[g] ?? []) put(`field:${f}`, m as unknown as Rec, [f]); had[g] = out; return out;
+}
+/** Items of a group that two scenarios do not have alike. */
+export function groupDiff(a: Model, b: Model, g: Group): string[] { const x = groupItems(a, g), y = groupItems(b, g), out: string[] = []; for (const [k, v] of x) if (y.get(k) !== v) out.push(k); for (const k of y.keys()) if (!x.has(k)) out.push(k); return out; }
+/** One set of data of a group, with the scenarios that work with it. `owner` is the first that has it. */
+export interface Alternative { letter: string; name: string; owner: string; users: string[] }
+export function alternativesOf(cases: ModelCase[], g: Group): Alternative[] {
+  const seen = new Map<string, Alternative>(), out: Alternative[] = [];
+  for (const c of cases) { const key = [...groupItems(c.model, g)].map(([k, v]) => `${k}|${v}`).sort().join('\n'); let a = seen.get(key); if (!a) { a = { letter: String.fromCharCode(65 + (out.length % 26)) + (out.length > 25 ? Math.floor(out.length / 26) : ''), name: c.altNames?.[g] ?? c.name, owner: c.id, users: [] }; seen.set(key, a); out.push(a); } a.users.push(c.id); }
+  return out;
+}
+/** What happens in a scenario, in one line. */
+export function eventLine(m: Model): string {
+  const evs = allEvents(m as Network); if (!evs.length) return 'No operation: nothing happens'; const list = (t: string[]) => (t.length > 3 ? `${t.slice(0, 2).join(', ')} and ${t.length - 2} more` : t.join(', '));
+  return evs.slice(0, 4).map((e) => `${e.kind === 'pumpTrip' ? (!e.pumpMode || e.pumpMode === 'trip' ? 'Power failure' : e.pumpMode === 'start' ? 'Start' : 'Stop') : e.kind === 'valveClose' ? 'Closing' : e.kind === 'valveOpen' ? 'Opening' : 'Load change'}: ${list(e.targets)} at ${+e.start.toFixed(1)} s${e.duration && !(e.kind === 'pumpTrip' && (!e.pumpMode || e.pumpMode === 'trip')) ? ` in ${+e.duration.toFixed(1)} s` : ''}`).join(' · ') + (evs.length > 4 ? ` · ${evs.length - 4} more` : '');
+}
+const sigs = new WeakMap<object, string>();
+/** A short mark of everything in a scenario that a result depends on: when it changes, the result is out of date. */
+export function modelSig(m: Model): string {
+  const had = sigs.get(m); if (had) return had; let h = 0x811c9dc5, h2 = 0; const eat = (s: string) => { for (let i = 0; i < s.length; i++) { h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); h2 = (Math.imul(h2, 31) + s.charCodeAt(i)) | 0; } };
+  for (const g of GROUPS) for (const [k, v] of [...groupItems(m, g.key)].sort((a, b) => (a[0] < b[0] ? -1 : 1))) { eat(k); eat(v); } for (const l of [m.pipes, m.pumps, m.valves]) for (const x of l) eat(`${x.id}>${x.from}>${x.to}`); for (const n of m.nodes) eat(`${n.id}${n.kind}${n.elev}`);
+  const out = `${(h >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`; sigs.set(m, out); return out;
+}

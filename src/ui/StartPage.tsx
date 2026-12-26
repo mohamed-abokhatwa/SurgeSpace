@@ -25,12 +25,12 @@ export interface StartActions {
 
 const TIPS = [
   'Ctrl+K opens the command palette: every command, element and setting by name.',
-  'Child cases keep only their own changes: correct the parent once and every child follows.',
+  'Child scenarios keep only their own changes: correct the parent once and every child follows.',
   'Space plays the surge animation; ← and → step through it frame by frame.',
   'Analysis → Optimise protection and pipe classes chooses vessels, air valves and classes together.',
   'Drop a long section from Excel into the New model wizard: chainage and level, one point per line.',
   'The copilot works only through SurgeSpace commands, so every change it makes is one undo step.',
-  'Daily operation → “Surge run from this hour” starts a surge case from the worst hour of the day.',
+  'Daily operation → “Surge run from this hour” starts a surge scenario from the worst hour of the day.',
 ];
 
 export function StartPage({ act, plan, version, showAtStart, setShowAtStart, autosave }: { act: StartActions; plan: string; version: string; showAtStart: boolean; setShowAtStart: (v: boolean) => void; autosave: Network | null }) {

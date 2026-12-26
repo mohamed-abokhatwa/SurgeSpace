@@ -1,6 +1,6 @@
 // Reading results: design checks, turbine speeds and pipe forces (no engine runs, so the interface can load it
 // without the solvers).
-import { activeNet } from './active';
+import { runNet } from './active';
 import { runTooShort, type PipeEnvelope, type TransientResult } from './transient';
 import { drainsAfterStop } from './drain';
 import { airCheck } from './airMove';
@@ -63,9 +63,10 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
 }
 
 export function designChecks(whole: Network, r: TransientResult, envs: PipeEnvelope[] = r.envelopes): Check[] {
-  const net = activeNet(whole);
+  const net = runNet(whole);
   const out: Check[] = [];
   const minLim = net.settings.minPressure;
+  if (net.leftOut?.length) out.push({ level: 'fail', title: `Part of the network has no source (${net.leftOut.length} nodes)`, detail: `No pipe, pump or valve joins ${net.leftOut.slice(0, 4).join(', ')}${net.leftOut.length > 4 ? '…' : ''} to a source, so ${net.leftOut.length > 1 ? 'they were' : 'it was'} left out of the calculation. Connect them, or take them out of use in this scenario.` });
   // a class the import put in because the file held none proves nothing
   const held = classUnknown(net) ? ' The file held no class: this is the one the import put in. Enter the real class.' : '';
   // maximum pressure vs pipe class

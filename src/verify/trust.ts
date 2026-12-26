@@ -2,7 +2,7 @@
 //  verified  the second calculation gives the same pressures, and the program's own checks hold;
 //  check     something about this run or its data needs an engineer's look, and it is said what;
 //  outside   the model has something the second calculation does not cover, or values beyond those the program was tested with.
-import { activeNet } from '../engine/active';
+import { runNet } from '../engine/active';
 import { countAssumed } from '../app/guess';
 import { endAtHighPoint, highEndText, type HighEnd } from '../app/partFull';
 import { solveSteady } from '../engine/steady';
@@ -35,7 +35,7 @@ export function beyondTested(net: Network, flows?: Record<string, number>): stri
 
 /** The checks that need only the run itself. */
 export function ownChecks(whole: Network, r: TransientResult): TrustLine[] {
-  const net = activeNet(whole);
+  const net = runNet(whole);
   const out: TrustLine[] = [], ok = (text: string, detail?: string) => out.push({ state: 'ok', text, detail }), look = (text: string, detail?: string) => out.push({ state: 'check', text, detail });
   if (!r.ok || r.warnings.some((w) => /unstable/i.test(w))) look('The run did not finish properly', r.warnings.find((w) => /unstable/i.test(w)));
   const z = new Map(net.nodes.map((n) => [n.id, n])), bad = Object.entries(r.steady.heads).filter(([id, h]) => { const n = z.get(id); return n && n.kind !== 'reservoir' && h - n.elev < -HB + 0.3; });
@@ -51,7 +51,7 @@ export function ownChecks(whole: Network, r: TransientResult): TrustLine[] {
 /** What depends on the data as they stand now, and on the results of another program kept with the model. */
 const seenHigh = new WeakMap<Network, HighEnd | null>(), highEnd = (n: Network) => { if (!seenHigh.has(n)) seenHigh.set(n, endAtHighPoint(n)); return seenHigh.get(n) ?? null; };
 export function dataChecks(whole: Network, r: Pick<TransientResult, 'envelopes'>): TrustLine[] {
-  const net = activeNet(whole);
+  const net = runNet(whole);
   const out: TrustLine[] = [], n = countAssumed(net), open = openReceipt(net), a = net.reference ? against(net.reference, r) : null;
   if (n) out.push({ state: 'check', text: 'Values that were assumed and not confirmed', detail: String(n) });
   if (open) out.push({ state: 'check', text: 'Items of the import that were not confirmed', detail: String(open) });
@@ -70,7 +70,7 @@ export const slim = (r: TransientResult): TransientResult => ({ ...r, times: new
 
 /** The second calculation of a run, compared with it. */
 export function verify(whole: Network, r: TransientResult, budget = 240000): Trust {
-  const net = activeNet(whole);
+  const net = runNet(whole);
   const lines = ownChecks(net, r), missing = notCovered(net), far = beyondTested(net, r.steady.flows);
   let second: Trust['second'];
   if (missing.length) lines.push({ state: 'outside', text: 'The second calculation does not cover', detail: missing.join('; ') });

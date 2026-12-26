@@ -1,5 +1,5 @@
 // Several long sections at once: the profiles that are ticked, side by side with their own axes and figures, or all on one chart.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TransientResult } from '../engine/transient';
 import type { Network, Profile } from '../engine/types';
 import { tr } from '../app/i18n';
@@ -12,7 +12,7 @@ const HUES = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#0891b2', '#be185d', 
 type Edit = (f: (n: Network) => Network) => void;
 
 /** The list of saved profiles: tick the ones to see and print, open one alone, name, delete, or make new ones. */
-export function ProfilePicker({ net, edit, route, picked, onOpen }: { net: Network; edit: Edit; route: string[]; picked: string[]; onOpen: (path: string[]) => void }) {
+export function ProfilePicker({ net, edit, route, picked, onOpen, label, head, foot }: { label?: string; head?: (close: () => void) => ReactNode; foot?: ReactNode; net: Network; edit: Edit; route: string[]; picked: string[]; onOpen: (path: string[]) => void }) {
   const [open, setOpen] = useState<{ top: number; right: number } | null>(null), box = useRef<HTMLDivElement>(null), all = net.profiles ?? [], on = all.filter((p) => p.on);
   useEffect(() => { if (!open) return; const f = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(null); }; window.addEventListener('pointerdown', f, true); return () => window.removeEventListener('pointerdown', f, true); }, [open]);
   const put = (f: (p: Profile[]) => Profile[]) => edit((n) => ({ ...n, profiles: f(n.profiles ?? []) }));
@@ -20,8 +20,10 @@ export function ProfilePicker({ net, edit, route, picked, onOpen }: { net: Netwo
   const line = picked.length ? routeOfLinks(net, picked) : null;
   return (
     <div className="pp" ref={box}>
-      <button className={`btn small ${on.length ? 'on' : ''}`} aria-expanded={!!open} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((v) => (v ? null : { top: Math.min(r.bottom + 6, window.innerHeight - 330), right: Math.max(8, window.innerWidth - r.right) })); }}>{tr('Profiles')}{on.length ? ` · ${on.length}` : ''} ▾</button>
+      <button className={`btn small ${on.length ? 'on' : ''}`} aria-expanded={!!open} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((v) => (v ? null : { top: Math.min(r.bottom + 6, window.innerHeight - 420), right: Math.max(8, window.innerWidth - r.right) })); }}>{label ?? <>{tr('Profiles')}{on.length ? ` · ${on.length}` : ''}</>} ▾</button>
       {open && <div className="pp-box" style={{ top: open.top, right: open.right }}>
+        {head?.(() => setOpen(null))}
+        <b className="pp-cap">{tr('Saved profiles')}</b>
         {all.length > 0 && <div className="pp-list">{all.map((p, i) => <div className="pp-row" key={i}>
           <input type="checkbox" checked={!!p.on} aria-label={`${tr('Show')} ${p.name}`} onChange={(e) => put((x) => x.map((q, j) => (j === i ? { ...q, on: e.target.checked } : q)))} /><i style={{ background: HUES[i % HUES.length] }} />
           <input className="cell" defaultValue={p.name} key={p.name} aria-label={tr('Name')} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.name) put((x) => x.map((q, j) => (j === i ? { ...q, name: v } : q))); }} />
@@ -33,6 +35,7 @@ export function ProfilePicker({ net, edit, route, picked, onOpen }: { net: Netwo
           <button className="btn small" onClick={() => add(branchRoutes(net))}>+ {tr('Every main branch')}</button>
           {all.length > 1 && <button className="btn ghost small" onClick={() => put((x) => x.map((q) => ({ ...q, on: !on.length })))}>{on.length ? tr('Untick all') : tr('Tick all')}</button>}
         </div>
+        {foot}
       </div>}
     </div>
   );

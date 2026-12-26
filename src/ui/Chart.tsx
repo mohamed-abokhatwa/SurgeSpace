@@ -102,7 +102,7 @@ export function Chart({
     setW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
-  const clip = useId();
+  const clip = useId(), grab = useRef(false); // the marker is being pulled along
   const [off, setOff] = useState<string[]>([]);
   const [ownZoom, setOwnZoom] = useState<[number, number] | null>(null);
   const zoom = onZoom ? zoomX ?? null : ownZoom, setZoom = onZoom ?? setOwnZoom;
@@ -111,7 +111,9 @@ export function Chart({
   const all = series, allBands = bands;
   series = off.length ? series.filter((q) => !off.includes(keyOf(q.name))) : series;
   bands = off.length ? bands.filter((q) => !off.includes(keyOf(q.name))) : bands;
-  const m = { l: 60, r: 16, t: notes.length ? 26 : bare ? 8 : 14, b: bare ? 10 : 40 };
+  const wide = (v: number) => fmt(v, 0).length; // the scale needs the room its longest number takes
+  const rough = [series, bands].length ? series.reduce((w0, s) => { if (s.noScale) return w0; let a = 0; for (let i = 0; i < s.y.length; i++) if (Number.isFinite(s.y[i])) a = Math.max(a, Math.abs(s.y[i])); return Math.max(w0, a); }, 0) : 0;
+  const m = { l: Math.max(60, 26 + 7.2 * (wide(-rough) + 1)), r: 16, t: notes.length ? 26 : bare ? 8 : 14, b: bare ? 10 : 40 };
   const { x0, x1, y0, y1 } = useMemo(() => {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const win = zoom ?? xRange;
@@ -183,10 +185,10 @@ export function Chart({
       {zoom && <button type="button" className="btn small zoom-out" style={{ top: headH + 6 }} onClick={() => setZoom(null)}>Whole range</button>}
       <svg width={w} height={svgH} className="chart-svg" role="img" aria-label={`${yLabel} against ${xLabel}`}
         style={{ cursor: onPickX ? 'crosshair' : undefined, touchAction: 'pan-y' }}
-        onPointerDown={(e) => { if (e.button !== 0) return; const px = atPx(e); if (px >= m.l && px <= m.l + iw) { setDrag([px, px]); e.currentTarget.setPointerCapture?.(e.pointerId); } }}
+        onPointerDown={(e) => { if (e.button !== 0) return; const px = atPx(e); if (px >= m.l && px <= m.l + iw) { grab.current = !!onPickX && pinX !== undefined && Math.abs(px - X(pinX)) < 9; setDrag([px, px]); e.currentTarget.setPointerCapture?.(e.pointerId); } }}
         onPointerMove={(e) => {
           const px = atPx(e);
-          if (drag) { setDrag([drag[0], px]); }
+          if (grab.current) onPickX?.(toX(px)); else if (drag) { setDrag([drag[0], px]); }
           if (px < m.l || px > m.l + iw) { setHx(null); onHoverX?.(null); return; }
           const x = toX(px);
           setHx(x);
@@ -196,6 +198,7 @@ export function Chart({
           if (!drag) return;
           const a = Math.min(drag[0], atPx(e)), b = Math.max(drag[0], atPx(e));
           setDrag(null);
+          if (grab.current) { grab.current = false; return; }
           if (b - a > 12) setZoom([toX(a), toX(b)]); else onPickX?.(toX(a));
         }}
         onDoubleClick={() => setZoom(null)}
@@ -248,7 +251,7 @@ export function Chart({
             });
           })()}
           {vLine !== undefined && Number.isFinite(vLine) && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
-          {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" /></g>}
+          {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" />{onPickX && <g style={{ cursor: 'ew-resize' }}><rect x={X(pinX) - 8} y={m.t} width={16} height={ih} fill="transparent" /><rect x={X(pinX) - 9} y={m.t + ih - 19} width={18} height={15} rx={4} fill="var(--select)" /><path d={`M${X(pinX) - 2.5},${m.t + ih - 15} l-3.5,3.5 l3.5,3.5 M${X(pinX) + 2.5},${m.t + ih - 15} l3.5,3.5 l-3.5,3.5`} stroke="#fff" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></g>}</g>}
           {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - 5} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
           {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
