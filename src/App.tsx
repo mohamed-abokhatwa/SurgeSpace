@@ -246,7 +246,7 @@ export default function App() {
   const [casesMsg, setCasesMsg] = useState<string | null>(null);
   const askedData = useRef(-1); // the opened model whose assumed values were already asked about
   const routeByHand = useRef(false);
-  const [split, setSplit] = useState(() => { const v = Number(readLS('surgespace.split')); return v > 0.15 && v < 0.85 ? v : 0.58; });
+  const [split, setSplit] = useState(() => { const v = Number(readLS('surgespace.split')); return v > 0.15 && v < 0.85 ? v : window.innerHeight < 860 ? 0.65 : 0.58; }); // on a small laptop the charts need the larger part
   const playingRef = useRef(false);
   playingRef.current = playing;
   const [speedSel, setSpeed] = useState(0); // 0 = chosen so the surge plays in about 20 s

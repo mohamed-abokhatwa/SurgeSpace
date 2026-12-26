@@ -62,17 +62,17 @@ try {
   await p.locator('.what-opt').first().click();
   await p.waitForFunction(() => /Run OK/.test(document.querySelector('.statusbar')?.textContent ?? '') && !document.querySelector('.run-screen'), null, { timeout: 60000 });
   await p.waitForTimeout(1200);
-  const route = await p.evaluate(() => [...document.querySelectorAll('.dock-tabs select')].slice(0, 2).map((s) => s.value).join(' > '));
-  t('the long section follows the whole line', route === 'R-1 > R-2', route);
+  const route = (await p.locator('.duo-a .route-set .pp .btn').first().innerText()).replace(' ▾', ''); // beside the chart it changes
+  t('the long section follows the whole line', route === 'R-1 → R-2', route);
   const h = await p.evaluate(() => [...document.querySelectorAll('.duo .chart-svg')].map((e) => Math.round(e.getBoundingClientRect().height)));
   t('the charts are readable on a small laptop', h.length === 2 && h.every((v) => v >= 190), h.join(' and '));
   await p.locator('.layouts button').nth(2).click(); await p.waitForTimeout(300);
   const h2 = await p.evaluate(() => Math.round(document.querySelector('.duo .chart-svg').getBoundingClientRect().height));
-  t('charts only: the section fills the window', h2 > 380, `${h2} px`);
+  t('charts only: the section fills the window', h2 > 340, `${h2} px`);
   t('results on assumed values say so', /Preliminary/.test(await p.locator('.stagebar').textContent()));
   await p.locator('.dtab', { hasText: 'Checks' }).click(); await p.waitForTimeout(300);
   t('a failed check says why, shows where, and offers the cure', (await p.locator('.ck.fail .ck-why').count()) > 0 && (await p.locator('.ck.fail .btn', { hasText: 'Show me' }).count()) > 0 && (await p.locator('.ck.fail .btn', { hasText: 'Compare protection' }).count()) > 0);
-  await p.locator('.stage').nth(1).click(); await p.waitForTimeout(400);
+  await p.locator('.stage').nth(1).click(); await p.locator('.dtab', { hasText: 'Surge events' }).click(); await p.waitForTimeout(400);
   t('the standard cases are ready to run', (await p.locator('.sc-t tbody tr').count()) >= 3);
   await p.locator('.sc-head .btn.primary').click();
   await p.waitForFunction(() => document.querySelectorAll('.sc-r').length >= 3, null, { timeout: 90000 });

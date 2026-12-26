@@ -59,7 +59,7 @@ export function SectionPlot({ pts, hgl, marks = [], water = [], w, h, onDrag, on
       {hgl && hgl.length > 1 && <path d={hgl.map((p, i) => `${i ? 'L' : 'M'}${X(p.ch).toFixed(1)},${Y(p.h).toFixed(1)}`).join('')} className="sec-hgl" />}
       {hgl && hgl.length > 1 && <text x={X(L * 0.5)} y={Y(hglAt(hgl, L * 0.5)) - 8} textAnchor="middle" className="sec-hgl-t">{tr('Hydraulic grade before the event')}</text>}
       <path d={line} className="sec-pipe" />
-      {marks.map((m, k) => <g key={m.id} transform={`translate(${X(m.ch)} ${Y(levelAt(pts, m.ch))})`} className="sec-pump"><circle r="11" />{m.type === 'pump' ? <path d="M-5,6L0,-7L5,6Z" /> : <path d="M-7,-5L7,5V-5L-7,5Z" />}{names.get(k) === 'start' && <text x={spots[k].x - X(m.ch)} y={under(Y(levelAt(pts, m.ch)))}>{m.id}</text>}</g>)}
+      {marks.map((m, k) => <g key={m.id} transform={`translate(${X(m.ch)} ${Y(levelAt(pts, m.ch))})`} className="sec-pump"><circle r="11" />{m.type === 'pump' ? <path d="M-5,6L0,-7L5,6Z" /> : <path d="M-7,-5L7,5V-5L-7,5Z" />}{names.get(k) === 'start' && <text {...(under(Y(levelAt(pts, m.ch))) > 0 ? { x: spots[k].x - X(m.ch), y: 25 } : { x: X(m.ch) + 16 + m.id.length * 7 < w ? 16 : -16, y: 4, textAnchor: X(m.ch) + 16 + m.id.length * 7 < w ? 'start' as const : 'end' as const })}>{m.id}</text>}</g>)}
       {pts.map((p, i) => {
         const x = X(p.ch), y = Y(p.z), on = hover === i || picked === i;
         const show = names.get(marks.length + i) === 'start';
