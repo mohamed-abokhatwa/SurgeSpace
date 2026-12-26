@@ -45,12 +45,12 @@ Expected rating: **3+ / Everyone**.
 
 ## 4. Packages
 
-Upload **`SurgeSpace_3.2.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
-3.1.15.0). It is built by GitHub Actions → Desktop builds when the tag `v3.2.0` is pushed, saved as the artifact
+Upload **`SurgeSpace_3.3.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
+3.2.18.0). It is built by GitHub Actions → Desktop builds when the tag `v3.3.0` is pushed, saved as the artifact
 **SurgeSpace-MicrosoftStore** and copied to the `store-builds` branch.
 
 - Device family: **Windows 10/11 Desktop** only.
-- Remove the older package from the submission so only 3.2 is offered.
+- Remove the older package from the submission so only 3.3 is offered.
 - The package declares *runFullTrust* (a standard desktop app) and *internetClient* (licence checks and the AI
   account the user connects). If certification asks why, use the note in section 7.
 
@@ -71,7 +71,12 @@ SurgeSpace is a complete transient (water hammer) and network analysis workspace
 
 Draw the system, import it, or let the AI build it from your drawings. Define what happens (pumps trip, valves close, a turbine rejects its load) and SurgeSpace shows the pressure waves travelling through every pipe, the worst pressures, the vapour cavities and slams, and the protection that fixes them. Then run the system through the day: tank levels, pump switching, pressures and water quality.
 
-NEW IN 3.2: RESULTS YOU CAN TRUST
+NEW IN 3.3: EVERY SCENARIO OF ONE MODEL
+• With and without protection, one pump or two, today and in twenty years: a scenario keeps only what it changes from the one it builds on. Run them together, compare them, and open the one you need on the drawing.
+• Drawings under the model: DWG, DXF, shapefiles, GeoJSON, Google Earth files, pictures and PDF sheets, with their layers.
+• Tanks and daily operation rebuilt: separate filling pipes, pump groups, controls and patterns, electricity use and cost.
+
+RESULTS YOU CAN TRUST
 • Every run is calculated a second time by a separate program, written with another method. The result then says plainly: Verified, Check this (with the reason and the place), or Outside what has been tested.
 • Runs find their own length, prove their accuracy with half the time step, and balance the water that went in, out and into store.
 • If you have the results of another program for the same model, they are compared pipe by pipe.
@@ -119,7 +124,7 @@ TWO SURGE ENGINES, AND DAILY OPERATION
 SEE THE SURGE
 • Results sweep across the network after a run; the waves travel and reflect in the animated surge view; vapour cavities show where they form.
 • Long sections with envelopes linked to the drawing, a map of pressure over distance and time, stacked graphs that compare runs, slams on the drawing, and the surge animation exported as a video.
-• A live report beside its options (PDF, Word or web page), and one page for the client that plays the surge in any browser.
+• A live report beside its options (PDF, a true Word document, or a web page), and one page for the client that plays the surge in any browser.
 
 DESIGN THE PROTECTION
 • Automatic sizing of air vessels and dipping-tube tanks, air valve planning and sizing, filling and draining of the line, what-if studies, least-cost protection by genetic algorithm (vessels with their gas volume, air valves, pipe classes or diameters), uncertainty analysis with the range of collapse peaks, pipe forces for thrust blocks.
@@ -139,49 +144,50 @@ SurgeSpace is free to download. The Free plan runs all built-in examples and you
 
 **What's new in this version** (up to 1,500 characters)
 
-SurgeSpace 3.2: results you can trust.
-• Every run is now calculated a second time by a separate program. Each result says Verified, Check this (with the reason), or Outside what has been tested.
-• Protection designs compared: vessels, dipping-tube tanks, one-way tanks, air valves and flywheels are sized, tested in every case, costed and ranked. You set the lowest pressure allowed and the margin.
-• Runs find their own length and prove their accuracy; water in, out and stored must balance.
-• Import with a receipt: WaterGEMS and KYPipe models, EPANET, Excel, DWG and DXF long sections, with what was read, assumed and left out.
-• New elements: submersible pumps in their wet well, control valves that work with the pump, speed and torque laws, slow-opening check valves, outlets that close, overflow weirs.
-• New drawing style and symbols, pressure map over distance and time, stacked graphs, pipe forces, filling and draining, what-if study.
-• Live report, and one page for the client that plays the surge in any browser.
-• Corrected: water passing through several stopped pumps side by side, run-down of pumps beyond their curve, and friction when still water starts to move.
+SurgeSpace 3.3: every scenario of one model.
+• Scenarios: each keeps only what it changes from the one it builds on. Run them together and compare; elements can be out of use in one scenario. All scenarios of a WaterGEMS model open with it.
+• Drawings under the model: DWG, DXF, shapefiles, GeoJSON, Google Earth, pictures and PDF sheets, with layers. Pick a route or a point on the drawing.
+• Tanks and daily operation rebuilt: filling pipes, float valves, pump groups, controls and patterns, electricity use and cost in the report.
+• Air valves: the water surface is followed down the pipe and the report says where the air goes. Relief valves with opening and closing times.
+• Reports: a true Word document with charts, headings and page numbers. Save goes back to the same file.
+• The interface gone through page by page: one layout for every element, failing checks first, names that never overlap, more in Arabic.
+• Corrected: air left behind when a line is filled; the collapse of a vapour cavity with a fine time step; air valve curves from model databases; the range given by a what-if study.
 
 **Product features** (up to 20, each up to 200 characters)
 1. Every run calculated twice by two separate programs, with a plain verdict: Verified, Check this, or Outside what has been tested
 2. Protection designs sized, tested in every case, costed and compared, with the one to choose and why
 3. Autopilot: describe the system and drop the documents; it builds, checks, runs every case, designs the protection and writes the report
 4. Import with a receipt: what was read, what was assumed and what was left out
-5. Runs that find their own length and prove their accuracy
+5. Scenarios of one model, each keeping only what it changes, run together and compared; runs find their own length and prove their accuracy
 6. Model from your drawings, long sections, data sheets, Excel and CAD plans with AI, every value checked against the page
 7. Air vessels, dipping-tube tanks, one-way tanks and surge tanks, sized for you
 8. Air valve plan by AWWA M51 practice, tested in surge runs, with anti-slam valves where they slam
 9. AI copilot with your own AI account: builds, runs, explains and designs the protection
 10. Pressure waves, vapour cavities and slams travelling through the network
-11. Pressure map over distance and time, long sections with envelopes, stacked graphs
+11. Pressure map over distance and time, several long sections with envelopes, stacked graphs, drawings and maps under the model
 12. Pumps with inertia, four-quadrant data, drives, motor starters, submersible pumps and control valves
 13. Hydro turbines with governors and runner characteristics
 14. Two surge engines: wave (column separation) and rigid column for large networks
 15. Filling and draining, pipe forces, what-if and uncertainty studies
-16. Daily operation: tanks, patterns, controls, leakage, energy and water quality
+16. Daily operation: tanks, patterns, controls, pump groups, leakage, electricity cost and water quality
 17. EPANET, WaterGEMS and KYPipe models, Excel, GIS (QGIS, ArcGIS Pro) and CAD (DWG, DXF, AutoCAD) exchange
 18. Live plant data (MQTT, OPC UA, Modbus) and calibration to field data
 19. Live report in PDF, Word or web page, and a client page that plays the surge
 20. English and Arabic, SI and US units, light and dark
 
-**Screenshots** (upload in this order; each is 1920×1080; caption for each; remove the old ones). Files in `store/images/v32/` (the 3.2 interface).
+**Screenshots** (upload in this order; each is 1920×1080; caption for each; remove the old ones). Files in `store/images/v33/` (the 3.3 interface).
 1. `12-verified.png`: "Every result is calculated twice, by two separate programs, and says plainly whether it is verified"
 2. `13-protection.png`: "Protection designs sized, tested in every case, costed and compared, with the one to choose and why"
 3. `02-network-surge.png`: "Watch the pressure waves travel through the network after the pumps trip, with vapour cavities shown where they form"
-4. `15-import-receipt.png`: "After an import: what was read, what was assumed, and what was left out"
+4. `16-scenarios.png`: "Scenarios of one model, each keeping only what it changes, run together and compared"
 5. `05-documents-review.png`: "Build the model from your drawings: every value the AI reads is shown where it came from"
 6. `03-waterfall.png`: "Pressure over distance and time in one map, with the long section and its envelopes"
 7. `14-report.png`: "The engineering report, live beside its options, in English or Arabic"
-8. `08-plan-drawing.png`: "Read a whole network from a CAD plan: pipes, bends, levels, sizes, pumps, tanks and air valves"
+8. `15-import-receipt.png`: "After an import: what was read, what was assumed, and what was left out"
 9. `09-daily-operation.png`: "Daily operation: tank levels, pump switching, pressures through the day and water quality"
 10. `10-arabic.png`: "English or Arabic, with the interface, panels and report right to left"
+
+An existing picture is replaced in its own slot (its caption stays).
 
 Keep the existing artwork: `store-logo-300x300.png`, `box-art-2160x2160.png`, `poster-art-1440x2160.png`, `hero-3840x2160.png`.
 

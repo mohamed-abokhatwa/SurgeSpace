@@ -24,6 +24,8 @@ const V = { css: hash('site.css'), js: hash('site.js'), hero: hash('hero.js') };
 
 // the Mac disk image is offered once it is here, notarised; until then the page says it is on the way
 const MAC = existsSync(join(here, 'src', 'root', 'downloads', `SurgeSpace_${VERSION}_mac.dmg`));
+const macFile = join(here, 'src', 'root', 'downloads', `SurgeSpace_${VERSION}_mac.dmg`);
+const MACSHA = MAC ? createHash('sha256').update(readFileSync(macFile)).digest('hex') : '', MACSIZE = MAC ? `${Math.max(1, Math.round(statSync(macFile).size / 1e6))} MB` : '';
 const macOr = (s) => s.replace(/<!--mac-->([\s\S]*?)<!--nomac-->([\s\S]*?)<!--\/mac-->/g, (_, yes, no) => (MAC ? yes : no));
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const crest = (s) => `<span class="crest"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true"><span><svg viewBox="0 0 26 26"><path d="M2 15h4.5l2.6-10 4 16 2.6-9.5 2 3.5H24"/></svg></span></span>`;
@@ -31,7 +33,7 @@ const mark = (tag = 'a') => `<${tag} class="mark"${tag === 'a' ? ' href="index.h
 
 const NAV = [['features', 'features.html', 'Features'], ['ai', 'ai.html', 'From drawings'], ['proven', 'proven.html', 'Proven'], ['plans', 'plans.html', 'Plans'], ['docs', 'docs.html', 'Docs']];
 const MENU = [
-  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.2'], ['plans.html', 'Plans', 'Free, evaluation, licensed']]],
+  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.3'], ['plans.html', 'Plans', 'Free, evaluation, licensed']]],
   ['Engineering', [['proven.html', 'Proven', 'checked against EPANET, benchmarks, theory'], ['docs/theory.html', 'Theory and validation', 'the methods behind every number'], ['docs/manual.html', 'User manual', ''], ['docs/tutorials.html', 'Tutorials', '']]],
   ['Help', [['support.html', 'Support', 'questions, licences, a new computer'], ['docs/api.html', 'Command API', 'automation and the copilot commands'], ['privacy.html', 'Privacy', 'your models stay on your computer']]],
   ['Engineering Workspace', [['https://engspace.app', 'engspace.app', 'the company behind SurgeSpace'], ['mailto:support@engspace.app', 'support@engspace.app', ''], ['#', 'WhatsApp · the founder', '', 'data-wa hidden']]],
@@ -81,7 +83,7 @@ ${noindex ? '<meta name="robots" content="noindex">\n' : ''}<link rel="canonical
 </div></nav>
 <div class="mmenu" id="mmenu"><div class="wrap"><div class="mm-cols">${menu}</div></div></div>
 <main id="main">
-${macOr(body).replaceAll('{{p}}', p).replaceAll('{{store}}', STORE).replaceAll('{{version}}', VERSION)}
+${macOr(body).replaceAll('{{p}}', p).replaceAll('{{store}}', STORE).replaceAll('{{version}}', VERSION).replaceAll('{{macsha}}', MACSHA).replaceAll('{{macsize}}', MACSIZE)}
 </main>
 <footer><div class="wrap">
   <div class="f-in">
