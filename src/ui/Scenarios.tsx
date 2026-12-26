@@ -21,7 +21,7 @@ const HUE = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#0891b2', '#be185d', '
 
 const summary = (m: ModelCase['model'], r: TransientResult, checks: Check[]): Omit<ScenarioRow, 'sig'> => {
   let maxP = -Infinity, minP = Infinity, cavity = 0; for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { maxP = Math.max(maxP, e.hMax[i] - e.z[i]); minP = Math.min(minP, e.hMin[i] - e.z[i]); cavity = Math.max(cavity, e.cavMax[i]); }
-  return { maxP, minP, cavity, slams: (r.slams ?? []).filter((s) => s.joukowsky >= 0.5).length, fails: checks.filter((c) => c.level === 'fail').length, warns: checks.filter((c) => c.level === 'warn').length, limit: m.settings.minPressure };
+  return { maxP, minP, cavity, slams: (r.slams ?? []).filter((s) => s.joukowsky > 5).length, fails: checks.filter((c) => c.level === 'fail').length, warns: checks.filter((c) => c.level === 'warn').length, limit: m.settings.minPressure };
 };
 const words = (keys: string[]) => { const by = new Map<string, string[]>(); for (const k of keys) { const i = k.indexOf(':'), t = k.slice(0, i), id = k.slice(i + 1); by.set(t, [...(by.get(t) ?? []), id]); } return [...by].filter(([t]) => t !== 'field').map(([t, ids]) => (ids.length <= 6 ? ids.join(', ') : `${ids.length} ${tr(ids.length === 1 ? t : `${t}s`)}`)).join(' · '); };
 

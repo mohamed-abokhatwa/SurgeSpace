@@ -51,6 +51,7 @@ const example = (id: string) => EXAMPLES.find((e) => e.id === id)!.make();
   t('the runs with uncertain inputs are named, apart from the checks of the run', /With uncertain inputs/.test(html) && /Fails only in the worst of them: Only in the worst run/.test(html));
   t('a chart carries its own colours, for paper, Word and the web', /class="frame" fill="none" stroke=/.test(html) && /class="g" stroke=/.test(html));
   const k = resultKpis(net, r, checks);
+  t('the scenarios table counts them the same way', /slams: \(r\.slams \?\? \[\]\)\.filter\(\(s\) => s\.joukowsky > 5\)/.test(readFileSync('src/ui/Scenarios.tsx', 'utf8')));
   t('report and key figures count the same slams', new RegExp(`Valve slams</span><b>${k.slams}</b>`).test(html), String(k.slams));
 }
 console.log(`\n${pass} passed, ${fail} failed`);

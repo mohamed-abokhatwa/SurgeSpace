@@ -38,7 +38,7 @@ try {
   await p.route('https://api.anthropic.com/**', async (route) => {
     const body = route.request().postDataJSON();
     const isDoc = (body.tools ?? []).some((t) => t.name === 'record_evidence');
-    const content = isDoc ? [{ type: 'tool_use', id: 'tu', name: 'record_evidence', input: answer }] : [{ type: 'text', text: 'The pump trip drops the pressure to vapour along the rising main between CH 1,900 and 2,800 m: the high point at CH 2,600 is above the falling hydraulic grade line, and a vapour cavity of about 16 L forms there and collapses at 19 s.\n\nRecommended: an air vessel of 4.5 m³ at the pump discharge (sized for you in Protection sizing) and anti-slam air valves at the high points. Every change can be undone.' }];
+    const content = isDoc ? [{ type: 'tool_use', id: 'tu', name: 'record_evidence', input: answer }] : [{ type: 'text', text: 'The air vessel at PS-D holds this main: the lowest pressure is −2.8 m in M4, 118.7 s after the trip, when the air at HP2600 has left. That is only 0.2 m above your limit of −3.0 m.\n\nThe highest pressure is 82.5 m, 52 % of the pipe class, and no vapour forms. For more margin I can enlarge the vessel and run the cases again. Every change can be undone.' }];
     if (body.stream) {
       // the copilot streams: answer as Anthropic's server-sent events
       const ev = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
@@ -113,8 +113,10 @@ try {
   await p.waitForSelector('.pv-best', { timeout: 600000 }); await shot('13-protection.png', 'Protection designs sized, tested in every case, costed and compared, with the one to choose and why');
   await p.locator('.stage').nth(4).click(); await p.waitForTimeout(2500); await shot('14-report.png', 'The engineering report, live beside its options, in English or Arabic');
   // what 3.3 adds: scenarios of one model, side by side
-  await p.locator('.stage').nth(1).click(); await p.locator('.dtab', { hasText: 'Scenarios' }).click(); await p.getByRole('button', { name: 'Make the first scenario' }).click(); await p.waitForTimeout(600);
-  await p.locator('.scm button', { hasText: '+ Child' }).first().click(); await p.waitForTimeout(500);
+  await p.locator('.stage').nth(3).click(); await p.locator('.dtab', { hasText: 'Compare options' }).click();
+  const cards = await p.locator('.pv-card').count(), wanted = [/^Air vessel at the pumps/, /^Air vessel and air valves/, /^Feed tank/, /^Air valve plan/];
+  for (const w of wanted) for (let i = 0; i < cards; i++) if (w.test((await p.locator('.pv-card').nth(i).innerText()).trim())) { await p.locator('.pv-card').nth(i).click(); await p.waitForTimeout(250); await p.getByRole('button', { name: 'Add as a scenario' }).click(); await p.waitForTimeout(500); await p.locator('.stage').nth(3).click(); await p.locator('.dtab', { hasText: 'Compare options' }).click(); break; }
+  await p.locator('.stage').nth(1).click(); await p.locator('.dtab', { hasText: 'Scenarios' }).click(); await p.waitForTimeout(500);
   await p.getByRole('button', { name: /^Run \d+ scenarios$/ }).click(); await p.waitForTimeout(1500); await p.waitForFunction(() => !document.querySelector('.scm .spinner'), null, { timeout: 180000 });
   await p.locator('.scm .seg-btn', { hasText: 'Results' }).click().catch(() => {});
   await shot('16-scenarios.png', 'Scenarios of one model, each keeping only what it changes, run together and compared');
@@ -126,7 +128,7 @@ try {
   // 4. copilot
   await p.locator('.ptab', { hasText: 'Copilot' }).click();
   await p.waitForSelector('.copilot-body textarea', { timeout: 20000 });
-  await p.locator('.copilot-body textarea').fill('Why does the pressure fall to vapour, and how do I protect this main?');
+  await p.locator('.copilot-body textarea').fill('Is this main protected, and with how much margin?');
   await p.locator('.copilot-body button', { hasText: /^Send$/ }).click();
   await p.waitForSelector('.copilot-body .msg.assistant', { timeout: 20000 });
   await shot('04-ai-copilot.png', 'An AI copilot with your own AI account: it reads the model, runs the engines and explains the results');
