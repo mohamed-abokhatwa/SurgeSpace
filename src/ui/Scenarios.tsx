@@ -50,7 +50,7 @@ export function Scenarios({ net, setProject, rows, setRows, onResults, onOpenRun
 
   if (!cases.length) return <div className="sm-empty"><Ic name="cases" size={30} /><b>{tr('One model, several scenarios')}</b><p>{tr('Keep this model as the base and try others beside it: with and without protection, one pump or two, today and in twenty years. A scenario keeps only what it changes; the rest follows the one it builds on.')}</p><button className="btn primary" onClick={() => { const n = addCase(ensureCases(net), 'Scenario 1', true); setProject(n, 'New scenario'); setPicked(n.activeCase!); }}>{tr('Make the first scenario')}</button></div>;
   return (
-    <div className="sm">
+    <div className="scm">
       <header className="sm-head">
         <div className="seg" role="tablist" aria-label={tr('Scenarios')}>{VIEWS.map(([k, l]) => <button key={k} role="tab" aria-selected={view === k} className={`seg-btn ${view === k ? 'on' : ''}`} onClick={() => setView(k)}>{tr(l)}</button>)}</div>
         <span className="sm-gap" />
