@@ -1480,3 +1480,4 @@ details.pgroup > summary:hover { color: var(--select); }
 .cell.boxed { box-shadow: none; border-color: var(--line-2); padding-inline: 8px; } textarea { background: var(--panel); } .dock-body table.grid select.cell { min-width: 96px; } .dock-body table.grid td.mono, .dock-body table.grid td .mono { font-family: var(--sans); font-variant-numeric: tabular-nums; }
 /* the ribbon of a narrow window: tighter, and the AI group (also in the menu and beside Properties) gives way */
 @media (max-width: 1500px) { .rb { min-width: 46px; padding: 4px 3px; } .rgroup { padding: 0 5px; } } @media (max-width: 1420px) { .ribbon .rgroup.ai { display: none; } }
+.duo-b { container-type: inline-size; } @container (max-width: 470px) { .duo-t .btn > span { display: none; } }
