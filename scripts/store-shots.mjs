@@ -1,5 +1,5 @@
-// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.2, taken from the demo build.
-//   npm run build:demo && node scripts/store-shots.mjs store/images/v32
+// Microsoft Store screenshots (1920×1080) for SurgeSpace 3.3, taken from the demo build.
+//   npm run build:demo && node scripts/store-shots.mjs store/images/v33
 // The AI steps use a stand-in AI server inside the browser (no account needed), as in the interface tests.
 import { chromium } from 'playwright';
 import { spawn, execFileSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = process.argv[2] ?? join(here, '..', 'store', 'images', 'v32');
+const out = process.argv[2] ?? join(here, '..', 'store', 'images', 'v33');
 mkdirSync(out, { recursive: true });
 const tmp = join(tmpdir(), `ss-shots-${process.pid}`); mkdirSync(tmp, { recursive: true });
 const ky4 = join(tmp, 'KY4 distribution plan.dxf');
@@ -112,6 +112,12 @@ try {
   await p.locator('.stage').nth(3).click(); await p.waitForTimeout(400); await p.locator('.pv-start .btn.primary').click();
   await p.waitForSelector('.pv-best', { timeout: 600000 }); await shot('13-protection.png', 'Protection designs sized, tested in every case, costed and compared, with the one to choose and why');
   await p.locator('.stage').nth(4).click(); await p.waitForTimeout(2500); await shot('14-report.png', 'The engineering report, live beside its options, in English or Arabic');
+  // what 3.3 adds: scenarios of one model, side by side
+  await p.locator('.stage').nth(1).click(); await p.locator('.dtab', { hasText: 'Scenarios' }).click(); await p.getByRole('button', { name: 'Make the first scenario' }).click(); await p.waitForTimeout(600);
+  await p.locator('.scm button', { hasText: '+ Child' }).first().click(); await p.waitForTimeout(500);
+  await p.getByRole('button', { name: /^Run \d+ scenarios$/ }).click(); await p.waitForTimeout(1500); await p.waitForFunction(() => !document.querySelector('.scm .spinner'), null, { timeout: 180000 });
+  await p.locator('.scm .seg-btn', { hasText: 'Results' }).click().catch(() => {});
+  await shot('16-scenarios.png', 'Scenarios of one model, each keeping only what it changes, run together and compared');
   await p.keyboard.press('Control+k'); await p.locator('.pal-in').fill('import (epanet'); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
   const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('.modal .btn.primary').first().click()]); await fc.setFiles(join(here, '..', 'validation', 'data', 'ky4.inp'));
   await p.waitForSelector('.receipt', { timeout: 30000 }); await shot('15-import-receipt.png', 'After an import: what was read, what was assumed, and what the file holds that was not read');
