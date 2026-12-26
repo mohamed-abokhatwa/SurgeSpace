@@ -97,5 +97,13 @@ export function make(seed: number): Made {
     if ((all || R4() < 0.08) && !nodes.some((q) => q.outlet)) { const w = free(); if (w) { const k = R4(); w.outlet = { diameter: r3(d * v(0.08, 0.35)), trigger: 'time', ...(k < 0.35 ? { time: r3(v(1, 4)), openTime: r3(v(0, 6)) } : { closes: true, ...(k < 0.7 ? { time: r3(v(1, 4)), openTime: r3(v(0.2, 12)) } : {}), ...(R4() < 0.35 ? { initialAir: r3(d * d * v(0.5, 8)) } : {}) }) }; tags.push(w.outlet.initialAir ? 'outlet with air' : w.outlet.closes ? 'running outlet' : 'outlet'); } }
     for (const q of nodes) if (q.sav && (all ? R4() < 0.5 : R4() < 0.2)) { q.sav.closeOn = 'pressure'; tags.push('closes by pressure'); }
   }
+  { // tanks that fill, empty and spill, with a pipe of their own to fill them, from the top, through a float valve (own random numbers)
+    const R5 = rng(seed ^ 0x2f1b4c6d), v = (a: number, b: number) => a + (b - a) * R5(), all = !!process.env.TANK, w = at('E'), p = pipes.find((q) => q.to === 'E');
+    if ((all || R5() < 0.08) && p && !net.valves.some((q) => q.to === 'E')) {
+      delete w.surface; delete w.headSchedule; delete w.topInlet; const level = 4, low = r3(v(0.5, 3.5)), high = r3(v(4.1, 6)), D = r3(d * v(4, 25)); w.storage = { initLevel: level, minLevel: low, maxLevel: high, diameter: D, ...(R5() < 0.3 ? { overflow: true, weir: { coefficient: 1.8, length: r3(v(1, 5)) } } : {}), ...(R5() < 0.2 ? { inflow: r3(Q * v(0, 0.3)) } : {}) }; tags.push('tank');
+      const out = r3(Q * v(0.3, 1.3)); nodes.push({ id: 'o1', kind: 'junction', x: w.x + 400, y: 0, elev: r3(w.head! - v(8, 25)), demand: out }); pipes.push({ id: 'out', from: 'E', to: 'o1', length: r3(v(100, 1500)), diameter: d, roughness: eps, wavespeed: a, pressureClass: 160 });
+      if (R5() < 0.7) { const top = R5() < 0.5, fl = R5() < 0.4; w.storage.inlet = { pipe: p.id, ...(top ? { top: r3(high + v(0.1, 1)) } : {}), ...(fl ? { float: { start: r3(v(2, 3.9)), closed: r3(high - 0.05), diameter: d, kOpen: r3(v(1, 6)) } } : {}) }; tags.push(top ? 'filled from above' : 'filling pipe', ...(fl ? ['float valve'] : [])); }
+    }
+  }
   return { net, tags };
 }

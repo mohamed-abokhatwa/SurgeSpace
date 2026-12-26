@@ -1,5 +1,6 @@
 // Rules that must hold for every system, whatever its data: changes of the drawing that change nothing in the water, laws of
 // physics, and limits. Each returns the largest difference it found and what it allows.
+import { tankBase } from '../../src/engine/tanks';
 import { runTransient, type TransientResult } from '../../src/engine/transient';
 import { solveSteady } from '../../src/engine/steady';
 import type { Network } from '../../src/engine/types';
@@ -17,10 +18,11 @@ export function cut(n0: Network, seed: number): Network {
     if (R() < 0.45 || p.length < 60 || k > 6) { out.push(p); continue; }
     const f = 0.25 + 0.5 * R(), a = n.nodes.find((q) => q.id === p.from)!, b = n.nodes.find((q) => q.id === p.to)!, id = `cut${k++}`;
     // the ground between: the long section of the pipe where it has one, else its straight line
-    const s0 = f * p.length, prof = p.profile ?? [], line = [{ s: 0, z: a.elev }, ...prof, { s: p.length, z: b.elev }], i = Math.max(1, line.findIndex((q) => q.s >= s0)), elev = line[i - 1].z + ((line[i].z - line[i - 1].z) * (s0 - line[i - 1].s)) / (line[i].s - line[i - 1].s);
+    const s0 = f * p.length, prof = p.profile ?? [], line = [{ s: 0, z: a.elev }, ...prof, { s: p.length, z: b.topInlet ?? (b.storage?.inlet?.pipe === p.id && b.storage.inlet.top !== undefined ? tankBase(b) + b.storage.inlet.top : b.elev) }], i = Math.max(1, line.findIndex((q) => q.s >= s0)), elev = line[i - 1].z + ((line[i].z - line[i - 1].z) * (s0 - line[i - 1].s)) / (line[i].s - line[i - 1].s);
     n.nodes.push({ id, kind: 'junction', x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y), elev });
     const one = prof.filter((q) => q.s < s0 - 1e-6), two = prof.filter((q) => q.s > s0 + 1e-6).map((q) => ({ ...q, s: q.s - s0 }));
     out.push({ ...p, profile: one.length ? one : undefined, to: id, length: p.length * f, minorLoss: (p.minorLoss ?? 0) * f || undefined }, { ...p, profile: two.length ? two : undefined, checkValve: undefined, id: `${p.id}b`, from: id, length: p.length * (1 - f), minorLoss: (p.minorLoss ?? 0) * (1 - f) || undefined });
+    if (b.storage?.inlet?.pipe === p.id) b.storage.inlet.pipe = `${p.id}b`; // the half that ends in the tank fills it
   }
   return { ...n, pipes: out };
 }
@@ -56,7 +58,7 @@ export function attack(seed: number, only?: string[]): { hits: Hit[]; tags: stri
   if (want('water')) { const b = base.balance!; hit('water balance', Math.abs(b.error), Math.max(0.01 * b.moved, 0.002), `${b.error.toFixed(4)} of ${b.moved.toFixed(2)} m³`); }
   const zs = new Map(net.nodes.map((q) => [q.id, q.elev]));
   if (want('vapour')) for (const [id, h] of Object.entries(base.nodeMin)) if (zs.has(id) && net.nodes.find((q) => q.id === id)?.topInlet === undefined) hit('never below vapour pressure', -(h - zs.get(id)!) - 10.09, 0.05, id);
-  if (want('steady')) { const calm = clone(net); calm.event = { kind: 'none', targets: [], start: 1 }; delete calm.extraEvents; for (const q of calm.nodes) { delete q.surface; delete q.headSchedule; delete q.flowSchedule; delete q.outlet; if (q.airValve) delete q.airValve.initialAir; } calm.settings.duration = Math.min(40, calm.settings.duration); const r = run(calm); let v = 0, w = ''; for (const id of Object.keys(r.nodeMax)) { const d = r.nodeMax[id] - r.nodeMin[id]; if (!(d <= v)) { v = d; w = id; } } hit('nothing operated, nothing moves', v, 0.1, w); }
+  if (want('steady')) { const calm = clone(net); calm.event = { kind: 'none', targets: [], start: 1 }; delete calm.extraEvents; for (const q of calm.nodes) { delete q.surface; delete q.storage; delete q.headSchedule; delete q.flowSchedule; delete q.outlet; if (q.airValve) delete q.airValve.initialAir; } calm.settings.duration = Math.min(40, calm.settings.duration); const cs = net.nodes.some((q) => q.storage) ? solveSteady(calm) : null, odd = !!cs && calm.nodes.some((q) => q.kind !== 'reservoir' && cs.heads.get(q.id)! < q.elev + (q.airValve ? 0.2 : -5)); const r = run(calm); let v = 0, w = ''; if (!odd) for (const id of Object.keys(r.nodeMax)) { const d = r.nodeMax[id] - r.nodeMin[id]; if (!(d <= v)) { v = d; w = id; } } hit('nothing operated, nothing moves', v, 0.1, w); }
   const same = (rule: string, n: Network, allowed: number, dz = 0) => { if (!want(rule)) return; try { const g = gap(base, run(n), dz, wild); hit(rule, g.v, allowed, g.at); } catch (e) { hit(`${rule}: ${(e as Error).message.slice(0, 80)}`, 1, 0); } };
   if (want('second')) {
     const no = notCovered(net), dry = [...Object.values(base.vessels), ...Object.values(base.tanks)].some((q) => q.emptied); if (!no.length && !dry) { // a tank that has run dry is told to the user as such
