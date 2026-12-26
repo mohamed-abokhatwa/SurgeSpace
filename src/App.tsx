@@ -1100,7 +1100,7 @@ export default function App() {
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
-  const bodyCols = `${leftOn ? '276px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
+  const bodyCols = `${leftOn ? '288px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
   return (
     <DipContext.Provider value={{ net, result: stale ? null : result, busy: !!busy, locked: !lic.features.protectionSizing, size: doSizeDip }}>
