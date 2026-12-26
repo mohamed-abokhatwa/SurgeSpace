@@ -60,7 +60,7 @@ export function EnergyTab({ net, setNet, result }: { net: Network; setNet: SetNe
           {t.co2 ? <div className="stat"><b>{((w.kwh / days) * t.co2).toFixed(0)} kg</b><span>CO₂ {tr('a day')}</span></div> : null}
         </div>
         <Chart height={170} xLabel={tr('Time (h)')} yLabel="kW" series={[{ name: 'kW', color: '#ea580c', x: result!.times.map((x) => x / 3600), y: w.kw }]} />
-        {t.times?.length ? <Chart height={110} xLabel={tr('Time (h)')} yLabel={`${t.currency}/kWh`} series={[{ name: tr('Price'), color: '#64748b', x: result!.times.map((x) => x / 3600), y: result!.times.map((x) => priceAt(t, x + start)) }]} /> : null}
+        {t.times?.length ? <Chart height={110} xLabel={tr('Time (h)')} yLabel={`${t.currency}/kWh`} series={[{ name: tr('Price'), color: '#64748b', ...(() => { const end = result!.times[result!.times.length - 1], x: number[] = [], y: number[] = []; for (let q = 0; q <= end; q += 900) { const v = priceAt(t, q + start); if (y.length && y[y.length - 1] !== v) { x.push(q / 3600); y.push(y[y.length - 1]); } x.push(q / 3600); y.push(q >= end && y.length ? y[y.length - 1] : v); } return { x, y }; })() }]} /> : null}
       </>}
       {!result && <p className="hint">{tr('Run the day to see what the pumps take.')}</p>}
     </div>

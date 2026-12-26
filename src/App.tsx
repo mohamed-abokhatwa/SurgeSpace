@@ -45,7 +45,7 @@ import { fmtQ, setUnits, uLabel, toShow, useUnits } from './app/units';
 import { Properties } from './ui/Properties';
 import { OperationsPanel } from './ui/Operations';
 import { CasesPanel, addCase, syncActive } from './ui/Cases';
-import { surgeFromTime } from './app/cases';
+import { surgeFromTime, switchCase } from './app/cases';
 import { epsPipeColours, type EPSColour } from './ui/epsColours';
 import { clock, type EPSResult } from './engine/eps';
 import { applyDir, setLang, tr, useLang } from './app/i18n';
@@ -1100,7 +1100,7 @@ export default function App() {
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
-  const bodyCols = `${leftOn ? '264px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
+  const bodyCols = `${leftOn ? '276px' : '30px'} minmax(0, 1fr) ${rightOn ? (right === 'ai' ? '400px' : '340px') : '0px'}`;
 
   return (
     <DipContext.Provider value={{ net, result: stale ? null : result, busy: !!busy, locked: !lic.features.protectionSizing, size: doSizeDip }}>
@@ -1408,7 +1408,7 @@ export default function App() {
                 {bottom === 'section' && <Suspense fallback={LOADING}><SectionEditor net={net} setNet={setNet} a={route[0]} b={route[1]} onSelect={setSelected} paste={pasteLevels} setPaste={setPasteLevels} /></Suspense>}
                 {bottom === 'tables' && <Suspense fallback={LOADING}><DataSheets net={net} setNet={setNet} result={result} onSelect={(r) => setSelected(r)} selected={selected} /></Suspense>}
                 {bottom === 'cases' && <div className="sc-wrap"><Suspense fallback={LOADING}><StandardCases net={net} run={caseRun} stale={caseRun?.net !== net} running={casesMsg} off={casesOff} setOff={setCasesOff} onRun={(l) => void doCases(l)} onOpen={openCase} onStop={() => { cancelAll(); setCasesMsg(null); }} /></Suspense>
-                  <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Alternatives you keep in the project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
+                  <details className="sc-own" open={!!net.cases?.length}><summary>{tr('Cases of this project')}{net.cases?.length ? ` (${net.cases.length})` : ''}</summary><CasesPanel net={net} setProject={setProject} busy={!!busy} setBusy={setBusy} onResults={(r) => { setCaseRes(r); setOverlayIds(r.filter((c) => c.id !== net.activeCase).map((c) => c.id).slice(0, 3)); }} /></details></div>}
                 {bottom === 'report' && result && <Suspense fallback={LOADING}><ReportStage net={act} result={result} trust={trust} checks={checks} route={route} nodes={graphs.filter((g) => g.ref.type === 'node').map((g) => g.ref.id)} version={__APP_VERSION__} full={lic.features.exportFiles} onSaveInfo={(info) => setNetRaw((n) => { const x = { ...n, report: info }; netRef.current = x; return x; })} onDraftAI={() => aiTask(AI_TASKS.find((t) => t.id === 'report')!)} onNeedPro={() => allowed(false, 'Printing and saving the report is part of SurgeSpace Pro.')} /></Suspense>}
                 {bottom === 'whatif' && <Suspense fallback={LOADING}><WhatIf net={net} run={whatIf} setRun={setWhatIf} locked={!lic.features.uncertainty} onNeedPro={() => allowed(false, 'The what-if study is part of SurgeSpace Pro.')} onUse={(f, l) => { setNet(f, l); void run(undefined, false, true); }} /></Suspense>}
                 {bottom === 'filling' && <Suspense fallback={LOADING}><FillView net={act} route={route} /></Suspense>}
@@ -1509,7 +1509,7 @@ export default function App() {
       </div>
 
       <footer className="statusbar">
-        <span>{activeCase ? <>Case: <b>{activeCase.name}</b></> : <b>{net.name}</b>}</span>
+        <span>{activeCase ? <>{tr('Case')}: {net.cases!.length > 1 ? <select className="sb-case" value={activeCase.id} onChange={(e) => setProject(switchCase(net, e.target.value), 'Switch case')} aria-label={tr('Case')}>{net.cases!.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select> : <b>{activeCase.name}</b>}</> : <b>{net.name}</b>}</span>
         <span className="sep" />
         <span>{net.nodes.length} {net.nodes.length === 1 ? 'node' : 'nodes'} · {net.pipes.length} {net.pipes.length === 1 ? 'pipe' : 'pipes'} · {net.pumps.length} {net.pumps.length === 1 ? 'pump' : 'pumps'} · {net.valves.length} {net.valves.length === 1 ? 'valve' : 'valves'}</span>
         <span className="sep" />

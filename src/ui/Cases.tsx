@@ -1,6 +1,6 @@
 // Cases: named variants of the model (with / without a vessel, different closure times, future demand…).
 // Each case is a complete copy, so it can be edited, run and compared on its own. Run all → side-by-side table.
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { Network } from '../engine/types';
 import type { TransientResult } from '../engine/transient';
 import type { Check } from '../engine/analysis';
@@ -86,11 +86,11 @@ export function CasesPanel({ net, setProject, busy, setBusy, onResults }: { net:
         <table className="grid cases-table">
           <thead><tr><th></th><th>Case</th><th>Inherits from</th><th>{tr('Shares with other cases')}</th><th>Differs from {base?.name ?? 'base'}</th><th>Notes</th><th></th></tr></thead>
           <tbody>{synced.map((c, k) => (
-            <tr key={c.id} className={c.id === net.activeCase ? 'sel' : ''}>
+            <Fragment key={c.id}><tr className={c.id === net.activeCase ? 'sel' : ''}>
               <td><input type="radio" checked={c.id === net.activeCase} onChange={() => setProject(switchCase(net, c.id), 'Switch case')} aria-label={`Edit ${c.name}`} /></td>
               <td>{editing === c.id ? <input className="cell" autoFocus defaultValue={c.name} onBlur={(e) => { setEditing(null); setProject({ ...net, cases: syncActive(net).map((x) => (x.id === c.id ? { ...x, name: e.target.value || x.name } : x)) }, 'Rename case'); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} /> : <button className="linkbtn" onDoubleClick={() => setEditing(c.id)} onClick={() => c.id !== net.activeCase && setProject(switchCase(net, c.id), 'Switch case')} title="Click to edit this case, double-click to rename"><b>{c.name}</b></button>}</td>
               <td className="small">{c.parent ? <>{synced.find((x) => x.id === c.parent)?.name ?? '—'} <span className="muted">({diffSize(c.diff)} change{diffSize(c.diff) === 1 ? '' : 's'})</span> <button className="linkbtn small" title="Make it a complete, independent copy" onClick={() => setProject(detachCase(net, c.id), 'Detach case')}>detach</button></> : <span className="muted">—</span>}</td>
-              <td className="small"><button className="linkbtn small" aria-expanded={parts === c.id} onClick={() => setParts(parts === c.id ? null : c.id)}>{c.share ? Object.entries(c.share).map(([g, id]) => `${tr(GROUPS.find((x) => x.key === g)!.name)} = ${synced.find((x) => x.id === id)?.name ?? '?'}`).join(' · ') : tr('nothing')} ▾</button>{parts === c.id && <PartTable cases={synced} self={c.id} value={(g) => c.share?.[g] ?? ''} own={tr('its own')} onPick={(g, id) => setProject(shareWith(net, c.id, g, id || null), 'Share with a case')} />}</td>
+              <td className="small"><button className="linkbtn small" aria-expanded={parts === c.id} onClick={() => setParts(parts === c.id ? null : c.id)}>{c.share ? Object.entries(c.share).map(([g, id]) => `${tr(GROUPS.find((x) => x.key === g)!.name)} = ${synced.find((x) => x.id === id)?.name ?? '?'}`).join(' · ') : tr('nothing')} ▾</button></td>
               <td className="small muted">{k === 0 ? 'reference' : diffModels(base.model, c.model).join(' · ') || 'identical'}</td>
               <td><input className="cell" defaultValue={c.notes ?? ''} placeholder="notes" onBlur={(e) => setProject({ ...net, cases: syncActive(net).map((x) => (x.id === c.id ? { ...x, notes: e.target.value || undefined } : x)) }, 'Case notes')} /></td>
               <td style={{ whiteSpace: 'nowrap' }}>
@@ -98,6 +98,7 @@ export function CasesPanel({ net, setProject, busy, setBusy, onResults }: { net:
                 {k > 0 && <button className="btn ghost small" title="Delete" onClick={() => setProject(deleteCase(net, c.id), 'Delete case')}>✕</button>}
               </td>
             </tr>
+            {parts === c.id && <tr className="part-row"><td /><td colSpan={9}><PartTable cases={synced} self={c.id} value={(g) => c.share?.[g] ?? ''} own={tr('its own')} onPick={(g, id) => setProject(shareWith(net, c.id, g, id || null), 'Share with a case')} /></td></tr>}</Fragment>
           ))}</tbody>
         </table>
       )}

@@ -27,5 +27,8 @@ export function importScenarios(data: Uint8Array, name: string, o: { open?: numb
   }
   const shown = cases.find((c) => c.id === `s${first.scenario}`) ?? cases[0], off = (c: ModelCase) => lists.reduce((q, l) => q + (c.model[l] as { off?: boolean }[]).filter((x) => x.off).length, 0), left = cases.filter((c) => off(c)).length;
   const notes = [...first.notes.filter((x) => !/^The file holds \d+ scenarios/.test(x)), `${cases.length} scenarios of the file were opened as cases (Operate, Cases): ${cases.slice(0, 8).map((c) => c.name).join(', ')}${cases.length > 8 ? ` and ${cases.length - 8} more` : ''}. "${shown.name}" is shown; the notes above are about it.${left ? ` What a scenario does not use stays on the drawing, out of use (${left} of them leave something out).` : ''}`, ...failed.map((f) => `A scenario could not be opened. ${f}`)];
+  // the receipt of every case says which scenario it is; that others lie in the file is no news any more
+  const said = (x: unknown): unknown => (typeof x === 'string' ? x.replace(/^The file holds \d+ scenarios.*"(.*)" was taken\.$/, 'Scenario "$1" of the file; the others are the other cases of this project.') : Array.isArray(x) ? x.map(said) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, said(v)])) : x);
+  for (const c of cases) if (c.model.receipt) { c.model = { ...c.model, receipt: said(c.model.receipt) as Network['receipt'] }; } for (const c of cases) if (c.parent) c.diff = diffModel(cases.find((q) => q.id === c.parent)!.model, c.model);
   return { network: { ...structuredClone(shown.model), cases, activeCase: shown.id } as Network, notes, cases: cases.length, failed };
 }

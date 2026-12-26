@@ -2,7 +2,7 @@
 // time, and Manning friction; then the codes and units of discharges to the open air, turbines, surge valves, pumps and tanks. The table and
 // column names and the codes are those of real files; the values are of this test.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
-import { closingShape, importModelDb } from '../src/app/modelDb'; import { dbValue } from '../src/app/dbDay'; import { lossFromCv } from '../src/engine/tanks'; import { patternFactor, runEPS } from '../src/engine/eps'; import { assumptions, settle } from '../src/app/guess'; import { solveSteady } from '../src/engine/steady'; import { runTransient } from '../src/engine/transient';
+import { importScenarios } from '../src/app/dbScenarios'; import { activeNet } from '../src/engine/active'; import { closingShape, importModelDb } from '../src/app/modelDb'; import { dbValue } from '../src/app/dbDay'; import { lossFromCv } from '../src/engine/tanks'; import { patternFactor, runEPS } from '../src/engine/eps'; import { assumptions, settle } from '../src/app/guess'; import { solveSteady } from '../src/engine/steady'; import { runTransient } from '../src/engine/transient';
 let ok = 0, bad = 0; const t = (name: string, pass: boolean, info: unknown = '') => { if (pass) ok++; else bad++; console.log(`${pass ? 'PASS' : 'FAIL'} ${name}${info === '' ? '' : ` (${typeof info === 'string' ? info : JSON.stringify(info)})`}`); };
 const near = (a: number | undefined, b: number, e: number) => a !== undefined && Math.abs(a - b) <= e;
 const sqlite = await import('node:sqlite').catch(() => null);
@@ -10,10 +10,11 @@ if (!sqlite) { console.log('SKIP: this Node has no SQLite to write the test file
 const { DatabaseSync } = sqlite as unknown as { DatabaseSync: new (p: string) => { exec: (s: string) => void; prepare: (s: string) => { run: (...a: unknown[]) => void }; close: () => void } };
 const ft = 0.3048, psi = 0.70307, D = { AlternativeID: 5 };
 type Rows = Record<string, unknown>[];
+let last = new Uint8Array();
 const read = (tables: Record<string, Rows>) => {
   const dir = mkdtempSync(join(tmpdir(), 'ss-')), file = join(dir, 'm.sqlite'), db = new DatabaseSync(file);
   for (const [n, rows] of Object.entries(tables)) { const k = [...new Set(rows.flatMap((x) => Object.keys(x)))]; db.exec(`CREATE TABLE "${n}" (${k.map((c) => `"${c}" ${typeof rows[0][c] === 'string' ? 'CHAR' : 'DOUBLE'}`).join(', ')})`); const q = db.prepare(`INSERT INTO "${n}" VALUES (${k.map(() => '?').join(', ')})`); for (const x of rows) q.run(...k.map((c) => x[c] ?? null)); }
-  db.close(); const bytes = new Uint8Array(readFileSync(file)); rmSync(dir, { recursive: true }); return importModelDb(bytes, 'm');
+  db.close(); const bytes = new Uint8Array(readFileSync(file)); rmSync(dir, { recursive: true }); last = bytes; return importModelDb(bytes, 'm');
 };
 /** R-1 — P-1 — X — P-2 — R-2 (or J-2): one element in the middle of a line. */
 const line = (kind: string, more: Record<string, Rows>, o: { end?: number; engine?: Record<string, number>; wave?: number[]; hammer?: Record<string, number>[] } = {}) => {
@@ -138,4 +139,11 @@ const make = (surge: Record<string, number>, valveInches: boolean) => {
   const day = runEPS({ ...n, rules: undefined, controls: undefined }); t('the day runs, and the float valve holds the tank', Math.max(...day.level.X) < 4.5 && day.warnings.every((w) => !/converge/.test(w)), Math.max(...day.level.X)); }
 t('units of controls', [['933.5 ft', 284.531], ['12 psi', 8.437], ['1,200 gpm', 0.075708], ['3 hours', 10800], ['250.5 kPa', 25.544]].every(([a, b]) => near(dbValue(a as string)!, b as number, 1e-3 * (b as number))) && dbValue('5 furlongs') === null);
 t('closing characteristics of that program', near(closingShape('butterfly')[10][1], 0.5 ** 1.85, 1e-5) && near(closingShape('needle')[10][1], 0.75, 1e-5) && near(closingShape('globe')[5][1], 0.25, 1e-5));
+{ // every scenario as a case
+  line('IdahoJunction', {
+    HMIModelingElement: [['R-1', 'X', 'R-2'], ['P-1', 'P-2']].flatMap((a, j) => a.map((Label, i) => ({ ElementID: (j ? 100 : 10) + i, Label, IsDeleted: 0 }))).concat([{ ElementID: 1, Label: 'Base', IsDeleted: 0 }, { ElementID: 2, Label: 'Shut', IsDeleted: 0 }]),
+    HMIScenario: [{ ScenarioID: 1, IsDeleted: 0, ParentID: 0 }, { ScenarioID: 2, IsDeleted: 0, ParentID: 1 }], HMIAlternative: [{ AlternativeID: 5, ParentID: 0 }, { AlternativeID: 6, ParentID: 5 }], HMIScenarioAlternative: [{ ScenarioID: 1, AlternativeID: 5 }, { ScenarioID: 2, AlternativeID: 6 }],
+    BaseLink_HMIActiveTopology_Data: [{ DomainElementID: 101, AlternativeID: 5, HMIActiveTopologyIsActive: 1 }, { DomainElementID: 101, AlternativeID: 6, HMIActiveTopologyIsActive: 0 }], BaseIdahoNode_HMIActiveTopology_Data: [{ DomainElementID: 12, AlternativeID: 5, HMIActiveTopologyIsActive: 1 }, { DomainElementID: 12, AlternativeID: 6, HMIActiveTopologyIsActive: 0 }] });
+  const m = importScenarios(last, 'm'), base = m.network.cases!.find((c) => c.name === 'Base')!, shut = m.network.cases!.find((c) => c.name === 'Shut')!, off = (c: typeof base) => [...c.model.nodes, ...c.model.pipes].filter((x) => x.off).map((x) => x.id).sort().join();
+  t('all scenarios as cases, the child on its parent', m.cases === 2 && !m.failed.length && shut.parent === base.id && !!shut.diff); t('what a scenario leaves out stays, out of use', off(base) === '' && off(shut) === 'P-2,R-2' && shut.model.pipes.length === 2, off(shut)); t('and is not calculated', activeNet(shut.model as never).pipes.length === 1 && activeNet(base.model as never).pipes.length === 2); t('the notes tell of the cases', /2 scenarios of the file were opened as cases/.test(m.notes.join())); }
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);
