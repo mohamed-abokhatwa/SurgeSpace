@@ -32,7 +32,9 @@ import { ProtectionPanel } from './ui/panels';
 import { PointHistory, ProfileView, type PipePoint } from './ui/ProfileView';
 import { ProfilePicker, ProfileSet } from './ui/ProfileSet';
 import { LicenceDialog, TellUsDialog, useLicence } from './license/LicenceDialog';
-import { initLicence, planLabel } from './license/licence';
+import { getLicence, initLicence, planLabel } from './license/licence';
+import { AcademicAsk, RenewNote } from './license/Academic';
+import { countRun } from './license/ask';
 import { canTestAirValves } from './license/core';
 import { defaultRoute, findRoute, download, pressureColor, PRESSURE_STOPS } from './ui/util';
 import { MenuBar, ContextMenu, RibbonDrop, type Menu, type MenuItem } from './ui/MenuBar';
@@ -160,6 +162,8 @@ const safeName = (s: string) => s.replace(/[^\w-]+/g, '_') || 'model';
 const readLS = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const writeLS = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
 
+/** The licence window opened at the form for students and teachers. */
+const ACAD = 'academic';
 export default function App() {
   const units = useUnits();
   const lang = useLang();
@@ -368,7 +372,7 @@ export default function App() {
       setRunProg((p) => (p ? { ...p, stage: 'done', elapsed: (performance.now() - t0) / 1000 } : p));
       setTimeout(() => setRunProg((p) => (p?.stage === 'done' ? null : p)), 750);
       lastRun.current = { out, net: n };
-      setResult(out.result);
+      setResult(out.result); if (play && getLicence().plan === 'academic') countRun();
       setChecks(out.checks);
       setUnc(null);
       setStale(netRef.current !== n);
@@ -1178,7 +1182,7 @@ export default function App() {
   return (
     <DipContext.Provider value={{ net, result: stale ? null : result, busy: !!busy, locked: !lic.features.protectionSizing, size: doSizeDip }}>
     <div className="app2">
-      {home && <StartPage plan={planLabel(lic)} version={`v${__APP_VERSION__}`} showAtStart={showAtStart} setShowAtStart={setShowAtStart} autosave={lastSession}
+      {home && <StartPage plan={planLabel(lic)} offer={lic.renew ? 'renew' : lic.academic?.waiting ? 'waiting' : lic.source === 'licence' ? null : 'apply'} onAcademic={() => setLicReason(ACAD)} version={`v${__APP_VERSION__}`} showAtStart={showAtStart} setShowAtStart={setShowAtStart} autosave={lastSession}
         act={{
           blank: () => { setHome(false); newProject(); },
           wizard: () => setDialog('wizard'),
@@ -1602,7 +1606,9 @@ export default function App() {
       {palette && <Palette menus={menus} net={net} onGo={(r) => { setHome(false); goTo(r); }} onClose={() => setPalette(false)} />}
       {tourOn && <Tour onClose={endTour} />}
       {dialog === 'tellus' && <TellUsDialog where={`${left} · ${bottom} · ${net.name}`} onClose={() => setDialog(null)} />}
-      {licReason !== undefined && <LicenceDialog reason={licReason ?? undefined} onClose={() => setLicReason(undefined)} />}
+      {licReason !== undefined && <LicenceDialog reason={licReason === ACAD ? undefined : licReason ?? undefined} academic={licReason === ACAD} onClose={() => setLicReason(undefined)} />}
+      <RenewNote lic={lic} />
+      {lic.plan === 'academic' && !home && !runProg && dialog !== 'tellus' && <AcademicAsk onTell={() => setDialog('tellus')} />}
       <Suspense fallback={null}>
       {dialog === 'ai' && <AIAccountsDialog onClose={() => setDialog(null)} />}
       {dialog === 'script' && <ScriptDialog ctx={aiCtx} onClose={() => setDialog(null)} />}

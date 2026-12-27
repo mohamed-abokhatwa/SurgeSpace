@@ -33,7 +33,7 @@ const TIPS = [
   'Daily operation → “Surge run from this hour” starts a surge scenario from the worst hour of the day.',
 ];
 
-export function StartPage({ act, plan, version, showAtStart, setShowAtStart, autosave }: { act: StartActions; plan: string; version: string; showAtStart: boolean; setShowAtStart: (v: boolean) => void; autosave: Network | null }) {
+export function StartPage({ act, plan, offer, onAcademic, version, showAtStart, setShowAtStart, autosave }: { act: StartActions; plan: string; /** What the licence card offers a student or teacher. */ offer: 'apply' | 'waiting' | 'renew' | null; onAcademic: () => void; version: string; showAtStart: boolean; setShowAtStart: (v: boolean) => void; autosave: Network | null }) {
   const [recent, setRecent] = useState<RecentEntry[] | null>(null);
   useEffect(() => { void listRecent().then(setRecent); }, []);
   const examples = useMemo(() => EXAMPLES.map((e) => ({ id: e.id, net: e.make() })), []);
@@ -109,6 +109,9 @@ export function StartPage({ act, plan, version, showAtStart, setShowAtStart, aut
           <div className="side-card">
             <h3>{tr('Licence')}</h3>
             <b>{plan}</b>
+            {offer === 'renew' ? <button className="btn primary small" onClick={onAcademic}>{tr('Renew for a year')}</button>
+              : offer === 'waiting' ? <span className="small muted">{tr('Your academic application is being looked at.')}</span>
+              : offer === 'apply' ? <button className="linkbtn" onClick={onAcademic}>{tr('Student or teacher? Free for a year')}</button> : null}
             <span className="small muted">{tr('Help → About shows the version and the validation.')}</span>
           </div>
           <div className="side-card tip">

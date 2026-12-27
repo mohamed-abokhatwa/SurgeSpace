@@ -58,6 +58,28 @@
     document.querySelectorAll('.prose h2[id]').forEach((h) => io.observe(h));
   }
 
+  // free academic licence: form, code from the e-mail, licence code
+  const ac = document.getElementById('acform');
+  if (ac) {
+    const API = 'https://surgespace-licences.engspace.app', msg = ac.querySelector('.acmsg'), say = (t, bad) => { msg.textContent = t || ''; msg.classList.toggle('bad', !!bad); };
+    let step = 'form', email = '';
+    const go = (s) => { step = s; ac.querySelectorAll('.acstep').forEach((e) => { e.hidden = e.dataset.step !== s; }); const i = ac.querySelector('.acstep:not([hidden]) input'); if (s === 'code' && i) i.focus(); };
+    const post = async (p, b) => { try { const r = await fetch(API + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return await r.json(); } catch { return { ok: false, message: 'Could not reach the licence server. Check the connection and try again.' }; } };
+    ac.querySelector('[data-back]').addEventListener('click', () => { say(''); go('form'); });
+    ac.addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = new FormData(ac), v = (k) => String(f.get(k) || '').trim(), b = ac.querySelector('.acstep:not([hidden]) button[type=submit]');
+      if (step === 'form') {
+        const first = [...ac.querySelectorAll('[data-step=form] [required]')].find((i) => !i.checkValidity()); if (first) { first.reportValidity(); return; }
+      }
+      b.disabled = true; say('One moment…'); email = v('email');
+      const r = step === 'form' ? await post('/academic/apply', { role: v('role'), email, name: v('name'), university: v('university'), field: v('field'), agree: f.get('agree') === 'on' }) : await post('/academic/confirm', { email, code: v('code') });
+      b.disabled = false; say(r.message, !r.ok); if (!r.ok) return;
+      if (r.state === 'code') go('code');
+      else if (r.state === 'waiting') go('none');
+      else if (r.code) { document.getElementById('accode').textContent = r.code; go('done'); }
+    });
+  }
+
   const yr = document.getElementById('yr'); if (yr) yr.textContent = String(new Date().getFullYear());
 
   // WhatsApp: a plain link to a chat with the founder; the number is put together here, not in the HTML

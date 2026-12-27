@@ -18,11 +18,11 @@ export const openedFiles = () => invoke<OpenedFile[]>('opened_files');
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 /** The report as the page to print: the app itself is left out on paper (index.css, .print-host). */
-function hostReport(html: string) {
+export function hostReport(html: string) {
   document.querySelector('.print-host')?.remove();
   const doc = new DOMParser().parseFromString(html, 'text/html'), host = document.createElement('div');
   host.className = 'print-host'; host.dir = doc.documentElement.dir || 'ltr'; host.lang = doc.documentElement.lang || 'en';
-  const css = [...doc.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/@page[^{]*\{[^}]*\}/g, '').replace(/(^|[\s,}])body(?=\s*[{,])/g, '$1.print-body');
+  const css = [...doc.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/@page[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(/(^|[\s,}])body(?=\s*[{,])/g, '$1.print-body');
   const root = host.attachShadow({ mode: 'open' }), st = document.createElement('style'), body = document.createElement('div');
   st.textContent = css; body.className = 'print-body'; body.append(...doc.body.childNodes); root.append(st, body);
   document.body.append(host); document.documentElement.classList.add('has-print');

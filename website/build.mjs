@@ -31,9 +31,9 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const crest = (s) => `<span class="crest"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true"><span><svg viewBox="0 0 26 26"><path d="M2 15h4.5l2.6-10 4 16 2.6-9.5 2 3.5H24"/></svg></span></span>`;
 const mark = (tag = 'a') => `<${tag} class="mark"${tag === 'a' ? ' href="index.html" aria-label="SurgeSpace home"' : ''}>${crest()}<span class="mname"><small>EngSpace</small><span>SurgeSpace</span></span></${tag}>`;
 
-const NAV = [['features', 'features.html', 'Features'], ['ai', 'ai.html', 'From drawings'], ['proven', 'proven.html', 'Proven'], ['plans', 'plans.html', 'Plans'], ['docs', 'docs.html', 'Docs']];
+const NAV = [['features', 'features.html', 'Features'], ['ai', 'ai.html', 'From drawings'], ['proven', 'proven.html', 'Proven'], ['plans', 'plans.html', 'Plans'], ['education', 'education.html', 'Education'], ['docs', 'docs.html', 'Docs']];
 const MENU = [
-  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.3'], ['plans.html', 'Plans', 'Free, evaluation, licensed']]],
+  ['Product', [['features.html', 'Features', 'every element, both engines, the protection'], ['ai.html', 'Model from your drawings', 'and the AI copilot, with your own account'], ['download.html', 'Download', 'Windows and Mac · what is new in 3.4'], ['plans.html', 'Plans', 'Free, evaluation, licensed'], ['education.html', 'Education', 'free for students and teachers']]],
   ['Engineering', [['proven.html', 'Proven', 'checked against EPANET, benchmarks, theory'], ['docs/theory.html', 'Theory and validation', 'the methods behind every number'], ['docs/manual.html', 'User manual', ''], ['docs/tutorials.html', 'Tutorials', '']]],
   ['Help', [['support.html', 'Support', 'questions, licences, a new computer'], ['docs/api.html', 'Command API', 'automation and the copilot commands'], ['privacy.html', 'Privacy', 'your models stay on your computer']]],
   ['Engineering Workspace', [['https://engspace.app', 'engspace.app', 'the company behind SurgeSpace'], ['mailto:support@engspace.app', 'support@engspace.app', ''], ['#', 'WhatsApp · the founder', '', 'data-wa hidden']]],

@@ -48,6 +48,15 @@ export const ADMIN_HTML = String.raw`<!doctype html>
 
   <div class="card"><table><thead><tr><th>Customer</th><th>Plan</th><th>Code</th><th>Computer</th><th>Last seen</th><th>Until</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
 
+  <div class="card"><p>Students and teachers · free for a year. With the address of a known university the licence starts by itself; the others wait here for you.</p>
+    <div class="row" style="margin-bottom:10px">
+      <select id="aw"><option value="">all</option><option value="waiting">waiting for you</option><option value="active">licence running</option><option value="ended">ended</option><option value="student">students</option><option value="teacher">teachers</option><option value="refused">declined</option></select>
+      <input id="aq" placeholder="name, e-mail or university" style="width:240px">
+      <button class="ghost" data-a="csv" data-t="ac">Save for Excel</button> <span id="asum" class="muted"></span></div>
+    <table><thead><tr><th>Person</th><th>University</th><th>State</th><th>Licence</th><th>Runs to</th><th>Last seen</th><th></th></tr></thead><tbody id="acs"></tbody></table>
+    <div class="row" style="margin-top:12px"><span class="muted">Universities you have added (every .edu, .edu.xx and .ac.xx address is known already):</span> <span id="unis"></span>
+      <input id="ud" placeholder="tu-example.de" style="width:170px"><button class="ghost" id="uadd">Add</button> <span id="umsg" class="bad2"></span></div></div>
+
   <div class="card"><p>Evaluations · each computer by a one-way code, never its name. A computer's first request for more time adds 7 days by itself; a later one waits here.</p>
     <table><thead><tr><th>Computer</th><th>First day</th><th>Runs to</th><th>Added</th><th>Last seen</th><th>Asked</th><th></th></tr></thead><tbody id="trials"></tbody></table></div>
 
@@ -55,7 +64,9 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     <table><thead><tr><th>When</th><th>Asking for</th><th>Who</th><th>What they wrote</th><th>Mail</th><th></th></tr></thead><tbody id="reqs"></tbody></table></div>
 
   <div class="card"><p>What people have told us</p>
-    <table><thead><tr><th>When</th><th>What they said</th><th>Reply to</th><th>Build</th><th>Where</th></tr></thead><tbody id="fb"></tbody></table></div>
+    <div class="row" style="margin-bottom:10px"><select id="fw"><option value="">all</option><option value="academic">students and teachers</option><option value="problem">problems</option><option value="missing">with something missing</option><option value="low">rated 1 or 2</option></select>
+      <button class="ghost" data-a="csv" data-t="fb">Save for Excel</button> <span id="fsum" class="muted"></span></div>
+    <table><thead><tr><th>When</th><th>Rating</th><th>What they said</th><th>Reply to</th><th>Build</th><th>Where</th></tr></thead><tbody id="fb"></tbody></table></div>
 </div>
 
 <script>
@@ -70,13 +81,22 @@ async function api(p, body) {
 }
 $('go').onclick = () => { try { localStorage.setItem('ss_admin', $('tok').value.trim()); } catch {} load(); };
 $('tok').onkeydown = (e) => { if (e.key === 'Enter') $('go').click(); };
+$('aw').onchange = $('aq').oninput = () => drawAc(); $('fw').onchange = () => drawFb();
+$('uadd').onclick = async () => { const r = await api('/admin/academic/university', { domain: $('ud').value }); $('umsg').textContent = r.ok ? '' : r.message; if (r.ok) { $('ud').value = ''; load(); } };
+function csv(t) {
+  const cols = t === 'ac' ? ['name', 'email', 'role', 'university', 'domain', 'field', 'state', 'code', 'until', 'computers', 'seen', 'created', 'confirmed', 'renewed', 'note'] : ['at', 'kind', 'level', 'rating', 'message', 'missing', 'difficult', 'course', 'detail', 'reply_to', 'build', 'place'];
+  // a cell that would start a formula is written as text
+  const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+@\t\r-]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = [cols.map(cell).join(',')].concat((t === 'ac' ? shown() : heard()).map((x) => cols.map((c) => cell(x[c])).join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = (t === 'ac' ? 'academic-licences-' : 'feedback-') + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+}
 $('issue').onclick = async () => {
   const r = await api('/admin/issue', { name: $('n').value, email: $('e').value, plan: $('p').value, paid_until: $('u').value.trim(), seats: Number($('s').value || 0) });
   $('new').innerHTML = r.code ? '<span class="gold">Give this to ' + esc(r.name) + ':</span> <code style="font-size:14px;user-select:all">' + esc(r.code) + '</code>' : '<span class="bad2">' + esc(r.message || 'refused') + '</span>';
   if (r.code) { $('n').value = $('e').value = $('u').value = $('s').value = ''; }
   load();
 };
-let LICS = [], REQS = [];
+let LICS = [], REQS = [], ACS = [], FBS = [];
 function untilCell(l) {
   const end = l.paid_until ? esc(l.paid_until) : 'perpetual';
   const key = l.machines.length && l.key_runs_to && l.key_runs_to !== l.paid_until ? '<div class="muted" style="font-size:11px" title="The key on the computer runs at most 60 days ahead and moves forward at each daily check-in.">key runs to ' + esc(l.key_runs_to) + '</div>' : '';
@@ -86,7 +106,7 @@ async function load() {
   if (!T()) return;
   const r = await api('/admin/licences');
   if (!r.licences) return;
-  LICS = r.licences;
+  LICS = r.licences.filter((l) => l.plan !== 'academic'); const ALL = r.licences;
   $('auth').style.display = 'none'; $('app').style.display = '';
   $('rows').innerHTML = LICS.map((l) => {
     const state = l.status === 'revoked' ? '<span class="pill bad2">revoked</span>' : l.machines.length ? '<span class="pill ok">in use</span>' : '<span class="pill warn">not activated</span>';
@@ -101,6 +121,10 @@ async function load() {
   }).join('') || '<tr><td colspan="7" class="muted">No licence issued yet.</td></tr>';
 
   const today = new Date().toISOString().slice(0, 10);
+  const ac = await api('/admin/academics');
+  ACS = (ac.academics || []).map((a) => ({ ...a, id: (ALL.find((l) => l.code === a.code) || {}).id, state: a.stopped ? 'stopped' : a.status === 'active' && a.until < today ? 'ended' : a.status }));
+  $('unis').innerHTML = (ac.universities || []).map((u) => '<code>' + esc(u.domain) + '</code> <button class="ghost" style="padding:1px 7px" title="Remove" data-a="unirm" data-d="' + esc(u.domain) + '">×</button> ').join('') || '<span class="muted">none yet</span>';
+  drawAc();
   const tr = await api('/admin/trials');
   $('trials').innerHTML = (tr.trials || []).map((x) => {
     const asked = !!x.asked_at;
@@ -119,21 +143,50 @@ async function load() {
     + '<td>' + esc(x.note) + '</td><td>' + (x.mail === 'sent' ? '<span class="pill ok">sent</span>' : x.mail === 'failed' ? '<span class="pill bad2">failed</span>' : '<span class="muted">—</span>') + '</td>'
     + '<td class="right">' + (x.kind !== 'question' ? '<button class="ghost" data-a="prefill" data-i="' + i + '">Prepare the licence</button>' : '') + '</td></tr>').join('') || '<tr><td colspan="6" class="muted">No request yet.</td></tr>';
 
-  const fb = await api('/admin/feedback');
+  const fb = await api('/admin/feedback'); FBS = fb.feedback || []; drawFb();
+}
+const shown = () => { const w = $('aw').value, q = $('aq').value.trim().toLowerCase(); return ACS.filter((a) => a.status !== 'unconfirmed' && (!w || a.state === w || a.role === w) && (!q || (a.name + ' ' + a.email + ' ' + a.university).toLowerCase().includes(q))); };
+function drawAc() {
+  const L = shown(), n = (f) => ACS.filter(f).length, un = new Set(ACS.filter((a) => a.state === 'active').map((a) => a.domain)).size;
+  $('asum').innerHTML = esc(n((a) => a.state === 'active')) + ' running (' + esc(n((a) => a.state === 'active' && a.role === 'student')) + ' student(s), ' + esc(n((a) => a.state === 'active' && a.role === 'teacher')) + ' teacher(s)) · ' + un + (un === 1 ? ' university · ' : ' universities · ') + (n((a) => a.state === 'waiting') ? '<span class="warn">' + n((a) => a.state === 'waiting') + ' waiting for you</span>' : 'nobody waiting');
+  const pill = { waiting: 'warn', active: 'ok', ended: 'muted', stopped: 'bad2', refused: 'bad2' };
+  $('acs').innerHTML = L.slice(0, 300).map((a) => '<tr><td><b>' + esc(a.name) + '</b><div class="muted">' + esc(a.role) + (a.field ? ' · ' + esc(a.field) : '') + '</div><div>' + esc(a.email) + (a.confirmed ? '' : ' <span class="pill warn" title="No code was sent: the e-mail service was not set up">address not proved</span>') + '</div>' + (a.note ? '<div class="muted">' + esc(a.note) + '</div>' : '') + '</td>'
+    + '<td>' + esc(a.university) + '<div class="muted">' + esc(a.domain) + (a.known ? '' : a.anyone ? ' · open to anybody' : ' · not known') + '</div></td>'
+    + '<td><span class="pill ' + (pill[a.state] || 'muted') + '">' + esc(a.state === 'refused' ? 'declined' : a.state) + '</span><div class="muted" style="font-size:11px">applied ' + esc(a.created.slice(0, 10)) + (a.renewed ? '<br>renewed ' + esc(a.renewed.slice(0, 10)) : '') + '</div></td>'
+    + '<td>' + (a.code ? '<code style="user-select:all">' + esc(a.code) + '</code><div class="muted">' + a.computers + ' of 2 computers</div>' : '—') + '</td><td class="muted" id="until' + a.id + '">' + esc(a.until || '—') + '</td><td class="muted">' + esc((a.seen || '—').slice(0, 10)) + '</td>'
+    + '<td class="right">' + (a.status === 'waiting' || a.status === 'refused' ? '<button data-a="acok" data-e="' + esc(a.email) + '">Approve</button> ' + (a.known || a.anyone ? '' : '<button class="ghost" data-a="acuni" data-e="' + esc(a.email) + '" title="Approve, and let everybody with an address at ' + esc(a.domain) + ' in by themselves from now on">Approve and add ' + esc(a.domain) + '</button> ') + (a.status === 'waiting' ? '<button class="bad" data-a="acno" data-e="' + esc(a.email) + '">Decline</button>' : '')
+      : a.id ? (a.stopped ? '<button class="ghost" data-a="restore" data-id="' + a.id + '">Restore</button>' : '<button class="ghost" data-a="extend" data-id="' + a.id + '">Extend</button> <button class="ghost" data-a="release" data-id="' + a.id + '">Free the computers</button> <button class="bad" data-a="revoke" data-id="' + a.id + '">Stop</button>') : '') + '</td></tr>').join('')
+    + (L.length > 300 ? '<tr><td colspan="7" class="muted">The first 300 of ' + L.length + '. Search, or save the list for Excel.</td></tr>' : '') || '<tr><td colspan="7" class="muted">Nobody here.</td></tr>';
+}
+const heard = () => { const w = $('fw').value; return FBS.filter((x) => !w || (w === 'problem' ? x.level === 'problem' : w === 'missing' ? x.missing : w === 'low' ? x.rating > 0 && x.rating < 3 : x.kind === 'academic')); };
+function drawFb() {
+  const L = heard(), R = L.filter((x) => x.rating > 0);
+  $('fsum').textContent = L.length + ' message' + (L.length === 1 ? '' : 's') + (R.length ? ' · ' + (R.reduce((s, x) => s + x.rating, 0) / R.length).toFixed(1) + ' of 5 from ' + R.length + ' rating' + (R.length === 1 ? '' : 's') : '');
+  const part = (n, v) => v ? '<div><span class="muted">' + n + '</span> ' + esc(v) + '</div>' : '';
+  const fb = { feedback: L.slice(0, 500) };
   $('fb').innerHTML = (fb.feedback || []).map((x) => '<tr><td class="muted" style="white-space:nowrap">' + esc(x.at) + (x.level === 'problem' ? ' <span class="warn">⚠</span>' : '') + '</td>'
-    + '<td><b>' + esc(x.message) + '</b>' + (x.detail ? '<div class="muted">' + esc(x.detail) + '</div>' : '') + '</td><td>' + esc(x.reply_to) + '</td><td class="muted">' + esc(x.build) + '</td><td class="muted">' + esc(x.place) + '</td></tr>').join('') || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>';
+    + '<td style="white-space:nowrap">' + (x.rating ? '<b>' + x.rating + '</b> <span class="muted">of 5</span>' : '') + '</td><td><b>' + esc(x.rating && x.message === x.rating + ' of 5' ? '' : x.message) + '</b>' + part('Missing:', x.missing) + part('Difficult:', x.difficult) + part('Course:', x.course) + (x.detail ? '<div class="muted">' + esc(x.detail) + '</div>' : '') + '</td><td>' + esc(x.reply_to) + '</td><td class="muted">' + esc(x.build) + '</td><td class="muted">' + esc(x.place) + '</td></tr>').join('') || '<tr><td colspan="6" class="muted">Nothing yet.</td></tr>';
 }
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('button[data-a]');
   if (!b) return;
   const a = b.dataset.a, id = Number(b.dataset.id);
   if (a === 'extend') {
-    const l = LICS.find((x) => x.id === id);
+    const l = LICS.find((x) => x.id === id) || { paid_until: (ACS.find((x) => x.id === id) || {}).until };
     $('until' + id).innerHTML = '<div class="row" style="flex-wrap:nowrap"><input type="date" id="xd' + id + '" value="' + esc(l.paid_until || '') + '"><button data-a="save" data-id="' + id + '">Save</button><button class="ghost" data-a="cancel">Cancel</button></div><div class="muted" id="xm' + id + '" style="font-size:11px;margin-top:4px;max-width:270px">The new end date (empty = perpetual). Their app picks it up at its next daily check-in · no new code.</div>';
     return;
   }
   if (a === 'save') { const r = await api('/admin/extend', { id, paid_until: $('xd' + id).value }); if (!r.ok) { $('xm' + id).className = 'bad2'; $('xm' + id).textContent = r.message; return; } return load(); }
   if (a === 'cancel') return load();
+  if (a === 'acok' || a === 'acuni') {
+    b.disabled = true; const r = await api('/admin/academic/approve', { email: b.dataset.e, recognise: a === 'acuni' });
+    if (!r.ok) { alert(r.message); b.disabled = false; return; }
+    await load(); if (r.mail !== 'sent') alert('Approved. No e-mail was sent, so please write to ' + b.dataset.e + ' yourself. Licence code: ' + r.code + '. On the computer it was applied from it starts by itself.');
+    return;
+  }
+  if (a === 'acno') { if (confirm('Decline the application of ' + b.dataset.e + '?')) { await api('/admin/academic/refuse', { email: b.dataset.e }); return load(); } return; }
+  if (a === 'unirm') { if (confirm('Remove ' + b.dataset.d + '? Licences that run are not touched; new applications from there wait for you.')) { await api('/admin/academic/university', { domain: b.dataset.d, remove: true }); return load(); } return; }
+  if (a === 'csv') return csv(b.dataset.t);
   if (a === 'release' && !confirm('Free the computer? The licence can then be activated on another computer.')) return;
   if (a === 'revoke' && !confirm('Revoke this licence? The app stops it at its next check-in.')) return;
   if (a === 'release' || a === 'revoke' || a === 'restore') { await api('/admin/' + a, { id }); return load(); }

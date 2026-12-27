@@ -7,8 +7,8 @@
 //   • Evaluations (trials) are keys of plan "trial" issued by the server, one per computer.
 import * as ed from '@noble/ed25519';
 
-export type Plan = 'free' | 'trial' | 'personal' | 'company';
-export type PaidPlan = 'personal' | 'company';
+export type Plan = 'free' | 'trial' | 'personal' | 'company' | 'academic';
+export type PaidPlan = 'personal' | 'company' | 'academic';
 
 /** What an activation code contains. Short field names keep the code short. */
 export interface CodePayload {
@@ -31,6 +31,11 @@ export interface CodePayload {
 export const KEY_DAYS = 60;
 
 export const TRIAL_DAYS = 14;
+/** Academic licences: computers of one person, days before the end from which they can be renewed, and the first version that knows them
+ *  (older ones would show them as a company licence, without the note on the reports). */
+export const ACADEMIC_SEATS = 2, ACADEMIC_WINDOW = 30, ACADEMIC_FROM = '3.4.0';
+/** What stands on every page made with an academic licence. */
+export const ACADEMIC_NOTE = 'Academic licence – not for commercial use';
 export const DAY_MS = 86_400_000;
 export const today = (ms = Date.now()) => Math.floor(ms / DAY_MS);
 export const dayToDate = (d: number) => new Date(d * DAY_MS);

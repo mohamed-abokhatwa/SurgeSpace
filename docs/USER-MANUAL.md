@@ -33,6 +33,23 @@ Language: View → Language (English or العربية; the Arabic interface is 
 dialogs and report in Arabic). Units: Tools → Units (SI or
 US customary; the model is always stored in SI). Every change can be undone (Ctrl+Z).
 
+### Licence, and the free licence for students and teachers
+
+Press the plan name at the top right (or Tools → Licence) for the licence window: the plan of this computer, a licence code to
+activate, the 14-day evaluation and requests.
+
+**Students, teachers and professors** have every feature free for a year, on two computers. Choose **Student or teacher? Free
+for a year** (also on the start page), give your name, university and university e-mail, and type the code that arrives there.
+With the address of a university we know the licence starts at once; otherwise we look at the application ourselves and
+SurgeSpace unlocks by itself once it is approved. The licence is for teaching, study and research: reports, the client page
+and the Word file carry the line “Academic licence – not for commercial use”.
+
+- **Second computer:** enter the licence code from the e-mail there.
+- **New computer:** apply again with the same e-mail. It takes the place of the one not used for longest, once in 30 days.
+- **Renewal:** from 30 days before the end, **Renew for a year** in the licence window. If you do not renew, the Free plan
+  goes on and your projects stay.
+- **Your opinion:** after five runs a small card asks once how it is going. The form is always under **Tell us**.
+
 ## 2. Building a model
 
 ### Enter the data once, in one place

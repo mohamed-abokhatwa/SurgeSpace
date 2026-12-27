@@ -1,0 +1,53 @@
+<!--{"title":"Free for students and teachers","description":"SurgeSpace is free for university students, teachers and professors: every feature for a year, renewable, with class exercises on water hammer. Apply with your university e-mail.","nav":"education"}-->
+<header class="phero"><div class="wrap">
+  <div class="crumb"><a href="{{p}}index.html">SurgeSpace</a><i></i><span>Education</span></div>
+  <div class="eyebrow">Students, teachers and professors</div>
+  <h1>Learn surge on the <em>real thing.</em></h1>
+  <p class="sub">Every feature of SurgeSpace, free for a year, for anybody who studies or teaches at a university. Each person applies alone with a university e-mail, and renews when the year ends.</p>
+  <div class="cta-row" style="margin-top:26px"><a class="btn btn-gold" href="#apply">Apply now</a><a class="btn btn-ghost" href="#exercises">Class exercises</a></div>
+</div></header>
+
+<section style="padding-top:30px"><div class="wrap">
+  <div class="g3 vitrine reveal">
+    <div><div class="eyebrow">What you get</div><h3 class="h2b" style="font-size:26px">Everything</h3><p class="sub" style="font-size:15.5px">Models of any size, the Autopilot, protection design, uncertainty, all exports. On two computers, Windows or Mac.</p></div>
+    <div><div class="eyebrow">How long</div><h3 class="h2b" style="font-size:26px">A year, and again</h3><p class="sub" style="font-size:15.5px">From 30 days before the end you renew in the program with the same e-mail. If you do not, the Free plan goes on and your projects stay.</p></div>
+    <div><div class="eyebrow">What we ask</div><h3 class="h2b" style="font-size:26px">Your opinion</h3><p class="sub" style="font-size:15.5px">For teaching, study and research, not for commercial work; reports carry that line on every page. And tell us what is missing: it decides what we build next.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="apply"><div class="wrap">
+  <div class="head c reveal"><div class="eyebrow c">Apply</div><h2>Two minutes, <em>one code.</em></h2>
+    <p class="sub">The easiest way is inside SurgeSpace: <a class="inl" href="{{p}}download.html">download it</a>, then choose <b>Student or teacher? Free for a year</b> on the start page. Or apply here and type the licence code in the program.</p></div>
+  <form class="acform reveal" id="acform" novalidate>
+    <div class="acstep" data-step="form">
+      <label><span>I am a</span><select name="role"><option value="student">Student</option><option value="teacher">Teacher or professor</option></select></label>
+      <label><span>University e-mail</span><input name="email" type="email" required maxlength="120" autocomplete="email" placeholder="name@university.edu"></label>
+      <label><span>Name</span><input name="name" required maxlength="120" autocomplete="name"></label>
+      <label><span>University</span><input name="university" required maxlength="160" autocomplete="organization"></label>
+      <label class="wide"><span>Course or field (optional)</span><input name="field" maxlength="120"></label>
+      <label class="wide tick"><input type="checkbox" name="agree" required><span>I use it for teaching, study or research only, not for commercial work. My details are used for this licence only, as the <a class="inl" href="{{p}}privacy.html">privacy policy</a> says.</span></label>
+      <div class="wide"><button class="btn btn-gold" type="submit">Send me the code</button></div>
+    </div>
+    <div class="acstep" data-step="code" hidden>
+      <label class="wide"><span>The code from the e-mail</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"></label>
+      <div class="wide"><button class="btn btn-gold" type="submit">Start my licence</button> <button class="btn btn-ghost" type="button" data-back>Back</button></div>
+    </div>
+    <div class="acstep" data-step="done" hidden><div class="wide"><p>Your licence code</p><p class="accode" id="accode"></p><p class="acfine">In SurgeSpace press the plan name at the top right, enter the code and press Activate. It needs version 3.4 or newer. We have sent it to your e-mail too.</p><a class="btn btn-gold" href="{{p}}download.html">Download SurgeSpace</a></div></div>
+    <p class="acmsg" role="status" aria-live="polite"></p>
+    <noscript><p class="acmsg">Please apply inside SurgeSpace, or write to support@engspace.app.</p></noscript>
+  </form>
+  <p class="plannote reveal">Your university is not recognised by its address? Apply all the same: we look at the application ourselves and answer by e-mail.</p>
+</div></section>
+
+<section class="band" id="exercises"><div class="wrap">
+  <div class="head reveal"><div class="eyebrow">In class</div><h2>Five exercises, <em>ready to run.</em></h2>
+    <p class="sub">Each starts from an example that is built into the program (start page, Examples), so everybody works on the same model. The examples run on the Free plan too.</p></div>
+  <div class="ledger reveal">
+    <div><h3>1. The first drop</h3><p>Open <b>Rising main &#183; no protection</b>. Read the flow and the wave speed, and work out a&#183;&#916;V/g for the pump trip by hand. Compare it with the drop beside the pumps in the first seconds.</p><ul><li>Why is the lowest pressure on the line not the steady pressure less that drop?</li><li>Where do cavities form, and what happens when they close?</li></ul></div>
+    <div><h3>2. How slow is slow?</h3><p>Open <b>Gravity main &#183; valve closure</b>. Work out 2L/a: about two seconds. Now close the valve in 10 s, then in 40 s.</p><ul><li>10 s is several times 2L/a, and the line still cavitates. Why?</li><li>Plot the flow through the valve: in which part of the stroke does it change?</li></ul></div>
+    <div><h3>3. Choose the vessel</h3><p>Open <b>Rising main &#183; pump trip</b>, which has an air vessel. Make it smaller step by step and draw the lowest pressure against the volume.</p><ul><li>Which volume keeps the line above the limit?</li><li>Repeat with the smallest pump inertia you find reasonable. How much more volume does that cost?</li></ul></div>
+    <div><h3>4. Against a published study</h3><p>Open <b>Published case &#183; El-Hazek et al. 2020</b>. The text of the model says what the paper reports and which inputs it does not give.</p><ul><li>Which of the assumed inputs changes the result most? Use the what-if study.</li><li>Write a paragraph on how far two programs may differ, and why.</li></ul></div>
+    <div><h3>5. The generator trips</h3><p>Open <b>Hydropower plant &#183; load rejection</b>. Change the time in which the gates close.</p><ul><li>Draw the highest pressure in the penstock and the highest speed of the unit against that time.</li><li>Which time would you choose, and what does the surge shaft do meanwhile?</li></ul></div>
+    <div><h3>For the report</h3><p>Every run gives a report with the model, the method, the checks and the graphs: as PDF, or as a Word document that students can go on writing in.</p><ul><li>The <a class="inl" href="{{p}}docs/theory.html">theory manual</a> gives the equations behind each number</li><li>The <a class="inl" href="{{p}}docs/tutorials.html">tutorials</a> show the steps</li></ul></div>
+  </div>
+</div></section>

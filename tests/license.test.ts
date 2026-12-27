@@ -1,6 +1,6 @@
 // Licensing tests: codes and keys, and the licence server rules on both stores (memory, and SQLite with the
 // real D1 schema): activation, seats, freeing, revoking, extending, daily check-in, evaluations, requests.
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as ed from '@noble/ed25519';
 import { canTestAirValves, checkCode, features, machineHash, machineIdFrom, normaliseLicenceCode, normaliseMachineId, readCode } from '../src/license/core';
@@ -13,7 +13,7 @@ const t = (name: string, ok: boolean, info = '') => { console.log(`${ok ? 'PASS'
 
 function sqliteD1(): D1Like {
   const db = new DatabaseSync(':memory:');
-  db.exec(readFileSync('licence-server/migrations/0001_init.sql', 'utf8'));
+  for (const m of readdirSync('licence-server/migrations').sort()) db.exec(readFileSync(`licence-server/migrations/${m}`, 'utf8'));
   return {
     prepare: (sql) => ({
       bind: (...v: unknown[]) => {

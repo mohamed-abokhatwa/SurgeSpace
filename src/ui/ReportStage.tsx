@@ -6,6 +6,7 @@ import type { Network, ReportInfo } from '../engine/types';
 import { buildReport, type ReportOptions } from '../report/report';
 import { ReportOut } from './ReportOut';
 import { clientPage } from '../report/clientPage';
+import { marked } from '../report/mark';
 import { useUnits } from '../app/units';
 import { tr } from '../app/i18n';
 import { call } from './client';
@@ -35,7 +36,7 @@ export function ReportStage({ net, result, trust, unc, checks, route, nodes, ver
   useEffect(() => {
     const t = setTimeout(() => {
       const y = frame.current?.contentWindow?.scrollY ?? 0;
-      setHtml(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, trust, unc, day, preview: !full }));
+      setHtml(marked(buildReport(args, result, checks, { version, route, nodes, units, lang, include: inc, trust, unc, day, preview: !full })));
       setTimeout(() => frame.current?.contentWindow?.scrollTo(0, y), 120);
     }, html ? 450 : 0);
     return () => clearTimeout(t);
@@ -55,7 +56,7 @@ export function ReportStage({ net, result, trust, unc, checks, route, nodes, ver
         <div className="rst-share">
           <b>{tr('For the client')}</b>
           <p>{tr('One page that plays the surge along the line, with the findings in plain words. It opens in any browser, without SurgeSpace.')}</p>
-          <button className="btn" onClick={pro(() => download(`${base}-surge.html`, clientPage(args, result, checks, { route, units }), 'text/html'))}>{tr('Save the client page')}</button>
+          <button className="btn" onClick={pro(() => download(`${base}-surge.html`, marked(clientPage(args, result, checks, { route, units })), 'text/html'))}>{tr('Save the client page')}</button>
         </div>
         <div className="grid2">{field('projectNo', 'Project no.')}{field('revision', 'Revision')}</div>
         {field('client', 'Client')}

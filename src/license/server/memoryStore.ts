@@ -1,7 +1,8 @@
 // In-memory store for tests and the preview's demo mode (optionally saved, e.g. to browser storage).
 import type { Feedback, Licence, LicenceRequest, Machine, Store, Trial } from './logic';
+import type { Academic, University } from './academic';
 
-export interface MemoryData { licences: Licence[]; machines: Machine[]; trials: Trial[]; requests: LicenceRequest[]; feedback: Feedback[] }
+export interface MemoryData { licences: Licence[]; machines: Machine[]; trials: Trial[]; requests: LicenceRequest[]; feedback: Feedback[]; academics?: Academic[]; universities?: University[]; counts?: Record<string, number> }
 export const emptyData = (): MemoryData => ({ licences: [], machines: [], trials: [], requests: [], feedback: [] });
 
 export function memoryStore(d: MemoryData = emptyData(), save: (d: MemoryData) => void = () => {}): Store {
@@ -23,6 +24,14 @@ export function memoryStore(d: MemoryData = emptyData(), save: (d: MemoryData) =
     addRequest: async (r) => { const id = nextId(d.requests); d.requests.push({ ...r, id }); await done(); return id; },
     requests: async () => d.requests.map((r) => ({ ...r })),
     addFeedback: async (f) => { const id = nextId(d.feedback); d.feedback.push({ ...f, id }); await done(); return id; },
+    dropMachine: async (id, machine) => { d.machines = d.machines.filter((m) => m.licence_id !== id || m.machine !== machine); await done(); },
+    academic: async (email) => { const a = (d.academics ?? []).find((x) => x.email === email); return a ? { ...a } : null; },
+    academics: async () => (d.academics ?? []).map((a) => ({ ...a })),
+    putAcademic: async (a) => { d.academics = [...(d.academics ?? []).filter((x) => x.email !== a.email), { ...a }]; await done(); },
+    universities: async () => (d.universities ?? []).map((u) => ({ ...u })),
+    putUniversity: async (u) => { d.universities = [...(d.universities ?? []).filter((x) => x.domain !== u.domain), u]; await done(); },
+    dropUniversity: async (x) => { d.universities = (d.universities ?? []).filter((u) => u.domain !== x); await done(); },
+    bump: async (key, day) => { const k = `${day} ${key}`, c = Object.fromEntries(Object.entries(d.counts ?? {}).filter(([q]) => q.startsWith(day))); c[k] = (c[k] ?? 0) + 1; d.counts = c; await done(); return c[k]; },
     feedback: async () => d.feedback.map((f) => ({ ...f })),
   };
 }

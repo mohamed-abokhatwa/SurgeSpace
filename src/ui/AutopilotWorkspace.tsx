@@ -14,6 +14,7 @@ import { governingRun, type Rates } from '../app/autopilot/protect';
 import type { ScenarioResult } from '../app/autopilot/scenarios';
 import { autopilotProject } from '../app/autopilot/project';
 import { autopilotReport } from '../report/autopilotReport';
+import { marked } from '../report/mark';
 import { ReportOut } from './ReportOut';
 import { buildReport } from '../report/report';
 import type { Check } from '../engine/analysis';
@@ -72,7 +73,7 @@ export function AutopilotWorkspace({ setup, setSetup, onClose, onOpenAccounts, o
           detailed = buildReport(g, o.result, o.checks, { trust, version: __APP_VERSION__, lang: st.brief?.language === 'ar' ? 'ar' : 'en' });
         } catch { /* the summary report is still written */ }
       }
-      return autopilotReport(st, { version: __APP_VERSION__, detailedHtml: detailed, currency: rates.currency });
+      return marked(autopilotReport(st, { version: __APP_VERSION__, detailedHtml: detailed, currency: rates.currency }));
     },
   });
 
