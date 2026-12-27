@@ -20,9 +20,9 @@ export interface ProviderInfo {
 }
 
 export const PROVIDERS: ProviderInfo[] = [
-  { id: 'anthropic', name: 'Anthropic (Claude)', wire: 'anthropic', baseUrl: 'https://api.anthropic.com', models: ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5'], keyUrl: 'https://console.anthropic.com/settings/keys', needsKey: true, pdf: true },
-  { id: 'openai', name: 'OpenAI', wire: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-5.1', 'gpt-5', 'gpt-5-mini'], keyUrl: 'https://platform.openai.com/api-keys', needsKey: true, pdf: true },
-  { id: 'gemini', name: 'Google Gemini', wire: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', models: ['gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash'], keyUrl: 'https://aistudio.google.com/apikey', needsKey: true, pdf: true },
+  { id: 'anthropic', name: 'Anthropic (Claude)', wire: 'anthropic', baseUrl: 'https://api.anthropic.com', models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'], keyUrl: 'https://console.anthropic.com/settings/keys', needsKey: true, pdf: true },
+  { id: 'openai', name: 'OpenAI', wire: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'], keyUrl: 'https://platform.openai.com/api-keys', needsKey: true, pdf: true },
+  { id: 'gemini', name: 'Google Gemini', wire: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', models: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'], keyUrl: 'https://aistudio.google.com/apikey', needsKey: true, pdf: true },
   { id: 'azure', name: 'Azure OpenAI', wire: 'openai', baseUrl: 'https://YOUR-RESOURCE.openai.azure.com/openai/v1', models: ['(your deployment name)'], needsKey: true, needsBaseUrl: true, pdf: true, note: 'Use your resource endpoint ending in /openai/v1 and your deployment name as the model.' },
   { id: 'mistral', name: 'Mistral', wire: 'openai', baseUrl: 'https://api.mistral.ai/v1', models: ['mistral-large-latest', 'mistral-medium-latest'], keyUrl: 'https://console.mistral.ai/api-keys', needsKey: true, pdf: false },
   { id: 'deepseek', name: 'DeepSeek', wire: 'openai', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'], keyUrl: 'https://platform.deepseek.com/api_keys', needsKey: true, pdf: false },
@@ -43,7 +43,9 @@ export type Part =
   | { type: 'text'; text: string }
   | { type: 'image'; mime: string; data: string } // base64
   | { type: 'pdf'; name?: string; data: string } // base64
-  | { type: 'tool_call'; id: string; name: string; args: unknown }
+  | { type: 'tool_call'; id: string; name: string; args: unknown; /** Gemini: the signature that has to go back with the call. */ sig?: string }
+  /** What the model thought, sealed by its provider: never shown, and sent back unchanged while its turn is under way. */
+  | { type: 'sealed'; wire: 'anthropic'; data: Record<string, unknown> }
   | { type: 'tool_result'; id: string; name: string; output: unknown; isError?: boolean };
 export interface Message { role: 'user' | 'assistant'; parts: Part[] }
 export interface ToolDef { name: string; description: string; params: Record<string, unknown> }
@@ -59,6 +61,14 @@ type Fetch = typeof fetch;
 let fetchImpl: Fetch = (...a) => fetch(...a);
 /** Replace the transport (tests, or the desktop shell's native HTTP client). */
 export const setFetch = (f: Fetch) => { fetchImpl = f; };
+
+/** Models that think before they answer: the thinking counts toward the length allowed, so there has to be room for both. */
+const thinks = (model: string) => /claude-(opus|sonnet|haiku|fable|mythos)-(4-[6-9]|[5-9])|gpt-[5-9]|\bo[1-9]\b|gemini-(2\.5|[3-9])/i.test(model);
+const room = (model: string, max = 4096) => max + (thinks(model) ? 16000 : 0);
+const hintOf = (status: number, msg: string) => status === 401 || status === 403 ? ' The key was refused: check it in AI accounts.' : status === 429 ? ' The provider is limiting requests or the account has no credit.'
+  : status === 404 || /not_found|no longer available|does not exist|deprecated|retired|shut ?down/i.test(msg) ? ' The provider may not offer this model any more: choose another in AI accounts (“Load models” lists those of your account).' : '';
+/** Where the turn under way begins: the last thing the user said (answers of tools are not that). */
+export const turnStart = (m: Message[]) => { let i = m.length - 1; while (i > 0 && !(m[i].role === 'user' && m[i].parts.some((p) => p.type !== 'tool_result'))) i--; return Math.max(i, 0); };
 
 const trimSlash = (s: string) => s.replace(/\/+$/, '');
 const toolResultText = (o: unknown) => (typeof o === 'string' ? o : JSON.stringify(o));
@@ -84,17 +94,19 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
   try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
   if (!res.ok) {
     const msg = json?.error?.message ?? json?.error ?? json?.message ?? text.slice(0, 300);
-    const hint = res.status === 401 || res.status === 403 ? ' The key was refused: check it in AI accounts.' : res.status === 429 ? ' The provider is limiting requests or the account has no credit.' : '';
+    const hint = hintOf(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg));
     throw new AIError(`${typeof msg === 'string' ? msg : JSON.stringify(msg)}${hint}`, res.status);
   }
   return json;
 }
 
 // ── Anthropic Messages ──
-function toAnthropic(req: ChatRequest) {
-  const messages = req.messages.map((m) => ({
+function toAnthropic(req: ChatRequest, model = '') {
+  const now = turnStart(req.messages);
+  const messages = req.messages.map((m, i) => ({
     role: m.role,
-    content: m.parts.map((p) => {
+    content: m.parts.filter((p) => p.type !== 'sealed' || i > now).map((p) => {
+      if (p.type === 'sealed') return p.data;
       if (p.type === 'text') return { type: 'text', text: p.text };
       if (p.type === 'image') return { type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } };
       if (p.type === 'pdf') return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } };
@@ -102,11 +114,14 @@ function toAnthropic(req: ChatRequest) {
       return { type: 'tool_result', tool_use_id: p.id, content: toolResultText(p.output), ...(p.isError ? { is_error: true } : {}) };
     }),
   }));
-  return { system: req.system, messages, max_tokens: req.maxTokens ?? 4096, ...(req.tools?.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.params })) } : {}) };
+  return { system: req.system, messages, max_tokens: room(model, req.maxTokens), ...(req.tools?.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.params })) } : {}) };
 }
+const anthropicStop = (s?: string): ChatResponse['stop'] => (s === 'tool_use' ? 'tool_use' : s === 'max_tokens' || s === 'model_context_window_exceeded' ? 'length' : 'end');
+const declined = (s: string | undefined, parts: Part[]) => { if (s === 'refusal' && !parts.some((p) => p.type === 'text' && p.text.trim())) throw new AIError('The model declined to answer this request. Put it in other words, or choose another model in AI accounts.'); };
 function fromAnthropic(j: any): ChatResponse { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const parts: Part[] = (j.content ?? []).flatMap((c: any): Part[] => (c.type === 'text' ? [{ type: 'text', text: c.text }] : c.type === 'tool_use' ? [{ type: 'tool_call', id: c.id, name: c.name, args: c.input }] : [])); // eslint-disable-line @typescript-eslint/no-explicit-any
-  return { parts, stop: j.stop_reason === 'tool_use' ? 'tool_use' : j.stop_reason === 'max_tokens' ? 'length' : 'end', usage: j.usage ? { input: j.usage.input_tokens, output: j.usage.output_tokens } : undefined };
+  const parts: Part[] = (j.content ?? []).flatMap((c: any): Part[] => (c.type === 'text' ? [{ type: 'text', text: c.text }] : c.type === 'tool_use' ? [{ type: 'tool_call', id: c.id, name: c.name, args: c.input }] : /thinking/.test(c.type) ? [{ type: 'sealed', wire: 'anthropic', data: c }] : [])); // eslint-disable-line @typescript-eslint/no-explicit-any
+  declined(j.stop_reason, parts);
+  return { parts, stop: anthropicStop(j.stop_reason), usage: j.usage ? { input: j.usage.input_tokens, output: j.usage.output_tokens } : undefined };
 }
 
 // ── OpenAI Chat Completions (and compatible) ──
@@ -121,7 +136,7 @@ function toOpenAI(req: ChatRequest, model: string) {
     }
     // tool results become separate "tool" messages; other parts form one user message
     for (const p of m.parts) if (p.type === 'tool_result') msgs.push({ role: 'tool', tool_call_id: p.id, content: toolResultText(p.output) });
-    const rest = m.parts.filter((p) => p.type !== 'tool_result');
+    const rest = m.parts.filter((p) => p.type !== 'tool_result' && p.type !== 'sealed');
     if (rest.length) msgs.push({
       role: 'user',
       content: rest.map((p) => p.type === 'text' ? { type: 'text', text: p.text }
@@ -130,7 +145,7 @@ function toOpenAI(req: ChatRequest, model: string) {
             : { type: 'text', text: '' }),
     });
   }
-  return { model, messages: msgs, ...(req.tools?.length ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.params } })) } : {}), max_completion_tokens: req.maxTokens ?? 4096 };
+  return { model, messages: msgs, ...(req.tools?.length ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.params } })) } : {}), max_completion_tokens: room(model, req.maxTokens), ...(req.tools?.length && /^gpt-6-luna/.test(model) ? { reasoning_effort: 'none' } : {}) };
 }
 function fromOpenAI(j: any): ChatResponse { // eslint-disable-line @typescript-eslint/no-explicit-any
   const ch = j.choices?.[0];
@@ -156,21 +171,21 @@ function geminiSchema(s: unknown): unknown {
   if (out.type === 'object' && out.properties && Object.keys(out.properties as object).length === 0) delete out.properties;
   return out;
 }
-function toGemini(req: ChatRequest) {
+function toGemini(req: ChatRequest, model = '') {
   const contents = req.messages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
-    parts: m.parts.map((p) => {
+    parts: m.parts.filter((p) => p.type !== 'sealed').map((p) => {
       if (p.type === 'text') return { text: p.text };
       if (p.type === 'image') return { inlineData: { mimeType: p.mime, data: p.data } };
       if (p.type === 'pdf') return { inlineData: { mimeType: 'application/pdf', data: p.data } };
-      if (p.type === 'tool_call') return { functionCall: { name: p.name, args: p.args ?? {} } };
-      return { functionResponse: { name: p.name, response: { result: p.output } } };
+      if (p.type === 'tool_call') return { functionCall: { name: p.name, args: p.args ?? {} }, ...(p.sig ? { thoughtSignature: p.sig } : {}) };
+      return { functionResponse: { name: (p as { name: string }).name, response: { result: (p as { output: unknown }).output } } };
     }),
   }));
   return {
     systemInstruction: { parts: [{ text: req.system }] }, contents,
     ...(req.tools?.length ? { tools: [{ functionDeclarations: req.tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.params) })) }] } : {}),
-    generationConfig: { maxOutputTokens: req.maxTokens ?? 4096 },
+    generationConfig: { maxOutputTokens: room(model, req.maxTokens) },
   };
 }
 function fromGemini(j: any): ChatResponse { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -179,8 +194,8 @@ function fromGemini(j: any): ChatResponse { // eslint-disable-line @typescript-e
   const parts: Part[] = [];
   let k = 0;
   for (const p of c.content?.parts ?? []) {
-    if (p.text) parts.push({ type: 'text', text: p.text });
-    if (p.functionCall) parts.push({ type: 'tool_call', id: `gem_${Date.now().toString(36)}_${k++}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
+    if (p.text && !p.thought) parts.push({ type: 'text', text: p.text });
+    if (p.functionCall) parts.push({ type: 'tool_call', id: `gem_${Date.now().toString(36)}_${k++}`, name: p.functionCall.name, args: p.functionCall.args ?? {}, ...(p.thoughtSignature ? { sig: p.thoughtSignature } : {}) });
   }
   return { parts, stop: parts.some((p) => p.type === 'tool_call') ? 'tool_use' : c.finishReason === 'MAX_TOKENS' ? 'length' : 'end', usage: j.usageMetadata ? { input: j.usageMetadata.promptTokenCount, output: j.usageMetadata.candidatesTokenCount } : undefined };
 }
@@ -210,7 +225,7 @@ async function postStream(url: string, headers: Record<string, string>, body: un
     try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
     if (!res.ok) {
       const msg = json?.error?.message ?? json?.error ?? json?.message ?? text.slice(0, 300);
-      const hint = res.status === 401 || res.status === 403 ? ' The key was refused: check it in AI accounts.' : res.status === 429 ? ' The provider is limiting requests or the account has no credit.' : '';
+      const hint = hintOf(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg));
       throw new AIError(`${typeof msg === 'string' ? msg : JSON.stringify(msg)}${hint}`, res.status);
     }
     return json;
@@ -243,43 +258,47 @@ export async function chatStream(cfg: AIConfig, req: ChatRequest, onText: (delta
   const base = trimSlash(cfg.baseUrl || p.baseUrl);
   const parse = (d: string) => { try { return JSON.parse(d); } catch { return null; } };
   if (p.wire === 'anthropic') {
-    const blocks: { type: string; text?: string; id?: string; name?: string; json?: string }[] = [];
+    const blocks: { type: string; text?: string; id?: string; name?: string; json?: string; raw?: Record<string, unknown> }[] = [];
     let stop = 'end_turn';
     const usage = { input: 0, output: 0 };
-    const full = await postStream(`${base}/v1/messages`, { 'x-api-key': cfg.apiKey!, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, { model: cfg.model, ...toAnthropic(req), stream: true }, req.signal, (d) => {
+    const full = await postStream(`${base}/v1/messages`, { 'x-api-key': cfg.apiKey!, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, { model: cfg.model, ...toAnthropic(req, cfg.model), stream: true }, req.signal, (d) => {
       const e = parse(d);
       if (!e) return;
       if (e.type === 'error') throw new AIError(e.error?.message ?? 'The AI service reported an error.');
       if (e.type === 'message_start') usage.input = e.message?.usage?.input_tokens ?? 0;
-      if (e.type === 'content_block_start') blocks[e.index] = e.content_block.type === 'tool_use' ? { type: 'tool_use', id: e.content_block.id, name: e.content_block.name, json: '' } : { type: e.content_block.type, text: e.content_block.text ?? '' };
+      if (e.type === 'content_block_start') blocks[e.index] = e.content_block.type === 'tool_use' ? { type: 'tool_use', id: e.content_block.id, name: e.content_block.name, json: '' } : /thinking/.test(e.content_block.type) ? { type: 'sealed', raw: { ...e.content_block } } : { type: e.content_block.type, text: e.content_block.text ?? '' };
       if (e.type === 'content_block_delta') {
         const b = blocks[e.index];
         if (!b) return;
         if (e.delta.type === 'text_delta') { b.text = (b.text ?? '') + e.delta.text; onText(e.delta.text); }
+        if (e.delta.type === 'thinking_delta' && b.raw) b.raw.thinking = `${b.raw.thinking ?? ''}${e.delta.thinking}`;
+        if (e.delta.type === 'signature_delta' && b.raw) b.raw.signature = `${b.raw.signature ?? ''}${e.delta.signature}`;
         if (e.delta.type === 'input_json_delta') b.json = (b.json ?? '') + e.delta.partial_json;
       }
       if (e.type === 'message_delta') { stop = e.delta?.stop_reason ?? stop; usage.output = e.usage?.output_tokens ?? usage.output; }
     });
     if (full) { const r = fromAnthropic(full); r.parts.forEach((x) => x.type === 'text' && onText(x.text)); return r; }
     const parts: Part[] = blocks.filter(Boolean).flatMap((b): Part[] => {
+      if (b.type === 'sealed') return [{ type: 'sealed', wire: 'anthropic', data: b.raw! }];
       if (b.type === 'text') return b.text ? [{ type: 'text', text: b.text }] : [];
       if (b.type === 'tool_use') { let args: unknown = {}; try { args = b.json ? JSON.parse(b.json) : {}; } catch { args = { _unparsed: b.json }; } return [{ type: 'tool_call', id: b.id!, name: b.name!, args }]; }
       return [];
     });
-    return { parts, stop: stop === 'tool_use' ? 'tool_use' : stop === 'max_tokens' ? 'length' : 'end', usage };
+    declined(stop, parts);
+    return { parts, stop: anthropicStop(stop), usage };
   }
   if (p.wire === 'gemini') {
     const parts: Part[] = [];
     let finish = '', usage: ChatResponse['usage'];
     let k = 0;
-    const full = await postStream(`${base}/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`, { 'x-goog-api-key': cfg.apiKey! }, toGemini(req), req.signal, (d) => {
+    const full = await postStream(`${base}/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`, { 'x-goog-api-key': cfg.apiKey! }, toGemini(req, cfg.model), req.signal, (d) => {
       const j = parse(d);
       const c = j?.candidates?.[0];
       if (j?.usageMetadata) usage = { input: j.usageMetadata.promptTokenCount ?? 0, output: j.usageMetadata.candidatesTokenCount ?? 0 };
       if (!c) return;
       for (const x of c.content?.parts ?? []) {
-        if (x.text) { const last = parts[parts.length - 1]; if (last?.type === 'text') last.text += x.text; else parts.push({ type: 'text', text: x.text }); onText(x.text); }
-        if (x.functionCall) parts.push({ type: 'tool_call', id: `gem_${Date.now().toString(36)}_${k++}`, name: x.functionCall.name, args: x.functionCall.args ?? {} });
+        if (x.text && !x.thought) { const last = parts[parts.length - 1]; if (last?.type === 'text') last.text += x.text; else parts.push({ type: 'text', text: x.text }); onText(x.text); }
+        if (x.functionCall) parts.push({ type: 'tool_call', id: `gem_${Date.now().toString(36)}_${k++}`, name: x.functionCall.name, args: x.functionCall.args ?? {}, ...(x.thoughtSignature ? { sig: x.thoughtSignature } : {}) });
       }
       if (c.finishReason) finish = c.finishReason;
     });
@@ -331,11 +350,11 @@ export async function chat(cfg: AIConfig, req: ChatRequest): Promise<ChatRespons
   if (p.needsKey && !cfg.apiKey) throw new AIError(`Add your ${p.name} key in AI accounts first.`);
   const base = trimSlash(cfg.baseUrl || p.baseUrl);
   if (p.wire === 'anthropic') {
-    const j = await post(`${base}/v1/messages`, { 'x-api-key': cfg.apiKey!, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, { model: cfg.model, ...toAnthropic(req) }, req.signal);
+    const j = await post(`${base}/v1/messages`, { 'x-api-key': cfg.apiKey!, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, { model: cfg.model, ...toAnthropic(req, cfg.model) }, req.signal);
     return fromAnthropic(j);
   }
   if (p.wire === 'gemini') {
-    const j = await post(`${base}/models/${encodeURIComponent(cfg.model)}:generateContent`, { 'x-goog-api-key': cfg.apiKey! }, toGemini(req), req.signal);
+    const j = await post(`${base}/models/${encodeURIComponent(cfg.model)}:generateContent`, { 'x-goog-api-key': cfg.apiKey! }, toGemini(req, cfg.model), req.signal);
     return fromGemini(j);
   }
   const headers: Record<string, string> = {};

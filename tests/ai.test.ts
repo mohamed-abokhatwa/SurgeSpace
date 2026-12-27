@@ -9,7 +9,7 @@ import { COMMANDS, execute, localContext, modelSummary } from '../src/app/comman
 import { FILE_VERSION, projectJson, upgradeProject } from '../src/app/project';
 import { risingMain } from '../src/engine/cases';
 import { defaultSettings, type Network } from '../src/engine/types';
-import { _wire, chat, chatStream, setFetch, listModels, type ChatRequest } from '../src/ai/providers';
+import { _wire, chat, chatStream, setFetch, listModels, PROVIDERS, type ChatRequest } from '../src/ai/providers';
 import { runAgent, toolDefs } from '../src/ai/agent';
 import { mdToHtml } from '../src/ai/markdown';
 import { buildReport } from '../src/report/report';
@@ -142,6 +142,21 @@ const empty = (): Network => ({ name: 'x', nodes: [], pipes: [], pumps: [], valv
     const cleaned = JSON.stringify(_wire.geminiSchema(toolDefs().map((x) => x.params)));
     t('Gemini: all command schemas cleaned', !cleaned.includes('additionalProperties'));
 
+    // models that think: what they thought goes back unchanged while the turn is under way, and never to another provider
+    const think = { type: 'thinking', thinking: '', signature: 'S1' }, run: ChatRequest = { system: 's', messages: [
+      { role: 'user', parts: [{ type: 'text', text: 'first' }] }, { role: 'assistant', parts: [{ type: 'sealed', wire: 'anthropic', data: { type: 'thinking', thinking: '', signature: 'OLD' } }, { type: 'text', text: 'done' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'second' }] }, { role: 'assistant', parts: [{ type: 'sealed', wire: 'anthropic', data: think }, { type: 'tool_call', id: 'c', name: 'get_model', args: {}, sig: 'G1' }] },
+      { role: 'user', parts: [{ type: 'tool_result', id: 'c', name: 'get_model', output: 1 }] } ] };
+    const th = _wire.toAnthropic(run, 'claude-opus-5-6') as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    t('Claude: the thinking of the turn under way goes back as it came, that of finished turns does not', JSON.stringify(th.messages[3].content[0]) === JSON.stringify(think) && th.messages[1].content.length === 1);
+    t('Claude: room to think comes on top of the answer, for the models that think', th.max_tokens === 20096 && (_wire.toAnthropic(run, 'claude-3-haiku') as any).max_tokens === 4096); // eslint-disable-line @typescript-eslint/no-explicit-any
+    t('OpenAI and Gemini never see it; Gemini gets its own signature back', !JSON.stringify(_wire.toOpenAI(run, 'gpt-6')).includes('S1') && !JSON.stringify(_wire.toGemini(run)).includes('S1') && JSON.stringify(_wire.toGemini(run)).includes('"thoughtSignature":"G1"'));
+    const sealed = _wire.fromAnthropic({ content: [think, { type: 'tool_use', id: 't', name: 'x', input: {} }], stop_reason: 'tool_use' });
+    t('Claude: thinking read from the answer is kept', sealed.parts[0].type === 'sealed' && JSON.stringify((sealed.parts[0] as { data: unknown }).data) === JSON.stringify(think));
+    let no = ''; try { _wire.fromAnthropic({ content: [], stop_reason: 'refusal' }); } catch (e) { no = (e as Error).message; }
+    t('a refused request says so', no.includes('declined'));
+    t('the offered models are not ones their providers have retired', !PROVIDERS.some((p) => p.models.some((m) => /claude-(opus|sonnet)-4-5|^gpt-5(-mini)?$|gemini-3-pro-preview/.test(m))));
+
     // transport: headers and URLs
     const seen: { url: string; headers: Record<string, string>; body: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     setFetch((async (url: string, init: RequestInit) => {
@@ -236,6 +251,12 @@ const empty = (): Network => ({ name: 'x', nodes: [], pipes: [], pumps: [], valv
     const got: string[] = [];
     const a = await chatStream({ provider: 'anthropic', model: 'm', apiKey: 'k' }, req, (d) => got.push(d));
     t('streaming (Anthropic): text in pieces, tool call assembled, usage', sent.stream === true && got.join('') === 'Running it now.' && got.length === 2 && a.stop === 'tool_use' && JSON.stringify(a.parts[1]) === JSON.stringify({ type: 'tool_call', id: 't1', name: 'run_analysis', args: { duration_s: 60 } }) && a.usage?.input === 12 && a.usage?.output === 9);
+    setFetch((async () => sse([
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hm' } }, { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG' } },
+      { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Yes.' } }, { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+    ])) as never);
+    const seenText: string[] = [], tk = await chatStream({ provider: 'anthropic', model: 'claude-opus-5-6', apiKey: 'k' }, req, (d) => seenText.push(d));
+    t('streaming (Claude that thinks): the thinking is kept sealed and not shown', seenText.join('') === 'Yes.' && JSON.stringify(tk.parts[0]) === JSON.stringify({ type: 'sealed', wire: 'anthropic', data: { type: 'thinking', thinking: 'hm', signature: 'SIG' } }), JSON.stringify(tk.parts));
     setFetch((async (_u: string, init: RequestInit) => { sent = JSON.parse(String(init.body)); return sse([
       { choices: [{ delta: { content: 'Hel' } }] }, { choices: [{ delta: { content: 'lo' } }] },
       { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'run_analysis', arguments: '{"a":' } }] } }] },

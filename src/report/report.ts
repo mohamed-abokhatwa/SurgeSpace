@@ -301,7 +301,7 @@ export function buildReport(whole: Network, r: TransientResult, checks: Check[],
     ['Unsteady friction', st.unsteadyFriction ? 'On (Brunone–Vítkovský, Vardy shear-decay coefficient)' : 'Off (quasi-steady)'],
     ['Column separation', `Discrete gas cavity model, free gas fraction ${st.gasFraction}`],
     ['Time step', `${f(r.dt, 5)} s, ${r.steps.toLocaleString()} steps, ${r.reaches.toLocaleString()} computing reaches`],
-    ['Wave-speed adjustment', `at most ${f(r.maxAdjust * 100, 3)} %${r.grid ? ` (mean ${f(r.grid.adjust.mean * 100, 3)}, RMS ${f(r.grid.adjust.rms * 100, 3)})` : ''} (limit ${f(st.maxAdjust * 100, 2)} %); pipe lengths unchanged${r.rigidPipes.length ? `; ${r.rigidPipes.length} short pipe(s) as rigid columns` : ''}`],
+    ['Wave-speed adjustment', `at most ${f(r.maxAdjust * 100, 3)} %${r.grid ? ` (mean ${f(r.grid.adjust.mean * 100, 3)}, RMS ${f(r.grid.adjust.rms * 100, 3)})` : ''} (limit ${f(st.maxAdjust * 100, 2)} %); pipe lengths unchanged${r.rigidPipes.length ? `; ${r.rigidPipes.length} short pipe${r.rigidPipes.length === 1 ? ' as a rigid column' : 's as rigid columns'}` : ''}`],
     ['Simulation length', r.settle?.watch ? `${Math.round(r.settle.watch.at)} s, chosen by the program (${st.duration} to ${st.maxDuration ?? 3600} s allowed): the extremes last changed at ${Math.round(r.settle.watch.calm)} s${r.settle.watch.pending.length || r.settle.watch.beyond.length ? `. Still open: ${esc([...r.settle.watch.pending, ...r.settle.watch.beyond].join('; '))}` : ' and nothing still to come can change them'}` : `${st.duration} s (fixed)`],
     ...(r.accuracy ? [['Accuracy', `${{ auto: 'Automatic', quick: 'Quick', standard: 'Standard', high: 'High', exact: 'Exact geometry', custom: 'Custom' }[r.accuracy.level]}${r.accuracy.rows.length > 1 ? `: ${r.accuracy.rows.map((q) => `step ${f(q.dt, 4)} s: ${Px(q.high, 1)} / ${Px(q.low, 1)} ${uP}`).join('; ')} (highest / lowest pressure)` : ', one run'}`]] : []),
     ['Verification', opt.trust ? { html: `<b>${{ verified: 'Verified', check: 'To be checked', outside: 'Outside what was tested' }[opt.trust.verdict]}</b>. ${opt.trust.lines.map((l) => `${esc(l.text)}${l.detail ? ` (${esc(l.detail)})` : ''}`).join('. ')}.` } : 'Not made for this run'],
@@ -361,7 +361,7 @@ ${sections.length > 1 ? `<h3>Profiles</h3>${table(['Profile', `Length (${uL})`, 
 
 ${opt.preview ? '<div class="foot">Preview: the title page and the summary. The full report continues with the method, input data, results for every node and pipe, devices, checks and time histories.</div></body></html>' : ''}<!--CUT-->
 <h2 class="page">2. Model and method</h2>
-<p>${net.nodes.length} nodes (${net.nodes.filter((n) => n.kind === 'reservoir').length} fixed heads), ${net.pipes.length} pipes (${f(net.pipes.reduce((s2, p) => s2 + p.length, 0) / 1000, 2)} km), ${net.pumps.length} pumps, ${net.valves.length} valves, ${devRows.length} protection devices.</p>
+<p>${net.nodes.length} nodes (${net.nodes.filter((n) => n.kind === 'reservoir').length} fixed heads), ${net.pipes.length} pipes (${f(net.pipes.reduce((s2, p) => s2 + p.length, 0) / 1000, 2)} km), ${net.pumps.length} pumps, ${net.valves.length} valves, ${devRows.length} protection device${devRows.length === 1 ? '' : 's'}.</p>
 <p><b>Event.</b> ${esc(evText)}</p>
 ${table(['Setting', 'Value'], settingsRows, { cls: 'kv' })}
 <p class="muted">Method: method of characteristics on exact pipe geometry; implicit boundary conditions solved together with the pumps, valves and devices at each node; steady state by the global gradient algorithm (as EPANET). Slams are found where a check valve or an air valve closes on moving water; the slam surge is a·v/g for the velocity stopped (the model resolves the same jump at a fine time step), and the peak pressure just after is taken from the model.</p>
@@ -374,7 +374,7 @@ ${table(['Node', 'Type', `Level (${uH})`, `Demand (${uQ})`, `Water level (${uH})
 ${pumpRows.length ? `<h3>3.3 Pumps</h3>${table(['Pump', 'Suction', 'Discharge', 'Head curve', 'Eff.', 'rpm', 'I (kg·m²)', 'Check valve', 'Status', 'Steady Q (L/s)'], pumpRows)}` : ''}
 ${valveRows.length ? `<h3>3.4 Valves</h3>${table(['Valve', 'From', 'To', 'D (mm)', 'K open', 'Stroke', 'Characteristic', 'Check valve', 'Control', 'Steady Q (L/s)'], valveRows)}` : ''}
 ${devRows.length ? `<h3>3.5 Protection devices</h3>${table(['Where', 'Device', 'Data'], devRows)}${dipTables.join('')}` : ''}
-<p class="muted">* no class given; ${Px(DEFAULT_CLASS, 0)} ${uP} assumed for the checks. Device data below are given in SI units.</p>
+${net.pipes.some((p) => !p.pressureClass) ? `<p class="muted">* no class given; ${Px(DEFAULT_CLASS, 0)} ${uP} assumed for the checks.</p>` : ''}${devRows.length && uP !== 'm' ? '<p class="muted">The data of the devices are in SI units.</p>' : ''}
 ${net.sources?.length ? `<h3>3.6 Basis of the model (sources)</h3><p class="muted">The model was built from documents. Each value with where it came from; values marked assumed are typical values to be confirmed.</p>${table(['Item', 'Value', 'Source'], net.sources.map((x) => [x.what, x.value, /^assumed/.test(x.from) ? { html: `<b>${esc(x.from)}</b>` } : x.from]))}` : ''}
 <!--/IN-->
 <!--RES--><h2 class="page">4. Results by node</h2>
@@ -405,5 +405,7 @@ ${r.warnings.length ? `<h2>${opt.day ? 10 : 9}. Notes from the solver</h2><ul>${
   let out = opt.preview ? html.slice(0, html.indexOf('<!--CUT-->')) : html;
   const cut = (k: string) => { const a = out.indexOf(`<!--${k}-->`), b = out.indexOf(`<!--/${k}-->`); if (a >= 0 && b > a) out = out.slice(0, a) + out.slice(b); };
   if (!inc.inputs) cut('IN'); if (!inc.results) cut('RES'); if (!inc.histories) cut('HIS');
-  return opt.lang === 'ar' ? toArabic(out) : out;
+  // the parts of the input data are numbered one after the other: a model without valves has no gap where they would be
+  const done = opt.lang === 'ar' ? toArabic(out) : out; let k = 0;
+  return done.replace(/<h3>(3|٣)\.[\d٠-٩]+ /g, (_, d: string) => `<h3>${d}.${d === '3' ? ++k : (++k).toLocaleString('ar-EG')} `);
 }

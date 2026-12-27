@@ -1447,4 +1447,5 @@ export const AR_PANELS: Record<string, string> = {
   'nothing read yet': 'لم يُقرأ شيء بعد',
   'Loss coefficient K': 'معامل الفقد K',
   'Preview': 'معاينة',
+  'One point per line: chainage and level. Two columns copied from Excel can be pasted here.': 'نقطة في كل سطر: المسافة والمنسوب. يمكن لصق عمودين منسوخين من إكسل هنا.',
 };

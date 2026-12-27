@@ -21,9 +21,9 @@ function along(net: Network, env: CaseEnvelope[] | undefined, a: string, b: stri
   return o.ch.length > 1 ? o : null;
 }
 
-/** The deliveries a line can be followed to: every tank or source other than the one it starts from. */
+/** The deliveries a line can be followed to: every tank or source other than the one it starts from and those the pumps draw from. */
 export function lineEnds(net: Network, from: string): string[] {
-  return net.nodes.filter((n) => n.kind === 'reservoir' && n.id !== from && !net.pumps.some((p) => net.pipes.some((q) => (q.from === n.id && q.to === p.from) || (q.to === n.id && q.from === p.from)))).map((n) => n.id).slice(0, 6);
+  return net.nodes.filter((n) => n.kind === 'reservoir' && n.id !== from && !net.pumps.some((p) => p.from === n.id || net.pipes.some((q) => (q.from === n.id && q.to === p.from) || (q.to === n.id && q.from === p.from)))).map((n) => n.id).slice(0, 6);
 }
 
 export function BeforeAfter({ net, after, before, results, route }: { net: Network; after: Network; before: ScenarioResult[]; results: ScenarioResult[]; route: [string, string] }) {

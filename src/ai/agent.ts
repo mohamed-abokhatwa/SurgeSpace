@@ -1,7 +1,7 @@
 // The copilot: a tool-using loop. The model plans; every action is a SurgeSpace command; every number it reports
 // comes from the engine through those commands.
 import { COMMANDS, execute, type CommandContext } from '../app/commands';
-import { chat, chatStream, type AIConfig, type ChatResponse, type Message, type Part, type ToolDef } from './providers';
+import { chat, chatStream, turnStart, type AIConfig, type ChatResponse, type Message, type Part, type ToolDef } from './providers';
 
 export const SYSTEM_PROMPT = `You are the SurgeSpace copilot, a senior hydraulic transient (water hammer) engineer working inside the SurgeSpace app with the user.
 
@@ -46,7 +46,7 @@ export async function runAgent(o: AgentOptions): Promise<{ messages: Message[]; 
   const call = o.chatFn ?? (o.onDelta ? (cfg: AIConfig, req: Parameters<typeof chat>[1]) => { let acc = ''; o.onDelta!(''); return chatStream(cfg, req, (d) => { acc += d; o.onDelta!(acc); }); } : chat);
   for (let step = 0; step < (o.maxSteps ?? 30); step++) {
     if (o.signal?.aborted) break;
-    const r: ChatResponse = await call(o.cfg, { system: o.system ?? SYSTEM_PROMPT, messages: compact(messages), tools, maxTokens: 4096, signal: o.signal });
+    const r: ChatResponse = await call(o.cfg, { system: o.system ?? SYSTEM_PROMPT, messages: compact(messages, o.cfg.provider === 'anthropic'), tools, maxTokens: 4096, signal: o.signal });
     if (r.usage) { usage.input += r.usage.input; usage.output += r.usage.output; }
     messages.push({ role: 'assistant', parts: r.parts });
     o.onUpdate?.([...messages]);
@@ -68,9 +68,10 @@ export async function runAgent(o: AgentOptions): Promise<{ messages: Message[]; 
 }
 
 /** Keep the request size sensible: large tool outputs from early turns are shortened (the model can call again). */
-function compact(m: Message[]): Message[] {
-  const keepFull = 6;
-  return m.map((msg, i) => (i >= m.length - keepFull ? msg : {
+function compact(m: Message[], sealed = false): Message[] {
+  // Claude checks that nothing before its own thinking was changed: there only finished turns are shortened, always the same way
+  const from = sealed ? turnStart(m) : m.length - 6;
+  return m.map((msg, i) => (i >= from ? msg : {
     ...msg,
     parts: msg.parts.map((p) => {
       if (p.type !== 'tool_result') return p;

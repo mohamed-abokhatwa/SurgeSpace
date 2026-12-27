@@ -105,12 +105,16 @@ export function briefByRules(narrative: string): Brief {
   // "each 402 m³/h at 31.1 m" is one pump, not the system
   const near = q ? n.slice(Math.max(0, q.index - 30), q.index + q[0].length + 25) : '', each = /\b(each|per pump|one pump)\b|لكل مضخة/i.test(near);
   if (q && each) { const f = /m/i.test(q[2]) || /م/.test(q[2]) ? Number(q[1]) / 3.6 : Number(q[1]); add('pump', { duty_flow_lps: +f.toFixed(3) }, 'Flow of one pump (description)'); }
-  const hd = /(?:\bat|head(?: of)?|against|@)\s*(\d+(?:\.\d+)?)\s?m\b(?!³|3|m)/i.exec(n); if (hd) add('pump', { duty_head_m: Number(hd[1]) }, 'Pump head (description)');
+  // "at 31 m" is a pump head only after a flow or the word pump; elsewhere it is a level or a place on the line
+  const hd = /(?:head(?: of)?|against|@)\s*(\d+(?:\.\d+)?)\s?m\b(?!³|3|m)/i.exec(n) ?? /(?:l\/s|lps|m3\/h|m³\/h|\bpumps?)(?:\s+each)?\s*,?\s+at\s+(\d+(?:\.\d+)?)\s?m\b(?!³|3|m)/i.exec(n); if (hd) add('pump', { duty_head_m: Number(hd[1]) }, 'Pump head (description)');
   const rpm = /(\d{3,4})\s?rpm\b/i.exec(n); if (rpm) add('pump', { speed_rpm: Number(rpm[1]) }, 'Pump speed (description)');
   const inr = /inertia\D{0,25}(\d+(?:\.\d+)?)\s?kg/i.exec(n); if (inr) add('pump', { inertia_kgm2: Number(inr[1]) }, 'Inertia (description)');
   const hwC = /(?:hazen[-– ]?williams|\bHW)\D{0,14}(\d{2,3})\b/i.exec(n) ?? /\bC\s?=\s?(\d{2,3})\b/.exec(n); if (hwC) add('pipe', { hw_c: Number(hwC[1]) }, `Hazen–Williams C ${hwC[1]} (description)`);
+  // "from a wet well at water level 100 m to a reservoir at 150 m"
+  const place = (way: string) => new RegExp(`\\b(?:${way})\\s+(?:(?:a|an|the)\\s+)?((?:[\\p{L}'’-]+\\s+){0,2}?(?:wet ?well|sump|reservoir|tank|pond|lake|works))(?:\\s*\\(\\s*|\\s*,?\\s*(?=(?:at|with|of|is|its|water|top|level|elevation|el)\\b))(?:(?:at|with|of|is|its|a|water|top|level|surface|elevation|el\\.?)\\s+){0,6}[+]?(\\d{1,4}(?:\\.\\d+)?)\\s?m\\b(?![³3/²])`, 'iu').exec(n);
+  const from = place('from|out of'), to = place('to|into|up to|feeds|fills'); if (from) for (const m of to ? [from, to] : [from]) add('reservoir', { level_m: Number(m[2]), name: m === from && !/suction|sump|well|source/i.test(m[1]) ? `Source ${m[1]}` : m[1] }, `${m[1]}, ${m[2]} m (description)`);
   // "Qaraa tank level 643.05 m", "suction level 736.67"
-  for (const m of n.matchAll(/(suction|sump|[\p{L}][\p{L}\p{M}'’-]+)\s+(?:(?:tank|reservoir|water|inlet|pit|top)\s+){0,3}level\s*(?:is|of|at|=|:)?\s*[+]?(\d{1,4}(?:\.\d+)?)\s?m?\b/giu)) if (!/^(the|tank|water|ground|invert|pipe|top|bottom|and|low|high|max|min|inlet)$/i.test(m[1])) add('reservoir', { level_m: Number(m[2]), name: m[1] }, `${m[1]} level ${m[2]} m (description)`);
+  for (const m of n.matchAll(/(suction|sump|[\p{L}][\p{L}\p{M}'’-]+)\s+(?:(?:tank|reservoir|water|inlet|pit|top)\s+){0,3}level\s*(?:is|of|at|=|:)?\s*[+]?(\d{1,4}(?:\.\d+)?)\s?m?\b/giu)) if (!/^(the|tank|water|ground|invert|pipe|top|bottom|and|low|high|max|min|inlet|at|a|with|its|well)$/i.test(m[1]) && !(from && m.index >= from.index && m.index < from.index + from[0].length) && !(from && to && m.index >= to.index && m.index < to.index + to[0].length)) add('reservoir', { level_m: Number(m[2]), name: m[1] }, `${m[1]} level ${m[2]} m (description)`);
   // "the Bakriya line branches off at 22+400"
   for (const m of n.matchAll(/(?:(?:line|branch|pipe(?:line)?|main) (?:to|for) )?([\p{L}][\p{L}\p{M}'’-]+)(?:\s+(?:line|branch|pipe(?:line)?|main))?\s+(?:branches|leaves|tees|takes|joins|connects|is connected|splits)[^.\n]{0,50}?(\d+\+\d{3})/giu)) { const ch = parseStation(m[2]); if (ch !== null) add('junction', { chainage_m: ch, branch: m[1] }, `${m[1]} leaves at ${m[2]} (description)`); }
   if (q && !each) add('design', { design_flow_lps: /m/i.test(q[2]) || /م/.test(q[2]) ? Number(q[1]) / 3.6 : Number(q[1]) }, 'Design flow (description)');
@@ -118,8 +122,9 @@ export function briefByRules(narrative: string): Brief {
   for (const [re, m] of mats) if (re.test(n)) { add('pipe', { material: m }, `${m} (description)`); break; }
   const pn = /\bPN\s?(\d{1,2})\b/i.exec(n);
   if (pn) add('pipe', { class_bar: Number(pn[1]) }, `PN${pn[1]} (description)`);
+  const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'], said = new RegExp(`\\b(${WORDS.join('|')})\\s+(?:duty|working|running|identical|equal|parallel)?\\s*pumps?\\b`, 'i').exec(n);
   const pumps = /(\d+)\s*(?:duty|working|running)\b/i.exec(n) ?? /(\d+)\s*pumps?|(\d+)\s*مضخ/i.exec(n);
-  if (pumps) add('pump', { count: Number(pumps[1] ?? pumps[2]) }, 'Duty pumps (description)');
+  if (pumps || said) add('pump', { count: pumps ? Number(pumps[1] ?? pumps[2]) : WORDS.indexOf(said![1].toLowerCase()) + 1 }, 'Duty pumps (description)');
   const kind: Brief['systemKind'] = /turbine|hydro|توربين/i.test(n) ? 'hydro' : /pump|مضخ/i.test(n) ? 'pumped' : /gravity|انحدار|بالجاذبية/i.test(n) ? 'gravity' : undefined;
   const low = /(?:minimum|lowest|min\.?)[^.\n]{0,30}?pressure[^\d.\n−-]{0,30}([−-]?\d+(?:\.\d+)?)\s?m\b/i.exec(n) ?? /(?:أدنى|أقل)\s?ضغط[^\d\n−-]{0,20}([−-]?\d+(?:\.\d+)?)/.exec(n), lowest = low ? Number(low[1].replace('−', '-')) : NaN;
   return { language: detectLanguage(narrative), systemKind: kind, summary: narrative.slice(0, 600), operations: [], items, ...(lowest <= 20 && lowest >= -10 ? { minPressure: lowest } : {}) };
@@ -203,7 +208,7 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
       catch (e) { log(`The AI could not read the description (${(e as Error).message}); reading it by rules.`, 'warn'); brief = briefByRules(input.narrative); }
     } else brief = briefByRules(input.narrative);
     set({ brief, evidence: [...brief.items] });
-    log(`Language: ${brief.language}. ${brief.systemKind ? `System: ${brief.systemKind}. ` : ''}${brief.items.length} fact${brief.items.length === 1 ? '' : 's'} taken from the description.`, 'decide');
+    log(`Language: ${({ en: 'English', ar: 'Arabic', fr: 'French', es: 'Spanish', de: 'German', tr: 'Turkish', ur: 'Urdu', hi: 'Hindi', zh: 'Chinese', ru: 'Russian', pt: 'Portuguese', it: 'Italian' } as Record<string, string>)[brief.language] ?? brief.language}. ${brief.systemKind ? `System: ${brief.systemKind}. ` : ''}${brief.items.length} fact${brief.items.length === 1 ? '' : 's'} taken from the description.`, 'decide');
     stop();
 
     // ── 2 · read ──
@@ -256,7 +261,7 @@ export async function runAutopilot(input: { name: string; narrative: string; doc
         }
         if (q.ref.gap === 'profile' && typeof a === 'string') {
           // a long section typed as lines "chainage, level"
-          a.split(/\n+/).map((l) => l.split(/[,;\t ]+/).map(Number)).filter((p) => p.length >= 2 && p.every(Number.isFinite)).forEach((p, i) => ev.push({ id: `ans-p${i}`, type: 'profilePoint', values: { chainage_m: p[0], level_m: p[1] }, source: { doc: 'description', how: 'user' }, confidence: 1, status: 'accepted' }));
+          a.split(/\n+/).map((l) => l.trim().split(/[,;\t ]+/).map(Number)).filter((p) => p.length >= 2 && p.every(Number.isFinite)).forEach((p, i) => ev.push({ id: `ans-p${i}`, type: 'profilePoint', values: { chainage_m: p[0], level_m: p[1] }, source: { doc: 'description', how: 'user' }, confidence: 1, status: 'accepted' }));
         }
       }
       gaps = findGaps(ev, gaps.map((g) => { const a = ans[`gap:${g.id}`]; return a !== undefined && a !== '' && g.id !== 'profile' ? { ...g, status: 'answered' as const, answer: a } : g; }), hasPlan || hasItems);

@@ -258,7 +258,8 @@ function QuestionCards({ qs, onAnswer }: { qs: Question[]; onAnswer: (a: Record<
                 <input className="ap-qin" dir="auto" value={q.options.some((o) => o.value === a[q.id]) ? '' : String(a[q.id] ?? '')} onChange={(e) => setA({ ...a, [q.id]: num(e.target.value) })} /></label>
             </div>
           ) : (
-            <span className="ap-qrow"><input className="ap-qin" dir="auto" autoFocus={q === qs[0]} value={String(a[q.id] ?? '')} onChange={(e) => setA({ ...a, [q.id]: num(e.target.value) })} aria-label={q.text} />{q.unit && <span className="muted">{q.unit}</span>}</span>
+            /per line/.test(q.unit ?? '') ? <textarea data-table className="ap-qlong" rows={7} autoFocus={q === qs[0]} value={String(a[q.id] ?? '')} placeholder={'0\t96\n1200\t120\n2600\t146\n5000\t140'} aria-label={q.text} title={tr('One point per line: chainage and level. Two columns copied from Excel can be pasted here.')} onChange={(e) => setA({ ...a, [q.id]: e.target.value })} />
+            : <span className="ap-qrow"><input className="ap-qin" dir="auto" autoFocus={q === qs[0]} value={String(a[q.id] ?? '')} onChange={(e) => setA({ ...a, [q.id]: num(e.target.value) })} aria-label={q.text} />{q.unit && <span className="muted">{q.unit}</span>}</span>
           )}
         </div>
       ))}
