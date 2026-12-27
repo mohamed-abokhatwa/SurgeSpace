@@ -45,8 +45,8 @@ Expected rating: **3+ / Everyone**.
 
 ## 4. Packages
 
-Upload **`SurgeSpace_3.3.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
-3.3.22.0). It is built by GitHub Actions → Desktop builds when the tag `v3.3.1` is pushed, saved as the artifact
+Upload **`SurgeSpace_3.4.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
+3.3.23.0). It is built by GitHub Actions → Desktop builds when the tag `v3.4.0` is pushed, saved as the artifact
 **SurgeSpace-MicrosoftStore** and copied to the `store-builds` branch.
 
 - Device family: **Windows 10/11 Desktop** only.
@@ -140,19 +140,17 @@ AN ENGINE YOU CAN TRUST
 • Checked against EPANET 2.2, published benchmarks, TSNet and independent ODE solutions; plan reading checked on a real 1,156-pipe distribution network. Validation summary in the theory manual.
 
 FREE AND LICENSED
-SurgeSpace is free to download. The Free plan runs all built-in examples and your own models up to 25 pipes, including the air valve plan tested in surge runs. A 14-day evaluation unlocks everything. Licences (personal or company) are available from Engineering Workspace at engspace.app; request one from inside the app. AI features use your own AI account and are billed by your AI provider.
+SurgeSpace is free to download. The Free plan runs all built-in examples and your own models up to 25 pipes, including the air valve plan tested in surge runs. A 14-day evaluation unlocks everything. Students, teachers and professors have every feature free for a year, and can renew it: apply inside the app with your university e-mail. Licences for work (personal or company) are available from Engineering Workspace at engspace.app; request one from inside the app. AI features use your own AI account and are billed by your AI provider.
 
 **What's new in this version** (up to 1,500 characters)
 
-SurgeSpace 3.3.1 corrects 3.3 and brings the AI models up to date.
-• The range of the uncertainty runs is drawn in its right place on the long section. If you printed such a graph from 3.3.0, please open it again.
-• The reliability card shows its reasons in full when a result says "Check this".
-• Autopilot without AI: the long section can be pasted, and levels in your description are no longer read as a pump head.
-• A realistic closing time for gate valves at a tank inlet.
-• The current Claude, OpenAI and Gemini models, with a clear message when a model has been retired.
-• Labels that no longer overlap, small screens, and report numbering.
+SurgeSpace 3.4 is free for students, teachers and professors.
+• Every feature for a year, on two computers, and it can be renewed. Choose "Student or teacher? Free for a year" on the start page and type the code that comes to your university e-mail. Reports made with it say that they are not for commercial use.
+• Tell us how useful it is for your course, what is missing and what was difficult: a short form under Tell us.
+• The licence window and its forms in Arabic.
+• Five class exercises on the built-in examples, on surgespace.engspace.app.
 
-New in 3.3: scenarios that keep only what they change, drawings under the model (DWG, DXF, GIS, pictures, PDF), tanks and daily operation rebuilt, electricity cost, and reports as a true Word document.
+With the corrections of 3.3.1: the range of the uncertainty runs in its right place on the long section, the reasons on the reliability card, the Autopilot without AI, closing times of gate valves, and the current Claude, OpenAI and Gemini models.
 
 **Product features** (up to 20, each up to 200 characters)
 1. Every run calculated twice by two separate programs, with a plain verdict: Verified, Check this, or Outside what has been tested
