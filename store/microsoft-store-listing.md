@@ -46,7 +46,7 @@ Expected rating: **3+ / Everyone**.
 ## 4. Packages
 
 Upload **`SurgeSpace_3.3.<n>.0.msix`** (the newest one; Partner Center needs a higher version than the last upload,
-3.2.18.0). It is built by GitHub Actions → Desktop builds when the tag `v3.3.0` is pushed, saved as the artifact
+3.3.22.0). It is built by GitHub Actions → Desktop builds when the tag `v3.3.1` is pushed, saved as the artifact
 **SurgeSpace-MicrosoftStore** and copied to the `store-builds` branch.
 
 - Device family: **Windows 10/11 Desktop** only.
@@ -144,14 +144,15 @@ SurgeSpace is free to download. The Free plan runs all built-in examples and you
 
 **What's new in this version** (up to 1,500 characters)
 
-SurgeSpace 3.3: every scenario of one model.
-• Scenarios: each keeps only what it changes from the one it builds on. Run them together and compare; elements can be out of use in one scenario. All scenarios of a WaterGEMS model open with it.
-• Drawings under the model: DWG, DXF, shapefiles, GeoJSON, Google Earth, pictures and PDF sheets, with layers. Pick a route or a point on the drawing.
-• Tanks and daily operation rebuilt: filling pipes, float valves, pump groups, controls and patterns, electricity use and cost in the report.
-• Air valves: the water surface is followed down the pipe and the report says where the air goes. Relief valves with opening and closing times.
-• Reports: a true Word document with charts, headings and page numbers. Save goes back to the same file.
-• The interface gone through page by page: one layout for every element, failing checks first, names that never overlap, more in Arabic.
-• Corrected: air left behind when a line is filled; the collapse of a vapour cavity with a fine time step; air valve curves from model databases; the range given by a what-if study.
+SurgeSpace 3.3.1 corrects 3.3 and brings the AI models up to date.
+• The range of the uncertainty runs is drawn in its right place on the long section. If you printed such a graph from 3.3.0, please open it again.
+• The reliability card shows its reasons in full when a result says "Check this".
+• Autopilot without AI: the long section can be pasted, and levels in your description are no longer read as a pump head.
+• A realistic closing time for gate valves at a tank inlet.
+• The current Claude, OpenAI and Gemini models, with a clear message when a model has been retired.
+• Labels that no longer overlap, small screens, and report numbering.
+
+New in 3.3: scenarios that keep only what they change, drawings under the model (DWG, DXF, GIS, pictures, PDF), tanks and daily operation rebuilt, electricity cost, and reports as a true Word document.
 
 **Product features** (up to 20, each up to 200 characters)
 1. Every run calculated twice by two separate programs, with a plain verdict: Verified, Check this, or Outside what has been tested
