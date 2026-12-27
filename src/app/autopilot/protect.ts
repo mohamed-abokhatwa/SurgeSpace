@@ -260,7 +260,7 @@ export function studyBranch(given: Network, scenarios: Scenario[], base: Scenari
     const ev = done && !aim.skip!.size ? done : evaluate(pnet, all, events, gov.id, aim);
     const opt = { id, name, description, net: own(pnet), events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     options.push(opt); o.onOption?.(opt);
-    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
+    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} of ${ev.results.length} cases still fail`}.`);
   };
   const gov = governing(all, base);
   const govNet = scenarioNet(net, gov);
@@ -382,7 +382,7 @@ export function studyBranch(given: Network, scenarios: Scenario[], base: Scenari
       if (ev.pass) { done = ev; break; }
       if (ev.margin <= last + 0.01) { done = ev; say(`${label}: a larger vessel does not help further.`); break; }
       last = ev.margin;
-      say(`${label}: ${ev.results.filter((r) => !r.pass).length} case(s) fail; enlarging the vessel by 50 %…`);
+      say(`${label}: ${ev.results.filter((r) => !r.pass).length} of ${ev.results.length} cases fail; enlarging the vessel by 50 %…`);
       pnet = { ...pnet, nodes: pnet.nodes.map((x) => (x.vessel && at.includes(x.id) ? { ...x, vessel: { ...x.vessel, volume: round(x.vessel.volume * 1.5, 0.1), gasVolume: round(x.vessel.gasVolume * 1.5, 0.01) } } : x)) };
       items.forEach((it) => { const node = it.what.replace('Air vessel at ', ''); const V = pnet.nodes.find((x) => x.id === node)!.vessel!.volume; it.qty = `${+V.toFixed(1)} m³`; it.cost = vesselCost(rates, V); });
     }
@@ -539,7 +539,7 @@ export function studyFinish(given: Network, scenarios: Scenario[], base: Scenari
     const ev = evaluate(screen(pnet), scenarios, events, gov.id, aim);
     const opt = { id, name, description, net: { ...pnet, settings: net0.settings }, events, items, cost: items.reduce((s, i) => s + i.cost, 0), ...ev };
     withClass(opt); options.push(opt); o.onOption?.(opt);
-    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} case(s) still fail`}.`);
+    say(`${name}: ${ev.pass ? 'passes every case' : ev.short ? `holds the limit, with a margin of ${ev.margin.toFixed(1)} m only` : `${ev.results.filter((r) => !r.pass).length} of ${ev.results.length} cases still fail`}.`);
   };
 
   // operations that go over the pipe class whatever the protection: no option is blamed for them; a slower stroke that does

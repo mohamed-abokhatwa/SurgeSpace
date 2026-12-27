@@ -150,7 +150,7 @@ function RB({ icon, el, label, on, onClick, disabled, title, accent }: { icon?: 
 
 const LOADING = <div className="muted small" style={{ padding: 12 }}>Loading…</div>;
 
-type Dialog = 'receipt' | 'whatHappens' | 'data' | null | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
+type Dialog = 'defaults' | 'receipt' | 'whatHappens' | 'data' | null | 'import' | 'setup' | 'catalogues' | 'health' | 'project' | 'help' | 'keys' | 'about' | 'find' | 'tellus' | 'ai' | 'map' | 'script' | 'wizard';
 
 const blankModel = (): Network => ({
   name: 'Untitled model', description: '', nodes: [], pipes: [], pumps: [], valves: [],
@@ -195,12 +195,18 @@ export default function App() {
     setMode((m) => (m === 'surge' || m === 'pressure' || m === 'max' || m === 'min' || m === 'steady' ? 'plain' : m));
     setHistTick((k) => k + 1);
   }, []);
+  /** After a step back or forward the same element stays selected, also when the step changed its name. */
+  const reselect = (was: Network, is: Network) => setSelected((sel) => {
+    const ids = (n: Network, t: ElRef['type']) => (t === 'node' ? n.nodes : t === 'pipe' ? n.pipes : t === 'pump' ? n.pumps : n.valves).map((x) => x.id);
+    if (sel.length > 200) return sel;
+    return sel.flatMap((r) => { const now = ids(is, r.type); if (now.includes(r.id)) return [r]; const old = new Set(ids(was, r.type)), came = now.filter((id) => !old.has(id)); return came.length === 1 ? [{ type: r.type, id: came[0] }] : []; });
+  });
   const undo = useCallback(() => {
     const old = past.current.pop();
     if (!old) return;
     const prev = { ...old, backdrops: netRef.current.backdrops };
     future.current.push(netRef.current);
-    netRef.current = prev;
+    netRef.current = prev; reselect(future.current[future.current.length - 1], prev);
     setNetRaw(prev); setStale(true); lastEdit.current = { label: '', t: 0 }; setHistTick((k) => k + 1);
   }, []);
   const redo = useCallback(() => {
@@ -208,7 +214,7 @@ export default function App() {
     if (!later) return;
     const nx = { ...later, backdrops: netRef.current.backdrops };
     past.current.push(netRef.current);
-    netRef.current = nx;
+    netRef.current = nx; reselect(past.current[past.current.length - 1], nx);
     setNetRaw(nx); setStale(true); lastEdit.current = { label: '', t: 0 }; setHistTick((k) => k + 1);
   }, []);
 
@@ -608,14 +614,14 @@ export default function App() {
     if (!allowed(lic.features.protectionSizing, 'Protection optimisation is part of SurgeSpace Pro.')) return;
     setBusy('Optimising protection…');
     try {
-      const out = await call<{ optimise: { best: Design; evaluations: number; vars: OptVar[] } }>({ type: 'optimise', net: netRef.current, pipes }, (m) => setBusy(m));
-      const { best, vars, evaluations } = out.optimise;
+      const out = await call<{ optimise: { proven?: boolean; best: Design; evaluations: number; vars: OptVar[] } }>({ type: 'optimise', net: netRef.current, pipes }, (m) => setBusy(m));
+      const { best, vars, evaluations, proven } = out.optimise;
       const cur = netRef.current;
       const withCase = addCase(cur, 'Optimised protection');
       const { applyDesign } = await import('./engine/optimise');
       setProject({ ...applyDesign(cur, vars, best.genes), cases: withCase.cases, activeCase: withCase.activeCase }, 'Optimise protection');
       const lines = vars.map((v, k) => { const x = v.options[best.genes[k]]; if (v.kind === 'vesselGas') { const vk = vars.findIndex((y) => y.node === v.node && y.kind === 'vessel'); return vk >= 0 && vars[vk].options[best.genes[vk]] > 0 ? `Air vessel at ${v.node}: starts ${Math.round(x * 100)} % gas` : ''; } return v.kind === 'pipeClass' ? `Pipe ${v.node}: class ${x.toFixed(0)} m (PN${Math.round(x / 10.2)})` : v.kind === 'pipeDiameter' ? `Pipe ${v.node}: DN${Math.round(x * 1000)}` : `${v.kind === 'vessel' ? 'Air vessel' : 'Air valve'} at ${v.node}: ${x ? (v.kind === 'vessel' ? `${x} m³` : `DN${Math.round(x * 1000)}`) : 'none'}`; }).filter(Boolean);
-      setToast([best.feasible ? `Least-cost design meeting the limits (${evaluations} surge runs), applied as scenario “Optimised protection”:` : `No design met all limits; the best found (${evaluations} surge runs) is applied as scenario “Optimised protection”:`, ...lines, `Lowest pressure ${best.minP.toFixed(1)} m; highest ${(best.maxRatio * 100).toFixed(0)} % of the pipe class. Press Run to see it.`]);
+      setToast([best.feasible ? `Least-cost design meeting the limits (${evaluations} surge runs), applied as scenario “Optimised protection”:` : `No design met all limits; the best found (${evaluations} surge runs) is applied as scenario “Optimised protection”:`, ...lines, `Lowest pressure ${best.minP.toFixed(1)} m; highest ${(best.maxRatio * 100).toFixed(0)} % of the pipe class.${proven ? ' It also holds with the wave speed 10 % lower or higher and with half the time step.' : ''} Press Run to see it.`, ...(proven === false ? ['It only just holds: with the wave speed 10 % different or a finer time step a limit is passed. Take a larger size, or use Compare options.'] : []), 'Designed for this one event. Compare options tests a design in every standard case.']);
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   const epsRef = useRef(doEPS);
@@ -987,7 +993,7 @@ export default function App() {
     { label: 'Tools', items: [
       { label: 'Catalogues & wave speed calculator…', action: () => setDialog('catalogues') },
       { label: 'Units', sub: [{ label: 'SI (metric)', checked: units.system === 'SI', action: () => setUnits({ system: 'SI' }) }, { label: 'US customary', checked: units.system === 'US', action: () => setUnits({ system: 'US' }) }, 'sep', { label: 'More unit options…', action: () => setDialog('setup') }] },
-      { label: 'Element defaults…', action: () => setDialog('setup') },
+      { label: 'Element defaults…', action: () => setDialog('defaults') },
       { label: 'Script console…', action: () => setDialog('script') },
       'sep',
       { label: 'Licence…', action: () => setLicReason(null) },
@@ -1091,13 +1097,11 @@ export default function App() {
         <div className="legend-title">{mode === 'surge' ? tr('Change from steady') : mode === 'pressure' ? `${tr('Pressure')} · ${tNow.toFixed(2)} s` : mode === 'max' ? tr('Highest pressure') : mode === 'min' ? tr('Lowest pressure') : tr('Steady pressure')}</div>
         {mode === 'surge' ? (
           <>
-            <div className="surge-bar" />
-            <div className="lg-ticks"><span>{tr('drop')} −{fmtQ(sScale, 'head', 0, units)}</span><span>{tr('rise')} +{fmtQ(sScale, 'head', 0, units)}</span></div>
+            <div className="lg-scale"><span>{tr('drop')} −{fmtQ(sScale, 'head', 0, units)}</span><div className="surge-bar" /><span>{tr('rise')} +{fmtQ(sScale, 'head', 0, units)}</span></div>
           </>
         ) : (
           <>
-            <div className="lg-bar" style={{ background: `linear-gradient(90deg, ${c0}, ${c1})` }} />
-            <div className="lg-ticks"><span>0</span><span>{tr('90 % of pipe class')}</span></div>
+            <div className="lg-scale"><span>0</span><div className="lg-bar" style={{ background: `linear-gradient(90deg, ${c0}, ${c1})` }} /><span>{tr('90 % of pipe class')}</span></div>
             <div className="lg-keys">
               {(mode === 'max' || mode === 'pressure') && key(pressureColor(95, 100, !!dark), tr('90–100 % of class'))}
               {(mode === 'max' || mode === 'pressure') && key(pressureColor(120, 100, !!dark), tr('over class'))}
@@ -1117,7 +1121,7 @@ export default function App() {
   const kpi = useMemo(() => (result ? resultKpis(act, result, checks) : null), [result, checks]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What to do next, in the title bar: run, fix what fails, or report. */
   const centerRef = useRef<HTMLElement>(null);
-  const transport = !!result && stage !== 'build' && net.pipes.length > 0 && !(dock === 'max' && bottom !== 'profile' && bottom !== 'graphs' && bottom !== 'forces') && bottom !== 'filling';
+  const transport = !!result && stage !== 'build' && (stage !== 'operate' || mode === 'surge' || mode === 'pressure') && net.pipes.length > 0 && !(dock === 'max' && bottom !== 'profile' && bottom !== 'graphs' && bottom !== 'forces') && bottom !== 'filling';
   // comparing designs and reading the report need the width: the side panes step back unless something is selected
   const wide = (stage === 'protect' && ['protection', 'whatif', 'uncertainty', 'checks'].includes(bottom)) || (stage === 'operate' && bottom === 'filling') || stage === 'report';
   const leftOn = showLeft && !wide, rightOn = showRight && !(wide && !selected.length && right === 'props');
@@ -1152,6 +1156,7 @@ export default function App() {
     : stale ? { label: tr('Model changed: run again'), go: () => void run(undefined, false, true), tone: 'go' }
     : fails ? { label: `${fails} ${tr(fails === 1 ? 'check fails' : 'checks fail')} → ${tr('Protect')}`, go: () => goStage('protect'), tone: 'bad' }
     : open ? { label: `${tr('Not proven yet')} → ${tr('take more time')}`, go: () => void proveIt(), tone: 'bad' }
+    : stage === 'report' ? null
     : { label: `${tr('All checks pass')} → ${tr('Report')}`, go: () => goStage('report'), tone: 'ok' };
   const activeCase = net.cases?.find((c) => c.id === net.activeCase);
   const nodeOpts = useMemo(() => net.nodes.map((n) => <option key={n.id}>{n.id}</option>), [net.nodes]);
@@ -1381,12 +1386,12 @@ export default function App() {
               <button role="listitem" className={`kpi ${kpi.slams ? 'warn' : 'good'}`} onClick={() => openTab('checks')}>
                 <span className="kpi-l">{tr('Slams')}</span>
                 <b>{kpi.slams}</b>
-                <span className="kpi-s">{kpi.slams ? tr('check and air valves') : tr('none')}</span>
+                <span className="kpi-s">{kpi.slams ? tr('valve closures') : tr('none')}</span>
               </button>
               <button role="listitem" className={`kpi ${kpi.fails ? 'bad' : 'good'}`} onClick={() => openTab('checks')}>
                 <span className="kpi-l">{tr('Design checks')}</span>
                 <b dir="ltr">{kpi.checksPass} / {kpi.checksTotal}</b>
-                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : kpi.checksPass < kpi.checksTotal ? `${tr('none fails')} · ${kpi.checksTotal - kpi.checksPass} ${tr('to note')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
+                <span className="kpi-s">{kpi.fails ? `${kpi.fails} ${tr('to fix')}` : kpi.checksPass < kpi.checksTotal ? `${kpi.checksTotal - kpi.checksPass} ${tr('to note')}` : tr('all pass')}{stale ? ` · ${tr('out of date')}` : ''}</span>
               </button>
               {!stale && <TrustChip trust={trust} busy={verifying} onOpen={() => openTab('checks')} />}
             </div>
@@ -1449,9 +1454,9 @@ export default function App() {
                   const on = v === 'history' ? bottom === 'graphs' : bottom === 'profile' && profView === v;
                   return <button key={v} className={`dtab ${on ? 'on' : ''}`} onClick={() => { if (v !== 'history') setProfView(v as 'section' | 'waterfall'); openTab(v === 'history' ? 'graphs' : 'profile'); }}>{tr(name)}</button>;
                 });
-                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', air: 'Air in the pipes', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: `Checks${fails ? ` · ${fails}` : ''}`, tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: 'Scenarios', events: 'Surge events', protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
+                const l = ({ report: 'Report', whatif: 'What if', forces: 'Pipe forces', air: 'Air in the pipes', filling: 'Fill and drain', section: 'Long section', profile: 'Charts', graphs: 'Charts', checks: 'Checks', tables: stage === 'results' || stage === 'report' ? 'Tables' : 'Data sheets', cases: 'Scenarios', events: 'Surge events', protection: 'Compare options', uncertainty: 'Uncertainty', eps: 'Daily operation', live: 'Live data', log: 'Run log' } as Record<BottomTab, string>)[k];
                 const on = bottom === k || (k === 'profile' && bottom === 'graphs');
-                return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}</button>;
+                return <button key={k} className={`dtab ${on ? 'on' : ''} ${k === 'checks' && fails ? 'bad' : ''}`} onClick={() => openTab(k === 'profile' && bottom === 'graphs' ? 'graphs' : k)}>{tr(l)}{k === 'checks' && fails ? ` · ${fails}` : ''}</button>;
               })}
               {bottom === 'log' && <button className="dtab on">{tr('Run log')}</button>}
               <div style={{ flex: 1 }} />
@@ -1508,7 +1513,7 @@ export default function App() {
                           <>
                             <div className="stats" style={{ marginTop: 10 }}>
                               <div className="stat"><b>{fmtQ(unc.spread.maxHead[0], 'head', 1, units)} – {fmtQ(unc.spread.maxHead[1], 'head', 1, units)}</b><span>{tr('Highest head, from the best to the worst')}</span></div>
-                              <div className="stat"><b>{fmtQ(unc.spread.minPressure[0], 'pressureHead', 1, units)} – {fmtQ(unc.spread.minPressure[1], 'pressureHead', 1, units)}</b><span>{tr('Lowest pressure, from the worst to the best')}</span></div>
+                              <div className="stat"><b>{[...new Set(unc.spread.minPressure.map((x) => fmtQ(x, 'pressureHead', 1, units)))].join(' – ')}</b><span>{tr('Lowest pressure, from the worst to the best')}</span></div>
                             </div>
                             {(() => { const w = (unc.checks ?? []).filter((c) => c.level === 'fail'), more = w.filter((c) => !checks.some((q) => q.level === 'fail' && q.title === c.title)); return <p className={`wi-say ${w.length ? 'bad' : 'good'}`} style={{ margin: '12px 0' }}>{!w.length ? tr('Every check passes in the worst of these runs too.') : more.length ? <>{tr('Fails only in the worst of these runs')}: {more.map((c) => c.title).join('; ')}.</> : tr('The worst of these runs fails the same checks as the run itself, no more.')}</p>; })()}
                             <table className="grid" style={{ marginTop: 10 }}>
@@ -1589,7 +1594,7 @@ export default function App() {
         <span className="sep" />
         {savedAt && <span className="muted saved-at" title="Every change is kept on this device; File → Recover autosaved model restores it">✓ {tr('Kept on this device')} {new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
         <button className={`sb-btn ${busy ? 'warn' : stale ? 'muted' : fails ? 'bad' : open ? 'warn' : 'good'}`} disabled={!result} onClick={() => { setBottom('log'); setDock((d) => (d === 'min' ? 'normal' : d)); }} title={open ?? tr('Run log')}>{busy ? tr('Running…') : !result ? tr('Not run') : stale ? tr('Changed since run') : `● ${tr('Run OK')} · ${fails ? `${fails} ${tr(fails > 1 ? 'checks to fix' : 'check to fix')}` : open ? tr('not proven yet') : tr('all checks pass')}`}</button>
-        <button className="sb-btn" onClick={() => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')} title="Theme">{theme === 'auto' ? '◐' : theme === 'dark' ? '☾' : '☀'}</button>
+        <button className="sb-btn" onClick={() => setTheme(theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'auto')} title="Theme" aria-label="Theme"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">{theme === 'auto' ? <><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" /></> : theme === 'dark' ? <path d="M13.5 9.8A6 6 0 0 1 6.2 2.5a6 6 0 1 0 7.3 7.3z" fill="currentColor" /> : <><circle cx="8" cy="8" r="3.2" fill="currentColor" /><path d="M8 .8v2M8 13.2v2M.8 8h2M13.2 8h2M2.9 2.9l1.4 1.4M11.7 11.7l1.4 1.4M13.1 2.9l-1.4 1.4M4.3 11.7l-1.4 1.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></>}</svg></button>
       </footer>
 
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctxItems()} onClose={() => setCtx(null)} />}
@@ -1609,7 +1614,7 @@ export default function App() {
       {dialog === 'map' && <MapDialog net={net} setNet={setNet} onClose={() => setDialog(null)} onToast={setToast} />}
       {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={(n, notes) => { setDialog(null); load(n.receipt || !notes.length ? n : { ...n, receipt: receiptFromNotes(n.name, notes) }, notes, false, 'imported'); setStage('build'); setDock('min'); }} />}
       {dialog === 'receipt' && <ReceiptDialog net={net} setNet={(f) => annotate(f)} setClass={(f, l) => setNet(f, l)} onClose={() => setDialog(null)} />}
-      {dialog === 'setup' && <RunSetupDialog result={result} net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
+      {(dialog === 'setup' || dialog === 'defaults') && <RunSetupDialog first={dialog === 'defaults' ? 'defaults' : 'run'} result={result} net={net} setNet={setNet} onClose={() => setDialog(null)} defaults={defaults} setDefaults={setDefaults} />}
       {dialog === 'catalogues' && <CataloguesDialog net={net} onClose={() => setDialog(null)} onApplyWave={selected.some((r) => r.type === 'pipe') ? (a) => { const ids = new Set(selected.filter((r) => r.type === 'pipe').map((r) => r.id)); setNet((n) => ({ ...n, pipes: n.pipes.map((p) => (ids.has(p.id) ? { ...p, wavespeed: a } : p)) }), 'Wave speed'); setDialog(null); } : undefined} />}
       {dialog === 'health' && <HealthDialog net={net} onClose={() => setDialog(null)} onGo={goTo} setNet={setNet} />}
       {dialog === 'project' && <ProjectDialog net={net} setNet={setNet} onClose={() => setDialog(null)} />}

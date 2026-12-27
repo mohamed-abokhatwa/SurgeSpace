@@ -56,8 +56,8 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
   if (a?.change) {
     const d = Math.max(a.change.high, a.change.low), last = a.rows[a.rows.length - 1], thin = low - net.settings.minPressure;
     const close = low >= net.settings.minPressure && thin < a.change.low ? ` The lowest pressure is only ${thin.toFixed(1)} m above the limit, less than this uncertainty: allow a margin.` : '';
-    out.push(a.ok && !close ? { level: 'pass', title: 'The time step is fine enough', detail: `Halving it to ${last.dt.toPrecision(2)} s changes the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m.` }
-      : { level: 'warn', title: a.ok ? 'Little margin for the accuracy of the calculation' : 'The answer still depends on the time step', detail: `Halving it to ${last.dt.toPrecision(2)} s changed the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m${a.ok ? '' : `, more than the ${a.target} m accepted (${d.toFixed(1)} m)`}. ${a.note ? `${a.note[0].toUpperCase()}${a.note.slice(1)}. ` : ''}The true extremes can lie further out.${close}` });
+    out.push(a.ok && !close ? { level: 'pass', title: 'The time step is fine enough', detail: `Halving the time step to ${last.dt.toPrecision(2)} s changes the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m.` }
+      : { level: 'warn', title: a.ok ? 'Little margin for the accuracy of the calculation' : 'The answer still depends on the time step', detail: `Halving the time step to ${last.dt.toPrecision(2)} s changed the highest pressure by ${a.change.high.toFixed(1)} m and the lowest by ${a.change.low.toFixed(1)} m${a.ok ? '' : `, more than the ${a.target} m accepted (${d.toFixed(1)} m)`}. ${a.note ? `${a.note[0].toUpperCase()}${a.note.slice(1)}. ` : ''}The true extremes can lie further out.${close}` });
   } else if (a) out.push({ level: 'info', title: 'Accuracy not checked', detail: `${a.note ? `${a.note[0].toUpperCase()}${a.note.slice(1)}` : 'One run only'}. Run Setup → Accuracy.` });
   return out;
 }

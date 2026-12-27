@@ -9,7 +9,7 @@ import { DEFAULT_FLUID, FLUIDS, PIPE_MATERIALS, typicalWall, RESTRAINTS, waveSpe
 import { FLOW_UNITS, PRESSURE_UNITS, fmtQ, setUnits, useUnits } from '../app/units';
 import { healthCheck, type Issue } from '../app/health';
 import type { ElRef, ElementDefaults } from '../app/edit';
-import { ELEMENTS } from '../app/elements';
+import { EL, ELEMENTS, nodeKind } from '../app/elements';
 import { ElIcon, Ic } from './Icons';
 import { Modal } from './Modal';
 import { About } from './About';
@@ -32,8 +32,8 @@ function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, string][]
   return <div className="tabs inline">{tabs.map(([k, l]) => <button key={k} className={`tab ${value === k ? 'on' : ''}`} onClick={() => onChange(k)}>{l}</button>)}</div>;
 }
 
-export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, result }: { result?: TransientResult | null; net: Network; setNet: SetNet; onClose: () => void; defaults: ElementDefaults; setDefaults: (d: ElementDefaults) => void }) {
-  const [tab, setTab] = useState<'run' | 'liquid' | 'accuracy' | 'checks' | 'units' | 'defaults'>('run');
+export function RunSetupDialog({ first, net, setNet, onClose, defaults, setDefaults, result }: { /** The page it opens on. */ first?: 'run' | 'defaults'; result?: TransientResult | null; net: Network; setNet: SetNet; onClose: () => void; defaults: ElementDefaults; setDefaults: (d: ElementDefaults) => void }) {
+  const [tab, setTab] = useState<'run' | 'liquid' | 'accuracy' | 'checks' | 'units' | 'defaults'>(first ?? 'run');
   const s = net.settings;
   const set = (p: Partial<Settings>) => setNet((n) => ({ ...n, settings: { ...n.settings, ...p } }), 'Run setup');
   const units = useUnits();
@@ -87,7 +87,7 @@ export function RunSetupDialog({ net, setNet, onClose, defaults, setDefaults, re
                 <label className="field"><span>Pressure exponent</span><input type="number" step="0.05" value={s.pdaExp ?? 0.5} onChange={(e) => set({ pdaExp: Number(e.target.value) || 0.5 })} /></label>
               </>}
             </div>
-            <p className="hint">Animation frames set how smooth playback and graphs are; the solver always uses its own (much finer) time step. The wave engine handles every event; the rigid-column engine ignores pressure waves and is for slow operations, surge tank oscillation and long runs. Daily operation (tank levels, patterns, controls, water quality) runs from Analysis → Extended period.</p>
+            <p className="hint">Animation frames set how smooth playback and graphs are; the solver always uses its own (much finer) time step. The wave engine handles every event; the rigid-column engine ignores pressure waves and is for slow operations, surge tank oscillation and long runs. Daily operation (tank levels, patterns, controls, water quality) runs from Analysis → Daily operation.</p>
           </>
         )}
         {tab === 'liquid' && (
@@ -316,7 +316,7 @@ export function FindDialog({ net, onClose, onGo, onSelect, setNet, result }: { n
   const [query, setQuery] = useState('pipes where diameter_mm < 200');
   const qr = runQuery(net, query, result);
   const all: (ElRef & { label?: string; kind: string })[] = [
-    ...net.nodes.map((n) => ({ type: 'node' as const, id: n.id, label: n.label, kind: n.kind === 'reservoir' ? 'Source' : 'Junction' })),
+    ...net.nodes.map((n) => ({ type: 'node' as const, id: n.id, label: n.label, kind: EL[nodeKind(n)].name })),
     ...net.pipes.map((p) => ({ type: 'pipe' as const, id: p.id, label: p.label, kind: 'Pipe' })),
     ...net.pumps.map((p) => ({ type: 'pump' as const, id: p.id, label: p.label, kind: 'Pump' })),
     ...net.valves.map((v) => ({ type: 'valve' as const, id: v.id, label: v.label, kind: 'Valve' })),

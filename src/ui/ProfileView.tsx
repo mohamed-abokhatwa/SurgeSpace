@@ -33,6 +33,12 @@ export function profileExtremes(d: ProfileData, limit: number) {
   return { length: d.ch[d.ch.length - 1] ?? 0, highest: d.max[iM] - d.z[iM], highestAt: d.ch[iM], lowest: d.min[im] - d.z[im], lowestAt: d.ch[im], below, over: d.z.some((_, i) => d.max[i] > d.cls[i]) };
 }
 
+/** A value with its unit keeps its order inside an Arabic sentence. */
+const iso = (s: string) => `\u2066${s}\u2069`;
+
+/** Values of an envelope at the place s (runs with another time step keep other points). */
+const atS = (s: ArrayLike<number>, v: ArrayLike<number>, x: number) => { let j = 1; while (j < s.length - 1 && s[j] < x) j++; const w = Math.max(0, Math.min(1, (x - s[j - 1]) / ((s[j] - s[j - 1]) || 1))); return v[j - 1] + w * (v[j] - v[j - 1]); };
+
 export function buildProfile(net: Network, r: TransientResult, nodes: string[], uEnv?: PipeEnvelope[]): ProfileData | null {
   const path = findRoute(net, nodes);
   if (!path) return null;
@@ -58,7 +64,7 @@ export function buildProfile(net: Network, r: TransientResult, nodes: string[], 
         out.min.push(e.hMin[i]);
         out.cav.push(e.cavMax[i] > th ? e.cavMax[i] : 0);
         out.cls.push(e.z[i] + (pipe.pressureClass ?? 100));
-        if (ue) { out.uMax!.push(ue.hMax[i]); out.uMin!.push(ue.hMin[i]); }
+        if (uEnv) { out.uMax!.push(ue ? Math.max(e.hMax[i], atS(ue.s, ue.hMax, e.s[i])) : e.hMax[i]); out.uMin!.push(ue ? Math.min(e.hMin[i], atS(ue.s, ue.hMin, e.s[i])) : e.hMin[i]); }
       }
       out.pieces.push({ pipe: h.id, c0: c, L: pipe.length, reversed: h.reversed });
       c += pipe.length;
@@ -180,8 +186,8 @@ export function ProfileView({ net, result, path, framePos, uEnv, showNow, height
   const bands: Band[] = [];
   if (!building) bands.push({ name: 'Range', color: 'color-mix(in srgb, var(--select) 13%, transparent)', x: prof.ch, lo: prof.min, hi: prof.max });
   if (prof.uMax && prof.uMin) {
-    bands.push({ name: 'Uncertainty (worst case)', color: 'rgba(225,29,72,0.14)', x: prof.ch, lo: prof.max, hi: prof.uMax });
-    bands.push({ name: '', color: 'rgba(37,99,235,0.14)', x: prof.ch, lo: prof.uMin, hi: prof.min });
+    bands.push({ name: 'Worst case, up', color: 'rgba(225,29,72,0.22)', x: prof.ch, lo: prof.max, hi: prof.uMax });
+    bands.push({ name: 'Worst case, down', color: 'rgba(37,99,235,0.3)', x: prof.ch, lo: prof.uMin, hi: prof.min });
   }
   if (now && live && building) {
     bands.push({ name: 'Above steady', color: 'rgba(220,38,38,0.26)', x: live.ch, lo: live.steady, hi: now.up });
@@ -205,8 +211,8 @@ export function ProfileView({ net, result, path, framePos, uEnv, showNow, height
     let iM = 0, im = 0;
     prof.z.forEach((z, i) => { if (prof.max[i] - z > prof.max[iM] - prof.z[iM]) iM = i; if (prof.min[i] - z < prof.min[im] - prof.z[im]) im = i; });
     const pM = prof.max[iM] - prof.z[iM], pm = prof.min[im] - prof.z[im];
-    notes.push({ x: prof.ch[iM] * fL, y: (prof.max[iM] - (P ? prof.z[iM] : 0)) * fH, text: `${tr('Highest')} ${fmtQ(pM, 'pressureHead', 1, units)}`, color: '#e11d48' });
-    notes.push({ x: prof.ch[im] * fL, y: (prof.min[im] - (P ? prof.z[im] : 0)) * fH, text: `${tr('Lowest')} ${fmtQ(pm, 'pressureHead', 1, units)}${atVapour(pm) ? ` · ${tr('water boils')}` : ''}`, color: '#2563eb', below: true });
+    notes.push({ x: prof.ch[iM] * fL, y: (prof.max[iM] - (P ? prof.z[iM] : 0)) * fH, text: `${tr('Highest')} ${iso(fmtQ(pM, 'pressureHead', 1, units))}`, color: '#e11d48' });
+    notes.push({ x: prof.ch[im] * fL, y: (prof.min[im] - (P ? prof.z[im] : 0)) * fH, text: `${tr('Lowest')} ${iso(fmtQ(pm, 'pressureHead', 1, units))}${atVapour(pm) ? ` · ${tr('water boils')}` : ''}`, color: '#2563eb', below: true });
     const ic = prof.cav.reduce((m, v, i) => (v > prof.cav[m] ? i : m), 0);
     if (prof.cav[ic] > 0) notes.push({ x: prof.ch[ic] * fL, y: (P ? 0 : prof.z[ic]) * fH, text: `Vapour cavity ${(prof.cav[ic] * 1000).toFixed(prof.cav[ic] < 0.01 ? 1 : 0)} L`, color: '#dc2626' });
   }

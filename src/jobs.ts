@@ -69,8 +69,8 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'done', calibration: { factors: c.factors, before: c.before, after: c.after, runs: c.runs, fit: c.fit } });
     } else if (req.type === 'optimise') {
       const vars = req.vars ?? [...candidates(req.net), ...(req.pipes ? pipeCandidates(req.net, req.pipes) : [])];
-      const r = optimiseProtection(req.net, { vars, generations: req.generations, population: req.population, onProgress: (m, f) => post({ id: req.id, type: 'progress', message: `Optimising · ${m} · ${Math.round(f * 100)} %` }) });
-      post({ id: req.id, type: 'done', optimise: { best: r.best, evaluations: r.evaluations, history: r.history, vars } });
+      const r = optimiseProtection(req.net, { vars, prove: true, generations: req.generations, population: req.population, onProgress: (m, f) => post({ id: req.id, type: 'progress', message: `Optimising · ${m} · ${Math.round(f * 100)} %` }) });
+      post({ id: req.id, type: 'done', optimise: { proven: r.proven, best: r.best, evaluations: r.evaluations, history: r.history, vars } });
     } else if (req.type === 'autopilot') {
       post({ id: req.id, type: 'progress', message: 'Choosing the cases…' });
       const scenarios = standardScenarios(req.net);

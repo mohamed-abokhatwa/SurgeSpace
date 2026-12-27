@@ -189,7 +189,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
   return (
     <div className="intake" role="dialog" aria-label={tr('Model from documents')}>
       <header className="intake-head">
-        <div className="intake-title"><Ic name="ai" size={18} /><b>{tr('Model from documents')}</b><input className="intake-name" value={S.name} onChange={(e) => set({ name: e.target.value })} aria-label={tr('Model name')} /></div>
+        <div className="intake-title"><Ic name="ai" size={18} /><b>{tr('Model from documents')}</b><input className="intake-name" placeholder={tr('Name of the model')} value={S.name === 'Model from documents' ? '' : S.name} onChange={(e) => set({ name: e.target.value || 'Model from documents' })} aria-label={tr('Model name')} /></div>
         <nav className="intake-steps">
           {STAGES.map(([s, l], i) => <button key={s} className={`istep ${s === stage ? 'on' : ''} ${i < k ? 'done' : ''}`} disabled={!stageOk[s]} onClick={() => setStage(s)}><span className="istep-n">{i < k ? '✓' : i + 1}</span>{tr(l)}</button>)}
         </nav>
@@ -217,7 +217,7 @@ export function IntakeWorkspace({ session, setSession, onClose, onOpenAccounts, 
         {stage === 'protect' && <ProtectStage S={S} plan={plan} busy={!!busy} onOpen={onOpen} sizeVessel={sizeVessel} canSize={canSize} canTest={!!S.built && canTest(S.built.net.pipes.length)} setMinDn={(v) => set({ avMinDn: v, plan: undefined, test: undefined })} />}
       </div>
       <footer className="intake-foot">
-        <span className="small muted">{S.docs.length} {tr(S.docs.length === 1 ? 'document' : 'documents')} · {S.evidence.filter((e) => e.status !== 'rejected').length} {tr('items')} · {S.gaps.filter((g) => g.status === 'open').length} {tr('open questions')}</span>
+        <span className="small muted">{S.docs.length} {tr(S.docs.length === 1 ? 'document' : 'documents')} · {S.evidence.filter((e) => e.status !== 'rejected').length} {tr('items')} · {S.docs.length ? `${S.gaps.filter((g) => g.status === 'open').length} ${tr('open questions')}` : tr('nothing read yet')}</span>
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={k === 0} onClick={() => setStage(STAGES[k - 1][0])}>{tr('Back')}</button>
         {k < STAGES.length - 1 && <button className="btn primary intake-next" disabled={!stageOk[STAGES[k + 1][0]] || !!busy} onClick={() => setStage(STAGES[k + 1][0])}>{tr('Next')}: {tr(STAGES[k + 1][1])}</button>}
@@ -368,7 +368,7 @@ function GapsStage({ S, setSession, addFiles }: { S: IntakeSession; setSession: 
           </div>
           <div className="gap-a">
             {g.id === 'profile' ? (
-              <textarea rows={4} placeholder={'0\t96\n1200\t120\n2600\t146'} value={String(g.answer ?? '')} onChange={(e) => upd(g.id, { answer: e.target.value })} aria-label={tr(g.question)} />
+              <textarea data-table rows={4} placeholder={'0\t96\n1200\t120\n2600\t146'} value={String(g.answer ?? '')} onChange={(e) => upd(g.id, { answer: e.target.value })} aria-label={tr(g.question)} />
             ) : g.options ? (
               <select value={String(g.answer ?? '')} onChange={(e) => upd(g.id, { answer: e.target.value, status: e.target.value ? 'answered' : 'open' })} aria-label={tr(g.question)}><option value="">—</option>{g.options.map((o) => <option key={o}>{o}</option>)}</select>
             ) : (

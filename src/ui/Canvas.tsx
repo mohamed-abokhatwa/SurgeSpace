@@ -233,11 +233,9 @@ export function Canvas({
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6);
     // room for the tool row (and the legend row with results) at the top, the drawing aids at the right, and the
     // transport bar at the bottom
-    let padL = size.h < 330 && size.w > 700 ? 150 : 64, padR = 84, legend = !!result && mode !== 'plain'; const room = vo.fresh && size.h > 330 ? 26 : 0, tall = room + (legend && size.w < 1250 ? 96 : size.h > 460 && legend ? 108 : 80), padB = room + (size.h < 330 ? 52 : 70) + bottomInset;
+    const low = size.h < 330, padL = low && size.w > 700 && !(result && mode !== 'plain') ? 150 : 64, padR = 84, legend = !!result && mode !== 'plain', room = vo.fresh && size.h > 330 ? 26 : 0, padT = low ? 62 : room + (legend && size.w < 1250 ? 96 : legend && size.h > 460 ? 108 : 80), padB = low ? (legend ? 88 : 44) : room + 70 + bottomInset;
     const scale = (l: number, t: number) => Math.min((size.w - l - padR) / w, (size.h - t - padB) / h);
-    let padT = tall, s = scale(padL, padT);
-    // a low drawing area: beside the legend there may be more room than under it
-    if (legend && size.h < 330 && size.w > 900 && scale(610, 50) > s) { padL = 610; padT = 50; s = scale(padL, padT); }
+    let s = scale(padL, padT); // in a low drawing area the legend stands at the bottom, in place of the scale and the north arrow
     if (!Number.isFinite(s) || s <= 0) s = 1;
     if (net.nodes.length <= 1) s = Math.min(s, 2);
     view.current = { s, ox: x0 - (size.w - w * s) / 2 / s - (padL - padR) / 2 / s, oy: y0 - (padT + (size.h - padT - padB - h * s) / 2) / s };
@@ -1000,8 +998,8 @@ export function Canvas({
       ctx.fillRect(x0, y0, Math.abs(bx.x1 - bx.x0), Math.abs(bx.y1 - bx.y0)); ctx.strokeRect(x0, y0, Math.abs(bx.x1 - bx.x0), Math.abs(bx.y1 - bx.y0)); ctx.setLineDash([]);
     }
 
-    // ── scale bar and north arrow ──
-    {
+    // ── scale bar and north arrow ── (with results in a low drawing area the legend stands there)
+    if (!(h < 330 && result && mode !== 'plain')) {
       const targetPx = 110, uf = toShow(1, 'length', units), ul = uLabel('length', units);
       const worldPerPx = 1 / s;
       const raw = targetPx * worldPerPx * uf;

@@ -59,7 +59,7 @@ export function CurveEditor({ value, onChange, xLabel, yLabel, title, note, mark
   const focusCell = (i: number, j: number) => setTimeout(() => (tableRef.current?.querySelector(`input[data-c="${i}-${j}"]`) as HTMLInputElement | null)?.focus(), 0);
 
   // chart
-  const W = 320, H = height, L = 40, R = 10, T = 10, B = 26;
+  const W = 320, H = height, L = 40, R = 10, long = yLabel.length > 22, T = long ? 20 : 10, B = 26; // a long name of the scale is written over the chart, not cut off beside it
   const sorted = [...pts].sort((a, b) => a[0] - b[0]);
   const all = [...sorted, ...(extra?.points ?? []), ...(marker && Number.isFinite(marker.x) ? [[marker.x, marker.y] as [number, number]] : [])];
   let x0 = Math.min(0, ...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0]), x0 + 1);
@@ -92,7 +92,7 @@ export function CurveEditor({ value, onChange, xLabel, yLabel, title, note, mark
         {yt.map((v) => <g key={`y${v}`}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} className="cv-grid" /><text x={L - 5} y={Y(v) + 3} className="cv-tick" textAnchor="end">{+v.toPrecision(4)}</text></g>)}
         {xt.map((v) => <g key={`x${v}`}><line x1={X(v)} x2={X(v)} y1={T} y2={H - B} className="cv-grid" /><text x={X(v)} y={H - B + 12} className="cv-tick" textAnchor="middle">{+v.toPrecision(4)}</text></g>)}
         <text x={(L + W - R) / 2} y={H - 3} className="cv-axis" textAnchor="middle">{xLabel}</text>
-        <text x={9} y={(T + H - B) / 2} className="cv-axis" textAnchor="middle" transform={`rotate(-90 9 ${(T + H - B) / 2})`}>{yLabel}</text>
+        {long ? <text x={4} y={11} className="cv-axis">{yLabel}</text> : <text x={9} y={(T + H - B) / 2} className="cv-axis" textAnchor="middle" transform={`rotate(-90 9 ${(T + H - B) / 2})`}>{yLabel}</text>}
         {curvePath && sorted.length > 1 && <path d={`${curvePath}L${X(sorted[sorted.length - 1][0]).toFixed(1)},${Y(Math.max(y0, 0)).toFixed(1)}L${X(sorted[0][0]).toFixed(1)},${Y(Math.max(y0, 0)).toFixed(1)}Z`} fill="url(#cv-fill)" stroke="none" />}
         {extraPath && <path d={extraPath} className="cv-extra" />}
         {curvePath && <path d={curvePath} className="cv-line" />}

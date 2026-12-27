@@ -90,14 +90,14 @@ function Hero({ kind, id, sub, chips, warn, tag }: { kind: Parameters<typeof ElI
 }
 
 /** Three-point pump curve from a duty point: shut-off 133 % of the duty head, run-out at 150 % flow. */
-function DutyQuick({ fQ, fH, onMake }: { fQ: { f: number; u: string }; fH: { f: number; u: string }; onMake: (q: number, h: number) => void }) {
+function DutyQuick({ now, fQ, fH, onMake }: { /** The duty point of the curve there is. */ now: [number, number]; fQ: { f: number; u: string }; fH: { f: number; u: string }; onMake: (q: number, h: number) => void }) {
   const [q, setQ] = useState(''), [h, setH] = useState('');
   const ok = Number(q) > 0 && Number(h) > 0;
   return (
     <div className="duty-quick">
       <span className="dq-l">The flow and head the pump is bought for</span>
-      <label className="field"><span>Flow <em className="unit">{fQ.u}</em></span><input type="number" value={q} onChange={(e) => setQ(e.target.value)} placeholder="duty" /></label>
-      <label className="field"><span>Head <em className="unit">{fH.u}</em></span><input type="number" value={h} onChange={(e) => setH(e.target.value)} placeholder="duty" /></label>
+      <label className="field"><span>Flow <em className="unit">{fQ.u}</em></span><input type="number" value={q} onChange={(e) => setQ(e.target.value)} placeholder={now[0] > 0 ? String(+(now[0] * fQ.f).toPrecision(4)) : 'duty'} /></label>
+      <label className="field"><span>Head <em className="unit">{fH.u}</em></span><input type="number" value={h} onChange={(e) => setH(e.target.value)} placeholder={now[1] > 0 ? String(+(now[1] * fH.f).toPrecision(4)) : 'duty'} /></label>
       <button type="button" className="btn small primary" disabled={!ok} onClick={() => { onMake(Number(q) / fQ.f, Number(h) / fH.f); setQ(''); setH(''); }}>Make the curve</button>
     </div>
   );
@@ -233,7 +233,7 @@ function PropertiesOf({ net, setNet, selected, result, onSelect, overview, fails
   return (
     <div className="props">
       <Hero kind={kind} id={v.id} sub={`${tr(EL[kind].name)} · ${v.from} → ${v.to}`} chips={[
-        ['Bore', fmtQ(v.diameter, 'diameter', 0, units)], ['Opening', `${Math.round((v.opening ?? 1) * 100)} %`],
+        ['Bore', fmtQ(v.diameter, 'diameter', 0, units)], v.orifice ? ['Loss coefficient K', String(+(v.k0 ?? 0).toPrecision(3))] : ['Opening', `${Math.round((v.opening ?? 1) * 100)} %`],
         ...(v.control ? [['Set point', v.control.type === 'FCV' ? fmtQ(v.control.set, 'flow', 1, units) : fmtQ(v.control.set, 'pressureHead', 1, units)] as [string, string]] : []),
         ...(result?.steady.flows[v.id] !== undefined ? [['Steady flow', fmtQ(result.steady.flows[v.id], 'flow', 1, units)] as [string, string]] : []),
       ]} />
@@ -243,12 +243,12 @@ function PropertiesOf({ net, setNet, selected, result, onSelect, overview, fails
           <label className="field"><span>Label</span><input value={v.label ?? ''} onChange={(e) => setValve((x) => ({ ...x, label: e.target.value || undefined }))} placeholder="optional" /></label>
         </div>
         <ConnFields net={net} from={v.from} to={v.to} onChange={(from, to) => setValve((x) => ({ ...x, from, to }))} />
-        {!v.turbine && !v.control && <label className="row"><input type="checkbox" checked={!!v.orifice} onChange={(e) => setValve((x) => ({ ...x, orifice: e.target.checked || undefined }))} /> {tr('Fixed orifice, never operated')}</label>}
+        {!v.turbine && !v.control && !v.check && <label className="row"><input type="checkbox" checked={!!v.orifice} onChange={(e) => setValve((x) => ({ ...x, orifice: e.target.checked || undefined }))} /> {tr('Fixed orifice, never operated')}</label>}
       </Group>
       {v.turbine && <TurbineGroup v={v} setValve={setValve} net={net} result={result} />}
       <DeviceDatalists />
       <ValveLinkEditor v={v} result={result} setValve={setValve} />
-      {!v.turbine && !v.control && (
+      {!v.turbine && !v.control && !v.check && !v.orifice && (
         <Group title="Fixed-loss valve types" open={v.pbv !== undefined || !!v.gpv}>
           <label className="field wide"><span>Behaviour in the steady state</span>
             <select value={v.pbv !== undefined ? 'pbv' : v.gpv ? 'gpv' : ''} onChange={(e) => setValve((x) => { const y = { ...x }; delete y.pbv; delete y.gpv; if (e.target.value === 'pbv') y.pbv = 10; if (e.target.value === 'gpv') y.gpv = [[0, 0], [0.05, 2], [0.1, 8]]; return y; })}>
@@ -344,7 +344,7 @@ function PipeProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
           <QNum label="Wave speed" q="wavespeed" assumed={isAssumed(p, 'material')} value={p.wavespeed} digits={1} onChange={(v) => v !== undefined && set({ wavespeed: v })} />
           <QNum label="Pressure class" q="pressureHead" value={p.pressureClass} digits={1} placeholder="optional" onChange={(v) => set({ pressureClass: v })} />
         </div>
-        {Number.isFinite(aCalc) && <p className="hint">Calculated for {mat!.name.toLowerCase()}, {fluid.name.toLowerCase()}, restrained: <b>{fmtQ(aCalc, 'wavespeed', 0, units)}</b> · <button className="linkbtn" onClick={() => set({ wavespeed: Math.round(aCalc) })}>use it</button></p>}
+        {Number.isFinite(aCalc) && <p className="hint">Calculated for {mat!.name}, {fluid.name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}, restrained: <b>{fmtQ(aCalc, 'wavespeed', 0, units)}</b> · <button className="linkbtn" onClick={() => set({ wavespeed: Math.round(aCalc) })}>use it</button></p>}
         <label className="field"><span>Minor losses ΣK</span><input type="number" step="any" value={p.minorLoss ?? 0} onChange={(e) => set({ minorLoss: num(e.target.value) || 0 })} /></label>
       </Group>
       <Group title="Viscoelastic wall" toggle={{ on: !!p.viscoelastic, set: (v) => set({ viscoelastic: v ? { J: [0.1, 0.1, 0.09], tau: [0.05, 0.5, 1.5] } : undefined }), say: tr('Creep of the pipe wall damps and slows the waves.') }}>
@@ -403,7 +403,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         <label className="row small"><input type="checkbox" checked={p.on} onChange={(e) => set({ on: e.target.checked })} /> Running in the steady state</label>
       </Group>
       <Group title="Duty point" right={isAssumed(p, 'curve') ? <span className="pill warn">{tr('assumed')}</span> : undefined}>
-        <DutyQuick fQ={fQ} fH={fH} onMake={(q, h) => set({ curve: dutyCurve(q, h) })} />
+        <DutyQuick now={[qr, hr]} fQ={fQ} fH={fH} onMake={(q, h) => set({ curve: dutyCurve(q, h) })} />
       </Group>
       <Group title="Head curve" right={<span className="pill">{p.curve.length === 1 ? 'one point' : p.curve.length === 3 ? 'three points' : `${p.curve.length} points`}</span>}>
         <PairsField key={`${fQ.u}-${fH.u}`} label={`Flow (${fQ.u}), head (${fH.u})`} smooth value={p.curve.map(([qq, h]) => [+(qq * fQ.f).toFixed(4), +(h * fH.f).toFixed(3)] as [number, number])}
@@ -422,7 +422,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
       </Group>
       <Group title="Inertia">
         <QNum label="Pump + motor inertia" q="inertia" assumed={isAssumed(p, 'inertia')} value={p.inertia} digits={3} onChange={(v) => v !== undefined && set({ inertia: v })} />
-        <p className="hint">{tr('Thorley estimate for this duty')}: <b>{fmtQ(est, 'inertia', 2, units)}</b> · <button className="linkbtn" onClick={() => set({ inertia: +est.toFixed(2) })}>{tr('use it')}</button></p>
+        <p className="hint">{tr(p.submersible ? 'Estimate for a submersible pump of this duty (a quarter of Thorley’s)' : 'Thorley estimate for this duty')}: <b>{fmtQ(p.submersible ? est / 4 : est, 'inertia', p.submersible ? 3 : 2, units)}</b> · <button className="linkbtn" onClick={() => set({ inertia: +(p.submersible ? est / 4 : est).toFixed(p.submersible ? 4 : 2) })}>{tr('use it')}</button></p>
       </Group>
       <Group title={tr('Pump group')} toggle={{ on: !!p.group, set: (v) => set({ group: v ? { units: 3 } : undefined }), say: tr('This element stands for several equal pumps in parallel') }} right={isAssumed(p, 'group') ? <span className="pill warn">{tr('assumed')}</span> : p.group ? <span className="pill good">{p.group.units} ×</span> : undefined}>
         {p.group && (
@@ -474,7 +474,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         )}
         <p className="hint">With a starter, a pump start follows the motor torque, the pump torque and the inertia, so the run-up time is computed rather than set.</p>
       </Group>
-      <Group title="Four-quadrant behaviour" open={!!p.fourQuadrant} right={p.fourQuadrant ? <span className="pill good">{p.fourQuadrant}</span> : undefined}>
+      <Group title="Four-quadrant behaviour" open={!!p.fourQuadrant} right={p.fourQuadrant ? <span className="pill good">{tr(p.fourQuadrant === 'suter' ? 'Suter curves' : 'generic')}</span> : undefined}>
         <label className="field wide"><span>Reverse flow and reverse rotation</span>
           <select value={p.fourQuadrant ?? ''} onChange={(e) => set({ fourQuadrant: (e.target.value || undefined) as typeof p.fourQuadrant })}>
             <option value="">Off: a non-return valve stops it</option>
@@ -485,7 +485,7 @@ function PumpProps({ net, setNet, p, result, onRenamed }: { net: Network; setNet
         {p.fourQuadrant && <label className="row small"><input type="checkbox" checked={!!p.noReverse} onChange={(e) => set({ noReverse: e.target.checked || undefined })} /> {tr('A ratchet stops reverse rotation')}</label>}
         {p.fourQuadrant === 'suter' && (
           <label className="field wide"><span>Suter data: one row per angle — θ (°), WH, WB, with θ = atan(speed ratio / flow ratio)</span>
-            <textarea rows={6} defaultValue={p.suter ? p.suter.theta.map((t, i) => `${t}\t${p.suter!.wh[i]}\t${p.suter!.wb[i]}`).join('\n') : ''} placeholder={'0\t-0.55\t-0.43\n5\t-0.48\t-0.26\n…'}
+            <textarea data-table rows={6} defaultValue={p.suter ? p.suter.theta.map((t, i) => `${t}\t${p.suter!.wh[i]}\t${p.suter!.wb[i]}`).join('\n') : ''} placeholder={'0\t-0.55\t-0.43\n5\t-0.48\t-0.26\n…'}
               onBlur={(e) => { const rows = e.target.value.split(/\n/).map((l) => l.trim().split(/[\s,;]+/).map(Number)).filter((r) => r.length >= 3 && r.every(Number.isFinite)).sort((a, b) => a[0] - b[0]); set({ suter: rows.length ? { theta: rows.map((r) => r[0]), wh: rows.map((r) => r[1]), wb: rows.map((r) => r[2]) } : undefined }); }} />
           </label>
         )}

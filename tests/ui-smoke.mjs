@@ -134,6 +134,9 @@ try {
   await p.locator('.menu-item').filter({ hasText: /اللغة|Language/ }).first().hover();
   await p.locator('.menu-item', { hasText: 'English' }).first().click(); await p.waitForTimeout(300);
   t('switching back to English restores the panels', (await p.evaluate(() => document.documentElement.dir)) === 'ltr' && (await p.evaluate(() => document.body.innerText.includes('Cases to run for this system'))));
+  await p.locator('.stage').nth(2).click(); await p.locator('.dtab').filter({ hasText: 'Checks' }).click(); await p.waitForTimeout(500);
+  const card = await p.evaluate(() => { const e = document.querySelector('.trustcard'); if (!e) return 'no card'; const r = e.getBoundingClientRect(), k = [...e.children].map((c) => c.getBoundingClientRect()); return k.every((c, i) => c.right <= r.right + 1 && (!i || c.top >= k[i - 1].bottom - 1)) && e.scrollWidth <= e.clientWidth + 1 ? '' : 'its parts stand side by side or run out of it'; });
+  t('the reliability card keeps its parts under each other and inside it', !card, card);
   t('no script errors', !errs.length, errs.join(' | '));
   await b.close();
 } catch (e) { t('smoke test ran', false, e.message); } finally { srv.kill(); }

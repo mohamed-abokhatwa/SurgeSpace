@@ -41,7 +41,7 @@ export function EnergyTab({ net, setNet, result }: { net: Network; setNet: SetNe
           <tbody>{net.pumps.map((p) => { const o = w?.pumps[p.id]; return <tr key={p.id}>
             <td className="mono">{p.id}</td>
             <td><input className="cell" type="number" value={Math.round(p.efficiency * 1000) / 10} onChange={(e) => +e.target.value > 0 && setPump(p.id, { efficiency: Math.min(1, +e.target.value / 100) })} /></td>
-            <td className="mono">{fmtQ(pumpRatedQ(p), 'flow', 1, units)}</td>
+            <td className="mono">{fmtQ(pumpRatedQ(p), 'flow', 1, units).replace(/ [^\d]*$/, '')}</td>
             <td><input className="cell" type="number" value={p.motorEfficiency ? Math.round(p.motorEfficiency * 1000) / 10 : ''} placeholder={String(Math.round((t.motorEfficiency ?? 0.93) * 100))} onChange={(e) => setPump(p.id, { motorEfficiency: +e.target.value > 0 ? Math.min(1, +e.target.value / 100) : undefined })} /></td>
             {o && <><td className="mono">{o.hours.toFixed(1)}</td><td className="mono">{o.kwh ? `${(o.pumpEfficiency * 100).toFixed(0)} %` : '—'}</td><td className="mono">{o.peak.toFixed(1)} kW</td><td className="mono">{o.kwh.toFixed(0)}</td><td className="mono">{o.volume ? (o.kwh / o.volume).toFixed(3) : '—'}</td>{on && <td className="mono">{money(o.cost)}</td>}</>}
           </tr>; })}</tbody>

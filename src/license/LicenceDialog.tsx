@@ -104,9 +104,11 @@ export function LicenceDialog({ reason, onClose }: { reason?: string; onClose: (
           <tbody>
             <tr><td>Built-in examples, map, animation, profile</td><td>✓</td><td>✓</td></tr>
             <tr><td>Your own models</td><td>Up to 25 pipes</td><td>Unlimited</td></tr>
-            <tr><td>Automatic surge vessel and air valve sizing</td><td>—</td><td>✓</td></tr>
+            <tr><td>Report</td><td>Preview</td><td>Print, PDF, Word, web page</td></tr>
+            <tr><td>Protection designed and compared, vessel and air valve sizing</td><td>—</td><td>✓</td></tr>
+            <tr><td>Autopilot: the full surge study</td><td>—</td><td>✓</td></tr>
             <tr><td>Uncertainty (worst-case) analysis</td><td>—</td><td>✓</td></tr>
-            <tr><td>Export to EPANET and CSV</td><td>—</td><td>✓</td></tr>
+            <tr><td>Export to EPANET, Excel, CAD and GIS</td><td>—</td><td>✓</td></tr>
             <tr><td>Works offline</td><td>✓</td><td>✓ (checks in daily when online; up to 60 days offline)</td></tr>
           </tbody>
         </table>

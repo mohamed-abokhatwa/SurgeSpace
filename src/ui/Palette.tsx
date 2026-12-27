@@ -3,6 +3,7 @@ import { keyText } from '../app/keys';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Network } from '../engine/types';
 import type { ElRef } from '../app/edit';
+import { EL, nodeKind } from '../app/elements';
 import type { Menu, MenuItem } from './MenuBar';
 import { tr } from '../app/i18n';
 
@@ -41,7 +42,7 @@ export function Palette({ menus, net, onGo, onClose }: { menus: Menu[]; net: Net
       }
     };
     for (const m of menus) walk(m.items, m.label);
-    for (const n of net.nodes) out.push({ label: n.id, path: n.kind === 'reservoir' ? 'Source' : 'Junction', kind: 'element', run: () => onGo({ type: 'node', id: n.id }) });
+    for (const n of net.nodes) out.push({ label: n.id, path: EL[nodeKind(n)].name, kind: 'element', run: () => onGo({ type: 'node', id: n.id }) });
     for (const p of net.pipes) out.push({ label: p.id, path: `Pipe · ${Math.round(p.length)} m · DN${Math.round(p.diameter * 1000)}`, kind: 'element', run: () => onGo({ type: 'pipe', id: p.id }) });
     for (const p of net.pumps) out.push({ label: p.id, path: 'Pump', kind: 'element', run: () => onGo({ type: 'pump', id: p.id }) });
     for (const v of net.valves) out.push({ label: v.id, path: v.turbine ? 'Turbine' : 'Valve', kind: 'element', run: () => onGo({ type: 'valve', id: v.id }) });

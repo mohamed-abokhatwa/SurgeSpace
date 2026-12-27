@@ -12,7 +12,7 @@ const WHAT: Record<AccuracyLevel, string> = {
   quick: 'Wave speeds may change by up to 2 %. For first ideas.',
   standard: 'Wave speeds within 0.5 %. Survey points are joined and very short pipes simplified.',
   high: 'Half the time step, wave speeds within 0.1 %.',
-  exact: 'Every pipe exactly as drawn. One very short pipe can make it very slow.',
+  exact: 'No wave speed is changed and no survey points are joined. Short pipes can make it slow.',
   custom: 'Your own time step and limits, below.',
 };
 export const secs = (s: number) => (s < 1 ? '< 1 s' : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);

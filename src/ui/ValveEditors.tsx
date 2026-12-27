@@ -76,12 +76,12 @@ const LAWS: { v: ValveLaw; label: string }[] = [
   { v: 'ball', label: 'Ball (typical)' },
   { v: 'butterfly', label: 'Butterfly (typical)' },
   { v: 'needle', label: 'Needle (typical)' },
-  { v: 'curve', label: "Manufacturer's curve" },
+  { v: 'curve', label: "From the maker" },
 ];
 
 export function ValveLinkEditor({ v, setValve, result }: { v: Valve; setValve: (f: (v: Valve) => Valve) => void; result: TransientResult | null }) {
   const set = (p: Partial<Valve>) => setValve((x) => ({ ...x, ...p }));
-  const law = v.law ?? 'area';
+  const law = v.law ?? 'area', plate = !!v.orifice && (v.opening ?? 1) === 1 && !v.check && !v.control; // a plate has a bore and a loss, and nothing that moves
   const c = v.control;
   const setC = (p: Partial<ControlValve>) => setValve((x) => ({ ...x, control: { ...x.control!, ...p } }));
   const op = result?.valves[v.id]?.opening;
@@ -89,16 +89,16 @@ export function ValveLinkEditor({ v, setValve, result }: { v: Valve; setValve: (
     <Group key="valve" title={v.turbine ? tr('Wicket gate (as a valve)') : tr('Valve')} open={!v.turbine}>
           <div className="grid2">
             <Num label="Diameter (mm)" value={v.diameter} scale={1000} digits={1} onChange={(x) => set({ diameter: Math.max(x ?? 0.1, 0.001) })} />
-            <Num label="K fully open" value={v.k0} step={0.05} onChange={(x) => set({ k0: Math.max(x ?? 0.2, 0.001) })} />
-            <label className="field"><span>Characteristic</span>
+            <Num label={plate ? 'Loss coefficient K' : 'K fully open'} value={v.k0} step={0.05} onChange={(x) => set({ k0: Math.max(x ?? 0.2, 0.001) })} />
+            {!plate && <><label className="field"><span>Characteristic</span>
               <select value={law} onChange={(e) => set({ law: e.target.value as ValveLaw, lawCurve: e.target.value === 'curve' ? v.lawCurve ?? VALVE_CURVES.butterfly.map((y, k) => [k / 10, +y.toFixed(4)] as [number, number]) : v.lawCurve })}>
                 {LAWS.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
               </select>
             </label>
-            <Num label="Stroke, 0 to 1" value={v.opening} step={0.05} onChange={(x) => set({ opening: Math.min(Math.max(x ?? 1, 0), 1) })} />
+            <Num label="Stroke, 0 to 1" value={v.opening} step={0.05} onChange={(x) => set({ opening: Math.min(Math.max(x ?? 1, 0), 1) })} /></>}
           </div>
-          {law === 'curve' && <PairsField key={v.id} label="Stroke (0–1), relative flow area or Cv/Cv open (0–1)" value={v.lawCurve} onChange={(d) => set({ lawCurve: d })} rows={6} />}
-          <p className="muted dev-note">{tr('Flow area at this stroke, of fully open')}: {fmt(valveArea(v, v.opening) * 100, 1)} %{law !== 'area' && law !== 'gate' && law !== 'curve' ? `. ${tr('Typical curve: use the manufacturer’s curve when you have it')}` : ''}.</p>
+          {law === 'curve' && <PairsField key={v.id} label="Stroke (0–1), flow area or Cv, relative (0–1)" value={v.lawCurve} onChange={(d) => set({ lawCurve: d })} rows={6} />}
+          {!plate && <p className="muted dev-note">{tr('Flow area at this stroke, of fully open')}: {fmt(valveArea(v, v.opening) * 100, 1)} %{law !== 'area' && law !== 'gate' && law !== 'curve' ? `. ${tr('Typical curve: use the manufacturer’s curve when you have it')}` : ''}.</p>}
     </Group>
   ), check = (
     <Group key="check" title={tr('Non-return')} toggle={{ on: !!v.check, set: (on) => set({ check: on, checkSpec: on ? v.checkSpec ?? { mode: 'ideal' } : v.checkSpec }), say: `${tr('Flow only from')} ${v.from} ${tr('to')} ${v.to}.` }}>
@@ -133,7 +133,7 @@ export function ValveLinkEditor({ v, setValve, result }: { v: Valve; setValve: (
     </Group>
   );
   // what the valve is there for comes first
-  return <>{c ? [control, body, check] : v.check ? [check, body, control] : v.turbine ? [body] : [body, check, control]}</>;
+  return <>{c ? [control, body, check] : v.check ? [check, body, control] : v.turbine || plate ? [body] : [body, check, control]}</>;
 }
 
 // ── discharge to atmosphere / rupture disk ──
@@ -142,10 +142,10 @@ export function OutletEditor({ n, setOutlet }: { n: NetNode; setOutlet: (p: Part
   return (
     <>
       <div className="grid2">
-        <label className="field wide"><span>Moves</span>
+        <label className="field wide"><span>{tr('When it opens')}</span>
           <select value={o.closes ? 'closes' : o.trigger} onChange={(e) => setOutlet(e.target.value === 'closes' ? { trigger: 'time', closes: true, curve: undefined } : { trigger: e.target.value as Outlet['trigger'], closes: undefined })}>
-            <option value="time">Opens at a set time (blow-off, hydrant, burst)</option>
-            <option value="closes">Runs before the event and closes at a set time</option>
+            <option value="time">At a set time (hydrant, pipe burst)</option>
+            <option value="closes">Open before the event, then closes</option>
             <option value="pressure">Opens at a bursting pressure (burst disc)</option>
           </select>
         </label>
@@ -157,8 +157,8 @@ export function OutletEditor({ n, setOutlet }: { n: NetNode; setOutlet: (p: Part
         {o.closes && <Num label="Air in the pipe at the start (m³)" value={o.initialAir} optional onChange={(x) => setOutlet({ initialAir: x && x > 0 ? x : undefined })} />}
       </div>
       {!o.closes && <label className="row"><input type="checkbox" checked={!!o.curve} onChange={(e) => setOutlet({ curve: e.target.checked ? [[0, 0], [10, 0.02], [40, 0.04]] : undefined })} /> By a rating curve instead of an opening</label>}
-      {o.curve && <PairsField label="Pressure (m), flow (L/s) — fully open" value={o.curve.map(([p, q]) => [p, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => setOutlet({ curve: t.map(([p, q]) => [p, q / 1000] as [number, number]) })} rows={4} />}
-      <p className="muted dev-note">{o.closes ? tr('Runs in the steady state: its flow is part of it. Without a closing time it stays open.') : tr('Closed in the steady state.')} {tr('Discharges to air: Q = Cd·A·opening·√(2g·p). While it is open and the pressure falls below zero, air comes in. A burst disc stays open once it bursts.')}</p>
+      {o.curve && <PairsField label="Pressure (m), flow (L/s) — The flow when it is fully open." value={o.curve.map(([p, q]) => [p, +(q * 1000).toFixed(4)] as [number, number])} onChange={(t) => setOutlet({ curve: t.map(([p, q]) => [p, q / 1000] as [number, number]) })} rows={4} />}
+      <p className="muted dev-note">{o.closes ? tr('Runs in the steady state: its flow is part of it. Without a closing time it stays open.') : tr('Closed in the steady state.')} {!o.curve && `${tr('Discharges to air: Q = Cd·A·opening·√(2g·p).')} `}{tr('While it is open and the pressure falls below zero, air comes in.')}{o.trigger === 'pressure' && ` ${tr('A burst disc stays open once it bursts.')}`}</p>
     </>
   );
 }

@@ -71,7 +71,7 @@ function loadPanels(): Promise<void> {
   panelsLoaded ??= import('./i18n-panels').then((m) => { ALL_AR = { ...m.AR_PANELS, ...AR }; });
   return panelsLoaded;
 }
-const SKIP = 'TEXTAREA, INPUT, CODE, PRE, SCRIPT, STYLE, .md, .no-tr, [contenteditable]';
+const SKIP = 'TEXTAREA, INPUT, CODE, PRE, SCRIPT, STYLE, .md, .no-tr, [contenteditable], .ai-badge';
 const original = new WeakMap<Node, string>();
 const originalTitle = new WeakMap<Element, string>(), originalPh = new WeakMap<Element, string>();
 /** The Arabic for a whole interface string, keeping a trailing colon or ellipsis and surrounding spaces. */

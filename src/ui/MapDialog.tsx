@@ -83,7 +83,7 @@ export function MapDialog({ net, setNet, onClose, onToast }: { net: Network; set
           <label className="field"><span>Hemisphere</span><select value={crs.south ? 'S' : 'N'} onChange={(e) => setCrs({ ...crs, south: e.target.value === 'S' })}><option value="N">North</option><option value="S">South</option></select></label>
         </>}
       </div>
-      <p className="small muted">{centre ? <>Model centre: {centre[0].toFixed(5)}°, {centre[1].toFixed(5)}° {plausible ? '' : <b className="bad">— {localLike ? 'the coordinates look local (schematic), not UTM: import or draw the model in UTM metres first' : 'not a real place: check the zone'}</b>}</> : 'Draw or import the model first.'} Saudi Arabia: zones 36–40 North (Makkah, Jeddah, Madinah 37; Riyadh 38; Dammam 39).</p>
+      <p className="small muted">{centre ? <>Model centre: {centre[0].toFixed(5)}°, {centre[1].toFixed(5)}° {plausible ? '' : <b className="bad">— {localLike ? 'the coordinates look local (schematic), not UTM: import or draw the model in UTM metres first.' : 'not a real place: check the zone.'}</b>}</> : 'Draw or import the model first.'} Saudi Arabia: zones 36–40 North (Makkah, Jeddah, Madinah 37; Riyadh 38; Dammam 39).</p>
       <div className="label">Basemap</div>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <select className="cell boxed" style={{ width: 260 }} value={src} onChange={(e) => setSrc(e.target.value)}>{BASEMAPS.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
@@ -94,8 +94,8 @@ export function MapDialog({ net, setNet, onClose, onToast }: { net: Network; set
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <button className="btn small" disabled={!!busy || !plausible} onClick={() => nodesFromTerrain(false)}>Junction elevations from terrain</button>
         <button className="btn small" disabled={!!busy || !plausible} onClick={() => nodesFromTerrain(true)}>All node elevations</button>
-        <label className="row small" style={{ gap: 4 }}>every <input className="cell boxed" type="number" style={{ width: 60 }} value={step} onChange={(e) => setStep(Math.max(5, Number(e.target.value) || 50))} /> m</label>
         <button className="btn small" disabled={!!busy || !plausible} onClick={profilesFromTerrain}>Pipe long sections from terrain</button>
+        <label className="row small" style={{ gap: 4 }}>every <input className="cell boxed" type="number" style={{ width: 60 }} value={step} onChange={(e) => setStep(Math.max(5, Number(e.target.value) || 50))} /> m</label>
       </div>
       <p className="small muted">Ground levels from the open terrain dataset (SRTM and others, about 10–30 m accuracy). Fine for planning and checks; use survey levels for design. Everything can be undone.</p>
       {busy && <p className="small" role="status"><span className="spinner" />{busy}</p>}

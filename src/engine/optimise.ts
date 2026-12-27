@@ -19,6 +19,8 @@ export interface OptVar {
   options: number[];
 }
 export interface OptimiseOptions {
+  /** Do not stop at a design that only just holds: test it with the wave speed ±10 % and half the time step, and take the next sizes up until it passes. */
+  prove?: boolean;
   vars: OptVar[];
   minPressure?: number;
   /** Highest allowed pressure head (m); default: each pipe's class. */
@@ -32,7 +34,7 @@ export interface OptimiseOptions {
   onProgress?: (msg: string, frac: number) => void;
 }
 export interface Design { genes: number[]; cost: number; minP: number; maxRatio: number; feasible: boolean; score: number }
-export interface OptimiseResult { best: Design; evaluations: number; history: { gen: number; best: number; feasible: boolean }[]; vars: OptVar[]; apply: (net: Network) => Network }
+export interface OptimiseResult { /** With `prove`: the design also holds with the wave speed 10 % lower and higher and with half the time step; false when none was found that does. */ proven?: boolean; best: Design; evaluations: number; history: { gen: number; best: number; feasible: boolean }[]; vars: OptVar[]; apply: (net: Network) => Network }
 
 /** Pressure classes PN6 … PN40 as allowed pressure head, m. */
 export const PIPE_CLASSES = [61, 102, 163, 255, 408];
@@ -140,7 +142,7 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
   const rand = rng(o.seed ?? 12345);
   const changesSteady = vars.some((v) => v.kind === 'pipeDiameter');
   const steady = changesSteady ? undefined : solveSteady(net);
-  const cache = new Map<string, Design>();
+  const cache = new Map<string, Design>(), steps = new Map<string, number>();
   let evals = 0;
   const total = pop * (gens + 1);
   // Run length: long enough for the slow parts of the surge (a vessel's return swing, air expelled through a small
@@ -154,7 +156,7 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
     o.onProgress?.(`Design ${evals}`, Math.min(evals / total, 1));
     const trial = applyDesign(net, vars, genes);
     const r = runSettled(withDuration(trial, runLen), { steady: steady ?? solveSteady(trial), envelopeOnly: true }, { maxRuntimeMs: 20000 });
-    runLen = Math.max(runLen, r.settle?.duration ?? runLen);
+    runLen = Math.max(runLen, r.settle?.duration ?? runLen); steps.set(key, r.dt);
     let minP = Infinity, ratio = 0;
     for (const e of r.envelopes) {
       const cls = o.maxPressure ?? trial.pipes.find((p) => p.id === e.id)?.pressureClass ?? 160;
@@ -213,6 +215,22 @@ export function optimiseProtection(net: Network, o: OptimiseOptions): OptimiseRe
   // the run may have grown since the best design was judged: judge it again at the final length
   cache.delete(best.genes.join(','));
   best = evaluate(best.genes);
+  let proven: boolean | undefined;
+  if (o.prove && best.feasible) {
+    const holds = (genes: number[]) => {
+      const trial = applyDesign(net, vars, genes), st = steady ?? solveSteady(trial), long = withDuration(trial, runLen), dt = steps.get(genes.join(',')) ?? 0.05;
+      return [{ waveFactor: 0.9 }, { waveFactor: 1.1 }, { dtMax: dt / 2 }].every((v) => {
+        o.onProgress?.('Is it sure?', 0.99);
+        const r = runSettled(long, { ...v, steady: st, envelopeOnly: true }, { maxRuntimeMs: 20000 });
+        return !Object.values(r.vessels).some((x) => x.emptied) && r.envelopes.every((e) => { const cls = o.maxPressure ?? trial.pipes.find((p) => p.id === e.id)?.pressureClass ?? 160; return e.hMin.every((h, i) => h - e.z[i] >= minLim - 1e-6) && e.hMax.every((h, i) => (h - e.z[i]) / cls <= 1 + 1e-6); });
+      });
+    };
+    proven = holds(best.genes);
+    for (let up = 1; !proven && up < most; up++) {
+      const next = Array.from({ length: gases }, (_, gi) => evaluate(best.genes.map((x, k) => (vars[k].kind === 'vesselGas' ? Math.min(gi, vars[k].options.length - 1) : x > 0 ? Math.min(vars[k].options.length - 1, x + up) : x)))).filter((d) => d.feasible).sort((a, b) => a.cost - b.cost || b.minP - a.minP);
+      const good = next.find((d) => holds(d.genes)); if (good) { best = good; proven = true; }
+    }
+  }
   history.push({ gen: gens, best: best.cost, feasible: best.feasible });
-  return { best, evaluations: evals, history, vars, apply: (n) => applyDesign(n, vars, best.genes) };
+  return { ...(proven !== undefined ? { proven } : {}), best, evaluations: evals, history, vars, apply: (n) => applyDesign(n, vars, best.genes) };
 }

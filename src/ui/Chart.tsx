@@ -49,6 +49,12 @@ export function Fill({ min = 160, children }: { min?: number; children: (h: numb
   return <div ref={ref} className="fill"><div className="fill-in">{s.h > 0 && children(Math.max(min, s.h), s.w)}</div></div>;
 }
 
+/** Colour of a curve as text: nearer to the ink, so it reads on the light and on the dark panel. */
+const ink = (c: string) => `color-mix(in srgb, ${c} 68%, var(--text))`;
+
+/** The name of a scale in the height there is: whole, its last part, or its unit alone. */
+const fitLabel = (t: string, room: number) => { const last = t.replace(/^.*\/ (?=[^(]*\()/, '').replace(/^./, (c) => c.toUpperCase()), unit = /\([^()]*\)$/.exec(t)?.[0] ?? t; return [t, last].find((x) => x.length * 6.1 <= room) ?? unit; };
+
 function ticks(lo: number, hi: number, n = 6) {
   const span = hi - lo || 1;
   const step0 = span / n;
@@ -135,7 +141,8 @@ export function Chart({
     return { x0, x1: x1 === x0 ? x0 + 1 : x1, y0: y0 - (markers.length ? (y1 - y0) * 0.13 || 1 : pad), y1: y1 + pad }; // names of the points stand in a strip of their own under the lines
   }, [series, bands, zoom, xRange?.[0], xRange?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   const iw = Math.max(w - m.l - m.r, 50);
-  const headH = legendTop ? (lead ? 58 : 30) : 0;
+  const slim = !!legendTop && height < 200; // in a low panel the curves need the room more than their list does
+  const headH = legendTop ? (lead ? (slim ? 34 : 58) : slim ? 4 : 30) : 0;
   const svgH = height - headH;
   const ih = Math.max(svgH - m.t - m.b, 30);
   const X = (x: number) => m.l + ((x - x0) / (x1 - x0)) * iw;
@@ -180,10 +187,35 @@ export function Chart({
       {!lead && tools}
     </div>
   );
+  // the call-outs, and the names written on the lines where nothing else stands: above or below the line, at either end
+  type Box = [number, number, number, number]; const hit = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  const taken: Box[] = [], calls = notes.filter((q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1).map((q) => {
+    const tw = q.text.length * 6.5 + 14, cx = X(q.x), cy = Y(q.y), inX = (v: number) => Math.max(m.l + 2, Math.min(m.l + iw - tw - 2, v)), inY = (v: number) => Math.max(2, Math.min(m.t + ih - 22, v));
+    const own = q.below ? cy + 12 : cy - 32, other = q.below ? cy - 32 : cy + 12, places: [number, number][] = []; // its own side first, then beside, then the other side
+    for (const y of [own, other]) for (const x of [cx - tw / 2, cx - tw - 8, cx + 8, cx - 1.7 * tw, cx + 0.7 * tw]) places.push([inX(x), inY(y)]);
+    const box = ([x, y]: [number, number]): Box => [x - 2, y - 1, x + tw + 2, y + 21], at = places.find((p) => !taken.some((t) => hit(t, box(p)))) ?? places[0];
+    taken.push(box(at));
+    return { q, tw, cx, cy, lx: at[0], ly: at[1] };
+  });
+  const tags: { q: Series; x: number; y: number; end: boolean }[] = [];
+  for (const q of series) {
+    if (!q.tag || q.scaleOnly) continue;
+    const tw = q.tag.length * 5.5 + 4;
+    const span = (o: Series, a: number, b: number) => { let lo = Infinity, hi = -Infinity; for (let i = 0; i < o.x.length; i++) { const px = X(o.x[i]); if (Number.isFinite(o.y[i]) && ((px >= a && px <= b) || (i > 0 && X(o.x[i - 1]) < a && px > b))) { const v = Y(o.y[i]); if (v < lo) lo = v; if (v > hi) hi = v; } } return [lo, hi]; };
+    let best: { x: number; y: number; end: boolean; box: Box; bad: number } | null = null;
+    for (const [k, [end, up]] of ([[true, true], [true, false], [false, true], [false, false]] as const).entries()) {
+      const a = end ? m.l + iw - 5 - tw : m.l + 5, [lo, hi] = span(q, a, a + tw); if (!Number.isFinite(lo)) continue;
+      const y = up ? lo - 5 : hi + 13, box: Box = [a, y - 10, a + tw, y + 3];
+      let bad = k * 0.1 + (box[1] < m.t || box[3] > m.t + ih - (markers.length ? 17 : 0) ? 8 : 0) + 6 * taken.filter((t) => hit(t, box)).length;
+      for (const o of series) if (o !== q && !o.scaleOnly) { const [l, h] = span(o, a, a + tw); if (l < box[3] && h > box[1]) bad += 1; }
+      if (!best || bad < best.bad) best = { x: end ? a + tw : a, y, end, box, bad };
+    }
+    if (best && best.bad < 6) { taken.push(best.box); tags.push({ q, x: best.x, y: best.y, end: best.end }); }
+  }
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%' }}>
       {legendTop && lead && <div className="chart-lead">{lead}<span />{tools}</div>}
-      {legendTop && legend}
+      {legendTop && !slim && legend}
       {zoom && <button type="button" className="btn small zoom-out" style={{ top: headH + 6 }} onClick={() => setZoom(null)}>Whole range</button>}
       <svg width={w} height={svgH} className="chart-svg" role="img" aria-label={`${yLabel} against ${xLabel}`}
         style={{ cursor: onPickX ? 'crosshair' : undefined, touchAction: 'pan-y' }}
@@ -219,7 +251,7 @@ export function Chart({
           </g>
         ))}
         {!bare && <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>}
-        <text transform={`translate(13 ${m.t + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="var(--muted)">{yLabel}</text>
+        <text transform={`translate(13 ${m.t + ih / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="var(--muted)">{fitLabel(yLabel, ih + m.t + (bare ? 0 : 12))}</text>
         <clipPath id={clip}><rect x={m.l} y={m.t} width={iw} height={ih} /></clipPath>
         <g clipPath={`url(#${clip})`}>
           {series.filter((s) => s.fillBelow).map((s) => (
@@ -252,24 +284,20 @@ export function Chart({
           })()}
           {vLine !== undefined && Number.isFinite(vLine) && <line x1={X(vLine)} x2={X(vLine)} y1={m.t} y2={m.t + ih} stroke="var(--accent)" strokeWidth="1.5" />}
           {pinX !== undefined && <g><line x1={X(pinX)} x2={X(pinX)} y1={m.t} y2={m.t + ih} stroke="var(--select)" strokeWidth="1.5" strokeDasharray="5 3" />{onPickX && <g style={{ cursor: 'ew-resize' }}><rect x={X(pinX) - 8} y={m.t} width={16} height={ih} fill="transparent" /></g>}</g>}
-          {series.filter((q) => q.tag).filter((q, i, all) => !all.slice(0, i).some((o) => Math.abs(Y(o.y[o.y.length - 1]) - Y(q.y[q.y.length - 1])) < 13)).map((q) => <text key={`t${q.name}`} x={m.l + iw - 5} y={Y(q.y[q.y.length - 1]) - (Y(q.y[q.y.length - 1]) < m.t + 16 ? -13 : 5)} textAnchor="end" fontSize="11" fill={q.color} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
+          {tags.map(({ q, x, y, end }) => <text key={`t${q.name}`} x={x} y={y} textAnchor={end ? 'end' : 'start'} fontSize="11" fill={ink(q.color)} stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">{q.tag}</text>)}
           {dot && <circle cx={X(dot.x)} cy={Y(dot.y)} r="4.5" fill={dot.color} stroke="var(--panel)" strokeWidth="2" />}
           {drag && Math.abs(drag[1] - drag[0]) > 3 && <rect x={Math.min(drag[0], drag[1])} y={m.t} width={Math.abs(drag[1] - drag[0])} height={ih} fill="var(--select)" opacity="0.14" />}
           {hx === null && cursorX != null && <line x1={X(cursorX)} x2={X(cursorX)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
           {hx !== null && <line x1={X(hx)} x2={X(hx)} y1={m.t} y2={m.t + ih} stroke="var(--text)" strokeOpacity="0.35" />}
         </g>
         {pinX !== undefined && onPickX && pinX >= x0 && pinX <= x1 && <g pointerEvents="none"><rect x={X(pinX) - 9} y={m.t - 14} width={18} height={14} rx={4} fill="var(--select)" /><path d={`M${X(pinX) - 2.5},${m.t - 10.5} l-3.5,3.5 l3.5,3.5 M${X(pinX) + 2.5},${m.t - 10.5} l3.5,3.5 l-3.5,3.5`} stroke="#fff" strokeWidth="1.6" fill="none" /></g>}
-        {notes.filter((q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1).map((q) => {
-          // the call-out sits above (or below) its point, inside the plot
-          const tw = q.text.length * 6.5 + 14, cx = X(q.x), cy = Y(q.y);
-          const lx = Math.max(m.l + 2, Math.min(m.l + iw - tw - 2, cx - tw / 2));
-          const ly = Math.max(2, Math.min(m.t + ih - 22, q.below ? cy + 12 : cy - 32));
+        {calls.map(({ q, tw, cx, cy, lx, ly }) => {
           return (
             <g key={q.text} pointerEvents="none">
               <line x1={cx} x2={cx} y1={cy} y2={ly > cy ? ly : ly + 20} stroke={q.color} strokeWidth="1.2" />
               <circle cx={cx} cy={cy} r="4.5" fill={q.color} stroke="var(--panel)" strokeWidth="2" />
               <rect x={lx} y={ly} width={tw} height={20} rx={5} fill="var(--panel)" stroke={q.color} />
-              <text x={lx + tw / 2} y={ly + 14} textAnchor="middle" fontSize="12" fontWeight="600" fill={q.color}>{q.text}</text>
+              <text x={lx + tw / 2} y={ly + 14} textAnchor="middle" fontSize="12" fontWeight="600" fill={ink(q.color)}>{q.text}</text>
             </g>
           );
         })}

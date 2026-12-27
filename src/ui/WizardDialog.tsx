@@ -67,7 +67,7 @@ export function WizardDialog({ onClose, onBuilt }: { onClose: () => void; onBuil
         <div className="grid2">
           <div className="wiz-sec">
             <label className="field"><span>Chainage (m) and pipe level (m): paste two columns</span>
-              <textarea value={profileText} onChange={(e) => setProfileText(e.target.value)} />
+              <textarea data-table value={profileText} onChange={(e) => setProfileText(e.target.value)} />
             </label>
             <div className="wiz-plot">{profile.length >= 2 && L > 0 ? <Fill>{(h, w) => <SectionPlot w={w} h={h} pts={profile.map(([c, z]) => ({ ch: c - profile[0][0], z, node: 'p' }))}
               hgl={[{ ch: 0, h: kind === 'pumped' ? startLevel + wizardDutyHead(spec) : startLevel }, { ch: L, h: endLevel }]}

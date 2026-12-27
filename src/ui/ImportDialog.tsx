@@ -124,8 +124,8 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
               <button className="btn small ghost" onClick={() => { download('surgespace-nodes-template.csv', NODE_TEMPLATE.replace(/\t/g, ',')); download('surgespace-pipes-template.csv', PIPE_TEMPLATE.replace(/\t/g, ',')); }}>Download templates</button>
             </div>
             <div className="grid2">
-              <label className="field"><span>Nodes ({Math.max(parseTable(nodesText).length - 1, 0)} rows)</span><textarea rows={9} value={nodesText} onChange={(e) => setNodesText(e.target.value)} /></label>
-              <label className="field"><span>Pipes ({Math.max(parseTable(pipesText).length - 1, 0)} rows)</span><textarea rows={9} value={pipesText} onChange={(e) => setPipesText(e.target.value)} /></label>
+              <label className="field"><span>Nodes ({Math.max(parseTable(nodesText).length - 1, 0)} rows)</span><textarea data-table rows={9} value={nodesText} onChange={(e) => setNodesText(e.target.value)} /></label>
+              <label className="field"><span>Pipes ({Math.max(parseTable(pipesText).length - 1, 0)} rows)</span><textarea data-table rows={9} value={pipesText} onChange={(e) => setPipesText(e.target.value)} /></label>
             </div>
             <button className="btn primary" style={{ marginTop: 10 }} onClick={() => { try { fromTables(nodesText, pipesText); } catch (e) { fail(e); } }}>Build network</button>
           </div>
@@ -134,7 +134,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
         {tab === 'profile' && (
           <div>
             <p className="small muted">Paste a long-section (chainage and pipe level, optionally diameter in mm). SurgeSpace keeps every point, puts nodes at high and low points, adds air valves at the high points, and builds the source and delivery ends.</p>
-            <textarea rows={8} value={profText} onChange={(e) => setProfText(e.target.value)} />
+            <textarea data-table rows={8} value={profText} onChange={(e) => setProfText(e.target.value)} />
             <div className="grid2" style={{ marginTop: 8 }}>
               <label className="field"><span>Upstream end</span>
                 <select value={prof.upstream} onChange={(e) => setProf({ ...prof, upstream: e.target.value as 'pump' | 'reservoir' })}>

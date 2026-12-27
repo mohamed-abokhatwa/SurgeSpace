@@ -93,7 +93,7 @@ function VesselEditor({ n, setNode, steadyHead }: { n: NetNode; setNode: SetNode
         <label className="field"><span>Inflow path</span>
           <select value={v.inlet ?? 'orifice'} onChange={(e) => set({ inlet: e.target.value as 'orifice' | 'checkBypass', bypassDiameter: v.bypassDiameter ?? v.connDiameter / 3 })}>
             <option value="orifice">Connection, K in</option>
-            <option value="checkBypass">Check valve + bypass</option>
+            <option value="checkBypass">Valve and bypass</option>
           </select>
         </label>
         <Num label="K out, to the pipe" value={v.kOut} step={0.1} onChange={(x) => set({ kOut: Math.max(x ?? 0, 0) })} />
@@ -133,10 +133,10 @@ function AirValveEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         {usesOut && <Num label={type === 'threeStage' ? 'Large outflow orifice (mm)' : 'Outflow orifice (mm)'} value={a.outDiameter} scale={1000} list="dn-sizes" digits={1} onChange={(x) => set({ outDiameter: Math.max(x ?? 0.01, 0.0005) })} />}
         {usesSmall && <Num label={type === 'double' ? 'Small orifice (mm)' : 'Small orifice (mm)'} value={a.smallDiameter ?? (type === 'double' ? undefined : Math.max(a.outDiameter / 10, 0.002))} scale={1000} list="small-sizes" digits={1} optional={type === 'double'} onChange={(x) => set({ smallDiameter: x })} />}
         {type === 'threeStage' && <Num label="Switch overpressure (m)" value={a.switchHead ?? 0.3} step={0.05} onChange={(x) => set({ switchHead: Math.max(x ?? 0.3, 0.001) })} />}
-        {type === 'threeStage' && <Num label="Or switch at this air volume (L)" value={a.switchVolume} scale={1000} digits={1} onChange={(x) => set({ switchVolume: x && x > 0 ? x : undefined })} />}
+        {type === 'threeStage' && <Num label="Or switch at this air volume (L)" optional value={a.switchVolume} scale={1000} digits={1} onChange={(x) => set({ switchVolume: x && x > 0 ? x : undefined })} />}
         <Num label="Air there at the start (L)" value={a.initialAir} scale={1000} digits={1} optional onChange={(x) => set({ initialAir: x && x > 0 ? x : undefined })} />
         {type !== 'vacuumBreaker' && type !== 'releaseOnly' && type !== 'curve' && <Num label="Outlet closes slowly in (s)" value={a.closeTime} step={0.1} optional onChange={(x) => set({ closeTime: x && x > 0 ? x : undefined })} />}
-        {type !== 'curve' && <Num label="Cd inflow" value={a.cdIn ?? 0.6} step={0.05} onChange={(x) => set({ cdIn: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
+        {type !== 'curve' && type !== 'releaseOnly' && <Num label="Cd inflow" value={a.cdIn ?? 0.6} step={0.05} onChange={(x) => set({ cdIn: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
         {type !== 'curve' && type !== 'vacuumBreaker' && <Num label="Cd outflow" value={a.cdOut ?? 0.6} step={0.05} onChange={(x) => set({ cdOut: Math.min(Math.max(x ?? 0.6, 0.1), 1) })} />}
       </div>
       {type === 'threeStage' && <p className="muted dev-note">Air leaves through the large orifice until the overpressure reaches the switch value, then only through the small orifice. The air left in the pipe cushions the returning water.</p>}
@@ -175,7 +175,7 @@ function ReliefEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <>
           <Num label="Valve Ø (mm)" value={r.diameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ diameter: Math.max(x ?? 0.05, 0.005) })} />
           <Num label="Cd" value={r.cd ?? 0.7} step={0.05} onChange={(x) => set({ cd: Math.min(Math.max(x ?? 0.7, 0.1), 1) })} />
-          <Num label="Full open at +m" value={r.accumulation} optional onChange={(x) => set({ accumulation: x })} />
+          <Num label="Fully open above it by (m)" value={r.accumulation} optional onChange={(x) => set({ accumulation: x })} />
           <Num label="Closes at (m)" value={r.closeHead} optional onChange={(x) => set({ closeHead: x })} />
           <Num label="Back pressure (m)" value={r.backHead} optional onChange={(x) => set({ backHead: x })} />
         </>
@@ -247,7 +247,7 @@ function SavEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <label className="field wide"><span>Starts to close</span>
           <select value={s.closeOn ?? 'time'} onChange={(e) => set({ closeOn: e.target.value === 'pressure' ? 'pressure' : undefined })}>
             <option value="time">After the time it is held open</option>
-            <option value="pressure">When the pressure is back above the low set point</option>
+            <option value="pressure">Once the pressure has recovered</option>
           </select>
         </label>
         <label className="field wide"><span>May open again</span>
@@ -273,7 +273,7 @@ function devicesAt(n: NetNode, setNode: SetNode, result: TransientResult | null)
     { key: 'tank', kind: n.tank?.oneWay ? 'feedTank' : 'standpipe', title: 'Standpipe or feed tank', on: !!n.tank, hint: 'Open standpipe, or a one-way feed tank with a non-return valve.', add: () => ({ tank: { diameter: 2, bottomElev: n.elev, topElev: Math.ceil((H0 ?? n.elev + 20) + 10), connDiameter: 0.3, kIn: 1, kOut: 1 } }), edit: () => <TankEditor n={n} setNode={setNode} /> },
     { key: 'sav', kind: 'anticipator', title: 'Anticipator valve', on: !!n.sav, hint: 'Opens on the low-pressure wave so the returning up-surge is discharged.', add: () => ({ sav: { diameter: 0.15, cd: 0.6, lowSet: Math.max(Math.round((p0 ?? 30) * 0.8), 1), openTime: 2, holdTime: 10, closeTime: 30 } }), edit: () => <SavEditor n={n} setNode={setNode} /> },
     { key: 'relief', kind: 'relief', title: 'Pressure relief valve', on: !!n.relief, hint: 'Opens above its set pressure and discharges to air.', add: () => ({ relief: { setHead: Math.round((p0 ?? 50) * 1.15), capacity: 0.1, diameter: 0.1, cd: 0.7, openTime: 0.5, closeTime: 2 } }), edit: () => <ReliefEditor n={n} setNode={setNode} /> },
-    { key: 'outlet', kind: n.outlet?.trigger === 'pressure' ? 'burstDisc' : 'blowoff', title: 'Blow-off', on: !!n.outlet, hint: 'Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure.', add: () => ({ outlet: { diameter: 0.1, cd: 0.6, trigger: 'time', time: 1, openTime: 0.5 } }), edit: () => <OutletEditor n={n} setOutlet={(p) => setNode(n.id, (x) => ({ ...x, outlet: { ...x.outlet!, ...p } }))} /> },
+    { key: 'outlet', kind: n.outlet?.trigger === 'pressure' ? 'burstDisc' : 'blowoff', title: n.outlet?.trigger === 'pressure' ? 'Burst disc' : n.outlet ? 'Blow-off' : 'Blow-off or burst disc', on: !!n.outlet, hint: 'Blow-off, hydrant or burst that opens at a set time, or a burst disc that bursts at a set pressure.', add: () => ({ outlet: { diameter: 0.1, cd: 0.6, trigger: 'time', time: 1, openTime: 0.5 } }), edit: () => <OutletEditor n={n} setOutlet={(p) => setNode(n.id, (x) => ({ ...x, outlet: { ...x.outlet!, ...p } }))} /> },
   ];
 }
 /** The devices a junction has, each a section with its data. */

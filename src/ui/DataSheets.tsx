@@ -272,7 +272,7 @@ export function DataSheets({ net, setNet, result, onSelect, selected, first = 'p
                 <tr key={sh.id(r)} className={isS ? 'sel' : ''} onClick={() => ref && onSelect([ref])}>
                   {cols.map((c, ci) => {
                     const v = c.get(r);
-                    if (!c.set || !sh.write) return <td key={c.key} className={typeof v === 'number' ? 'num' : ''}>{show(v, c.q, units, c.digits ?? 3)}</td>;
+                    if (!c.set || !sh.write) return <td key={c.key} className={typeof v === 'number' ? 'num' : ''}>{sh.results && c.q && typeof v === 'number' && Number.isFinite(v) ? (v * unitOf(c.q, units).f).toFixed(2).replace(/^-(0\.00)$/, '$1') : show(v, c.q, units, c.digits ?? 3)}</td>;
                     if (c.type === 'bool') return <td key={c.key}><input type="checkbox" checked={!!v} onChange={(e) => edit(r, c, e.target.checked ? '1' : '0')} /></td>;
                     if (c.type === 'select') return <td key={c.key}><select className="cell" value={String(v ?? '')} onChange={(e) => edit(r, c, e.target.value)}>{c.options!.map((o) => <option key={o} value={o}>{o || '—'}</option>)}</select></td>;
                     return <td key={c.key}><input className="cell num" defaultValue={show(v, c.q, units, c.digits ?? 4)} key={`${show(v, c.q, units, c.digits ?? 4)}|${units.system}|${units.flow}|${units.pressure}`}
