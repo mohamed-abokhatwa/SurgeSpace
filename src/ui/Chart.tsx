@@ -247,7 +247,7 @@ export function Chart({
         {xt.out.map((v) => (
           <g key={`x${v}`}>
             <line x1={X(v)} x2={X(v)} y1={m.t} y2={m.t + ih} stroke="var(--line)" opacity="0.6" />
-            {!bare && <text x={X(v)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{fmt(v, xt.step < 0.1 ? 2 : xt.step < 1 || xt.step === 2.5 ? 1 : 0)}</text>}
+            {!bare && (() => { const q = fmt(v, xt.step < 0.1 ? 2 : xt.step < 1 || xt.step === 2.5 ? 1 : 0); return <text x={Math.min(X(v), m.l + iw + m.r - 2 - q.length * 3.4)} y={m.t + ih + 15} textAnchor="middle" fontSize="12" fill="var(--muted)">{q}</text>; })()}
           </g>
         ))}
         {!bare && <text x={m.l + iw / 2} y={svgH - 5} textAnchor="middle" fontSize="12" fill="var(--muted)">{xLabel}</text>}

@@ -63,7 +63,7 @@ export interface ProtectionStudy {
   log: string[];
 }
 
-const round = (x: number, k = 1) => Math.round(x / k) * k;
+const round = (x: number, k = 1) => +(Math.round(x / k) * k).toFixed(6);
 
 function avCost(r: Rates, it: { inDiameter: number; type?: string }) {
   return (r.airValveFixed + r.airValvePerMm * it.inDiameter * 1000) * (it.type === 'threeStage' ? r.antiSlamFactor : 1);

@@ -128,7 +128,7 @@ export function designChecks(whole: Network, r: TransientResult, envs: PipeEnvel
     else {
       const minWater = v.volume - v.maxGas;
       const usable = minWater - v.minWater;
-      out.push({ level: usable < 0.1 * v.volume ? 'warn' : 'pass', title: `Air vessel ${id}`, detail: `Gas volume ${v.minGas.toFixed(2)}–${v.maxGas.toFixed(2)} m³ of ${v.volume} m³ (start ${v.initialGas.toFixed(2)} m³); lowest water volume ${minWater.toFixed(2)} m³${reserve}.`, where: { node: id } });
+      out.push({ level: usable < 0.1 * v.volume ? 'warn' : 'pass', title: `Air vessel ${id}`, detail: `Gas volume ${v.minGas.toFixed(2)}–${v.maxGas.toFixed(2)} m³ of ${+v.volume.toFixed(2)} m³ (start ${v.initialGas.toFixed(2)} m³); lowest water volume ${minWater.toFixed(2)} m³${reserve}.`, where: { node: id } });
     }
   }
   for (const [id, tk] of Object.entries(r.tanks ?? {})) {

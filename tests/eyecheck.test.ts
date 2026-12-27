@@ -6,6 +6,8 @@ import { buildProfile } from '../src/ui/ProfileView';
 import { lineEnds } from '../src/ui/BeforeAfter';
 import { designChecks } from '../src/engine/results';
 import { briefByRules } from '../src/app/autopilot/pipeline';
+import { CLOSING_LAWS, withInletValve } from '../src/app/closing';
+import { valveArea } from '../src/engine/devices';
 import { candidates, optimiseProtection } from '../src/engine/optimise';
 let ok = 0, bad = 0; const check = (n: string, c: boolean, d = '') => { c ? ok++ : bad++; console.log(`${c ? 'PASS' : 'FAIL'} ${n}${c ? '' : ` — ${d}`}`); };
 const net = EXAMPLES.find((e) => e.id === 'rising')!.make(); net.settings = { ...net.settings, duration: 60, accuracy: 'quick' };
@@ -25,4 +27,6 @@ check('the levels of both ends are read from the description, and are not taken 
 check('a head after a flow is the head of the pump', c.head === 31.1 && c.levels === '');
 const twoTanks = { nodes: [{ id: 'SUMP', kind: 'reservoir' }, { id: 'D', kind: 'junction' }, { id: 'TANK', kind: 'reservoir' }], pumps: [{ from: 'SUMP', to: 'D' }], pipes: [{ from: 'D', to: 'TANK' }] } as never;
 check('the figure of the Autopilot follows the line to the tank, not back to the sump the pump stands in', lineEnds(twoTanks, 'D').join() === 'TANK', lineEnds(twoTanks, 'D').join());
+const inlet = withInletValve(net, 'TANK', CLOSING_LAWS[1])!, gate = inlet.net.valves.find((v) => v.id === inlet.valve)!;
+check('the time a gate valve at a tank needs is not set by the kink of its table at the very end', Math.abs(valveArea(gate, 0.01) - valveArea(gate, 0.1) / 10) < 1e-6 && Math.abs(valveArea(gate, 0.5) - valveArea({ law: 'gate' }, 0.5)) < 1e-6, `${valveArea(gate, 0.01)}`);
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

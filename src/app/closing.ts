@@ -5,6 +5,7 @@ import { runTransient } from '../engine/transient';
 import { solveSteady } from '../engine/steady';
 import type { Network, ValveLaw } from '../engine/types';
 import { classHead } from '../engine/results';
+import { valveArea } from '../engine/devices';
 import { deliveryEnds, scenarioNet, waveTravel, type Scenario } from './autopilot/scenarios';
 
 export interface ClosingResult {
@@ -24,6 +25,11 @@ export interface ClosingResult {
 }
 /** Two usual characteristics: a butterfly valve and a gate valve. */
 export const CLOSING_LAWS: ValveLaw[] = ['butterfly', 'gate'];
+/** The gate valve here: the table the engine has, but with a slit that narrows evenly over the last tenth of the way. The engine
+ *  takes 1/K along a straight line there, as other programs do, which keeps a third of that slit to a hundredth of the way and
+ *  shuts it all but at once: true to them, but the "shortest safe time" would then come from the table (45 minutes for DN500). */
+const GATE: [number, number][] = Array.from({ length: 51 }, (_, i): [number, number] => { const s = i / 50; return [s, s < 0.1 ? valveArea({ law: 'gate' }, 0.1) * 10 * s : valveArea({ law: 'gate' }, s)]; });
+const shape = (law: ValveLaw) => (law === 'gate' ? { law: 'curve' as const, lawCurve: GATE } : { law });
 
 /** The tanks a pumped main ends at, each reached by a pipe with room for a valve. */
 export function closingEnds(net: Network): { tank: string; shut: string[] }[] {
@@ -41,11 +47,11 @@ export function withInletValve(net: Network, tank: string, law: ValveLaw): { net
   const up = last.from === tank ? last.to : last.from, n0 = net.nodes.find((n) => n.id === up); if (!n0 || n0.kind === 'reservoir') return null;
   // the model has its inlet valve already: that one is used, with its own characteristic
   const own = net.valves.find((v) => (v.to === up || v.from === up) && !v.orifice && !v.control && !v.turbine && v.pbv === undefined && !v.gpv && v.opening > 0);
-  if (own && net.pipes.filter((p) => p.from === up || p.to === up).length === 1) return { valve: own.id, behind: last.id, net: { ...net, cases: undefined, activeCase: undefined, event: { kind: 'none', targets: [], start: 1 }, extraEvents: undefined, valves: net.valves.map((v) => (v === own && (!v.law || v.law === 'area') ? { ...v, law } : v)) } };
+  if (own && net.pipes.filter((p) => p.from === up || p.to === up).length === 1) return { valve: own.id, behind: last.id, net: { ...net, cases: undefined, activeCase: undefined, event: { kind: 'none', targets: [], start: 1 }, extraEvents: undefined, valves: net.valves.map((v) => (v === own && (!v.law || v.law === 'area') ? { ...v, ...shape(law) } : v)) } };
   const id = `${up} valve`, valve = `V-${tank}`.replace(/\s+/g, '-');
   return { valve, behind: last.id, net: { ...net, cases: undefined, activeCase: undefined, nodes: [...net.nodes, { ...n0, id, airValve: undefined, vessel: undefined, demand: undefined } as Network['nodes'][number]],
     pipes: net.pipes.map((p) => (p === last ? { ...p, from: p.from === up ? id : p.from, to: p.to === up ? id : p.to } : p)),
-    valves: [...net.valves, { id: valve, from: up, to: id, diameter: last.diameter, k0: law === 'gate' ? 0.2 : 0.3, opening: 1, law }],
+    valves: [...net.valves, { id: valve, from: up, to: id, diameter: last.diameter, k0: law === 'gate' ? 0.2 : 0.3, opening: 1, ...shape(law) }],
     // the pumps go on running
     pumps: net.pumps, event: { kind: 'none', targets: [], start: 1 }, extraEvents: undefined } };
 }

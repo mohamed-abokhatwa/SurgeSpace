@@ -10,7 +10,7 @@ import type { AutopilotState } from '../app/autopilot/pipeline';
 import type { ProtectionOption } from '../app/autopilot/protect';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const f = (x: number | undefined, d = 1) => (x === undefined || !Number.isFinite(x) ? '–' : x.toFixed(d));
+const f = (x: number | undefined, d = 1) => (x === undefined || !Number.isFinite(x) ? '–' : x.toFixed(d).replace(/^-(0(\.0+)?)$/, '$1'));
 const money = (x: number) => Math.round(x).toLocaleString('en-US');
 
 // ── Arabic edition: fixed phrases, and the names the engine gives to cases, options and items ──
@@ -27,6 +27,7 @@ const AR: Record<string, string> = {
   'Lowest pressure (m)': 'أدنى ضغط (م)', 'Vapour cavity (L)': 'تجويف البخار (لتر)', 'Slams': 'الصدمات', 'Option': 'البديل', 'What it adds': 'ما يضيفه',
   'Cost': 'التكلفة', 'Passes every case': 'ينجح في كل الحالات', 'Margin': 'الهامش', 'Qty': 'الكمية', 'yes': 'نعم', 'no': 'لا', 'pass': 'ناجح', 'fail': 'راسب',
   'Margin above the limit': 'الهامش فوق الحد', 'Operations that need a rule': 'عمليات تحتاج قاعدة تشغيل', 'asked for': 'المطلوب', 'Cases run': 'عدد الحالات', 'Failing without new protection': 'الحالات الراسبة بدون حماية', 'Recommended option': 'البديل الموصى به', 'Worst lowest pressure with it': 'أدنى ضغط معه',
+  'It holds.': 'التوصية صامدة.', 'Allow a margin.': 'يلزم هامش أمان.',
   'Highest pressure with it (% of class)': 'أعلى ضغط معه (٪ من الفئة)', 'Documents compared with each other': 'مقارنة الوثائق ببعضها', 'Checks of the calculation': 'فحوص الحساب', 'Water balance closes in every case': 'ميزان المياه متطابق في كل حالة', 'Half the time step gives the same answer': 'نصف الخطوة الزمنية يعطي النتيجة نفسها', 'The design holds with uncertain inputs': 'التصميم صامد مع عدم يقين المدخلات', 'Uncertainty check': 'فحص عدم اليقين', 'holds': 'صامد', 'allow a margin': 'يلزم هامش إضافي',
   'No option passes every case on its own; the engineer must decide. The best compromise is listed first.': 'لا يوجد بديل ينجح في كل الحالات وحده؛ القرار للمهندس. أفضل حل وسط مذكور أولاً.',
   'Every case passes with the model as it is.': 'كل الحالات ناجحة بالنموذج كما هو.', 'No questions were needed.': 'لم تكن هناك حاجة لأسئلة.', 'No assumptions.': 'لا افتراضات.',
@@ -147,7 +148,7 @@ ${best ? `<div class="reco"><b>${esc(N(best.name))}</b> — ${esc(best.descripti
 ${table(['Item', 'Qty', 'Cost'], best.items.map((i) => [esc(N(i.what)), esc(N(i.qty)), `${money(i.cost)} ${cur}`]))}${tankSheets(best.net)}
 <h3>${T('Results with the recommended protection')}</h3>
 ${table(['Case', 'Highest pressure (m)', 'Lowest pressure (m)', 'Vapour cavity (L)', 'Slams', 'Result'], after)}
-${st?.robustness ? `<p>${T('The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.')} <b>${T(st.robustness.pass ? 'holds' : 'allow a margin')}</b>.</p>` : ''}`
+${st?.robustness ? `<p>${T('The recommendation was checked against wave speed ±10 %, valve stroke ±20 %, pump inertia ±15 % and a half time step where vapour forms.')} <b>${T(st.robustness.pass ? 'It holds.' : 'Allow a margin.')}</b></p>` : ''}`
     : `<p>${T(st?.base.every((r) => r.pass) ? 'Every case passes with the model as it is.' : 'No option passes every case on its own; the engineer must decide. The best compromise is listed first.')}</p>`}
 ${st?.closing?.length ? `<h3>${T('How fast the tank inlet valves may close')}</h3><p>${T('With the pumps running and one tank served, on the recommended design. The slower of the two valve characteristics counts.')}</p>${table(['Tank', 'Shortest safe time', 'Highest pressure (m)', 'Twice as slow', 'By valve type'], closingRows(st.closing).map((r) => [`${esc(r.tank)} (DN${Math.round(r.diameter * 1000)})`, r.time === null ? `${T('none')}${r.why ? `: ${esc(r.why)}` : ''}` : `<b>${r.time} s</b>`, r.maxP.toFixed(1), r.longer ? `${r.longer.maxP.toFixed(1)} m (${r.longer.time} s)` : '–', r.by.map((b) => `${T(b.law)} ${b.time === null ? '–' : `${b.time} s`}`).join(' · ')]))}` : ''}
 ${st && studyQuality(st).length ? `<h3>${T('Checks of the calculation')}</h3>${table(['Check', 'Result', 'Value'], studyQuality(st).map((q) => [esc(T(q.what)), `<span class="${q.ok ? 'pass' : 'fail'}">${T(q.ok ? 'pass' : 'fail')}</span>`, esc(q.detail)]))}` : ''}
