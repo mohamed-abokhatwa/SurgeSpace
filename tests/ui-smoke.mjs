@@ -110,8 +110,9 @@ try {
   await p.locator('.menu-btn', { hasText: /^File$/ }).click();
   await p.locator('.menu-item', { hasText: 'Open example' }).hover();
   await p.locator('.menu-item', { hasText: 'Town supply' }).click();
-  // the example runs on opening (until its vessel has swung back) and then opens the results: wait for it
-  await p.waitForFunction(() => [...document.querySelectorAll('.statusbar .sb-btn')].some((b) => /Run OK/.test(b.textContent ?? '')), null, { timeout: 180000 });
+  // the example runs on opening (until its vessel has swung back) and then opens the results: wait for that run, not for the
+  // "Run OK" the model before it may still show, or the results would open over the page of the next step
+  await p.waitForFunction(() => /Town supply/.test(document.querySelector('.statusbar')?.textContent ?? '') && /Run OK/.test(document.querySelector('.statusbar')?.textContent ?? '') && !document.querySelector('.run-screen') && /Results/.test(document.querySelector('.stage.on')?.textContent ?? ''), null, { timeout: 180000 });
   await p.waitForTimeout(500);
   await p.locator('.stage', { hasText: 'Operate' }).click();
   await p.locator('.dtab', { hasText: 'Daily operation' }).click();
