@@ -6,7 +6,7 @@ import { make } from '../validation/attack/make';
 import { cut } from '../validation/attack/rules';
 import { secondRun } from '../src/verify/second';
 import { runTransient } from '../src/engine/transient';
-import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
+import { pumpCurve, pumpHeadAt, pumpRatedQ, pumpTorqueAt, pumpTorqueQuadratic, omegaRated } from '../src/engine/hydraulics';
 import { solveSteady } from '../src/engine/steady';
 import { RHO, G, type Network, type Pump } from '../src/engine/types';
 
@@ -25,6 +25,11 @@ t(`${ran} random systems hold every rule`, ran >= 15 && !bad, `${wild} with vapo
 }
 { // the impeller at rest and driven by the water, against the published complete characteristic of a radial pump (share of the rated head and torque)
   const p: Pump = { id: 'P', from: 'a', to: 'b', curve: [[0, 65], [0.2, 50], [0.3, 32]], efficiency: 0.82, speed: 1480, inertia: 5, checkValve: true, on: true }, c = pumpCurve(p), q = pumpRatedQ(p), h = c.h(q), T = pumpTorqueQuadratic(p), Tr = (RHO * G * q * h) / (0.82 * omegaRated(p)), tq = (x: number, a: number) => (T.ta * a * a + T.tb * a * x * q + T.tc * (x * q) ** 2) / Tr;
+  // running down with the water still pushed through: no jump in speed or flow, no more head than the curve would promise, and the published torque
+  const H = (x: number, w: number) => pumpHeadAt(c, x, w); let jump = 0; for (let w = 0.02; w < 1; w += 0.01) for (const x of [0.1, 0.2, 0.3, 0.4]) jump = Math.max(jump, Math.abs(H(x, w + 0.001) - H(x, w)) / h, Math.abs(H(x + 2e-4, w) - H(x, w)) / h);
+  t('the head of a pump that runs down has no steps', jump < 0.01 && Math.abs(H(0.001, 1e-4) - H(0.001, 0)) < 0.01 && H(0.4, 1) === c.h(0.4), jump.toFixed(4));
+  const one = pumpCurve({ ...p, curve: [[0.2, 50]] }); t('beyond the only point of its curve it follows the published characteristic', Math.abs(pumpHeadAt(one, 0.2, 0.5) / (0.25 * 50) - (-0.229)) < 0.05 && pumpHeadAt(one, 0.2, 0.5) < 0.25 * one.h(0.4) && Math.abs(pumpTorqueAt(T, q, 0.5) / (T.TR * 0.25) - 0.84) < 0.01, `${(pumpHeadAt(one, 0.2, 0.5) / 12.5).toFixed(3)}, ${(pumpTorqueAt(T, q, 0.5) / T.TR / 0.25).toFixed(3)}`);
+  t('at the speed it ran at, also a reduced one, its own curve holds', Math.abs(pumpHeadAt(c, 0.29, 0.8, 0.8) - 0.64 * c.h(0.29 / 0.8)) < 1e-9 && pumpHeadAt(c, 0.29, 0.7, 0.8) < 0.49 * c.h(0.29 / 0.7));
   t('an impeller at rest takes 0.56 of the rated head at the rated flow', Math.abs(pumpHeadAt(c, q, 0) / h + 0.556) < 0.01);
   t('the torque is the rated one at the rated point', Math.abs(tq(1, 1) - 1) < 0.01);
   const pub: [number, number][] = [[1.56, 0.986], [2.19, 0.713], [3.41, -0.67], [6.96, -12.3]]; // flow over speed, torque over speed²

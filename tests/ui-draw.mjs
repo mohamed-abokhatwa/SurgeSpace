@@ -92,6 +92,10 @@ try {
   await p.getByRole('button', { name: 'Use this design' }).click();
   await p.waitForFunction(() => /all checks pass|1 value|Run OK/.test(document.querySelector('.statusbar')?.textContent ?? '') && !document.querySelector('.run-screen') && document.querySelectorAll('.kpi').length === 6, null, { timeout: 90000 }); await p.waitForTimeout(1000);
   t('the chosen design passes in the model', /all checks pass/.test(await status()), await status());
+  // how sure it is: every input at its limits, compared with the very run on the screen
+  await p.locator('.stage').nth(3).click(); await p.waitForTimeout(500); await p.locator('.dtab', { hasText: 'Uncertainty' }).click(); await p.getByRole('button', { name: 'Run uncertainty analysis' }).click(); await p.waitForSelector('.inf tbody tr', { timeout: 240000 });
+  const near = (x) => parseFloat(x.replace('\u2212', '-')), shown = near(await p.locator('.kpi', { hasText: 'Highest pressure' }).locator('b').first().textContent()), own = near(await p.evaluate(() => document.querySelector('.inf ~ p ~ details tbody td.mono, details tbody td.mono').textContent));
+  t('the uncertainty page ranks the inputs around the run on the screen', (await p.locator('.inf tbody tr').count()) >= 3 && Math.abs(shown - own) < 0.06, `${shown} and ${own} m`);
   t('no script errors', !errs.length, errs.join(' | '));
   await b.close();
 } catch (e) {

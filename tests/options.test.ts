@@ -2,7 +2,7 @@
 // open, outlets that run and close, overflow weirs, generators that keep a torque. Each against a value that can be worked out.
 import { runTransient } from '../src/engine/transient';
 import { solveSteady } from '../src/engine/steady';
-import { pumpRatedQ, pumpTorqueQuadratic } from '../src/engine/hydraulics';
+import { pumpRatedQ, pumpTorqueAt, pumpTorqueQuadratic } from '../src/engine/hydraulics';
 import { notCovered } from '../src/verify/second';
 import { defaultSettings, G, type NetNode, type Network, type Pipe, type Pump } from '../src/engine/types';
 
@@ -20,7 +20,7 @@ const balance = (r: ReturnType<typeof runTransient>) => Math.abs(r.balance!.erro
   t('a dip in speed and back again returns to the flow before', Math.abs(Math.min(...s) - 0.9) < 1e-3 && Math.abs(c.pumps.P.flow[s.length - 1] / c.pumps.P.flow[0] - 1) < 0.01, `${(c.pumps.P.flow[s.length - 1] * 1000).toFixed(1)} of ${(c.pumps.P.flow[0] * 1000).toFixed(1)} L/s`);
 }
 { // torque law: no torque is a power failure; the torque of the duty holds the speed
-  const a = runTransient(main()), b = runTransient(main({ event: { kind: 'pumpTrip', pumpMode: 'torque', targets: ['P'], start: 1, torque: [[0, 0]] } })), q = solveSteady(main()).flows.get('P')!, T = pumpTorqueQuadratic(pump), duty = T.ta + T.tb * q + T.tc * q * q;
+  const a = runTransient(main()), b = runTransient(main({ event: { kind: 'pumpTrip', pumpMode: 'torque', targets: ['P'], start: 1, torque: [[0, 0]] } })), q = solveSteady(main()).flows.get('P')!, T = pumpTorqueQuadratic(pump), duty = pumpTorqueAt(T, q, 1);
   t('a drive without torque is a power failure', Math.abs(a.nodeMin.D - b.nodeMin.D) < 0.05, `${a.nodeMin.D.toFixed(2)} / ${b.nodeMin.D.toFixed(2)} m`);
   const c = runTransient(main({ event: { kind: 'pumpTrip', pumpMode: 'torque', targets: ['P'], start: 1, torque: [[0, duty]] } })), s = c.pumps.P.speed; t('the torque of the duty point holds the speed', Math.max(...s) - Math.min(...s) < 1e-4, `${duty.toFixed(0)} N·m at ${(pumpRatedQ(pump) * 1000).toFixed(0)} L/s`);
   const d = runTransient(main({ event: { kind: 'pumpTrip', pumpMode: 'torque', targets: ['P'], start: 1, torque: [[0, duty], [20, 0]] } })); t('taking the torque away slowly is softer than losing it', d.nodeMin.D > a.nodeMin.D + 2, `${a.nodeMin.D.toFixed(1)} → ${d.nodeMin.D.toFixed(1)} m`);

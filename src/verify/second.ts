@@ -81,7 +81,7 @@ const strokeFor = (v: Valve, a: number) => { let lo = 0, hi = 1; for (let k = 0;
 
 /** A pump at relative speed w: head lost or gained at a flow, its inverse, and the torque of the water on the rotor. */
 interface Rotor { head: (q: number, w: number) => number; flow: (dh: number, w: number) => number; torque: (q: number, w: number) => number; Jw: number }
-function rotor(p: Pump): Rotor {
+function rotor(p: Pump, runs: number): Rotor {
   const pts = byX(p.curve), one = pts.length === 1, three = pts.length === 3 && pts[0][0] === 0 && pts[0][1] > pts[1][1] && pts[1][1] > pts[2][1];
   let full: (q: number) => number, end: number, qr: number;
   if (one) { const [q, h] = pts[0]; full = (x) => h * (4 / 3 - (x / q) ** 2 / 3); end = 2 * q; qr = q; }
@@ -92,15 +92,19 @@ function rotor(p: Pump): Rotor {
   }
   const d = end * 1e-4, fall = Math.min((full(end) - full(end - d)) / d, 0), hEnd = full(end), start = pts.length > 1 && !three ? (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]) : 0;
   const rated = full(qr), rest = (0.556 * Math.max(rated, 1e-3)) / qr ** 2;
+  // the published characteristic where water or wheel run backwards: from the angle of (speed, flow), read by parabolas through three neighbours
+  const round = (tab: number[], q: number, w: number) => { let deg = (Math.atan2(-q / qr, -w) * 180) / Math.PI; if (deg < 0) deg += 360; const at = (deg / 360) * (tab.length - 1), m = Math.max(1, Math.min(tab.length - 2, Math.round(at))), u = at - m; return tab[m] + (u * (tab[m + 1] - tab[m - 1])) / 2 + (u * u * (tab[m + 1] - 2 * tab[m] + tab[m - 1])) / 2; };
+  // a curve through one duty point tells nothing beyond it: there, and beyond the end of any curve, a pump that slows down goes over to the
+  // published characteristic within a fifth of its speed, kept level with its own curve where the two meet
+  const single = one || (three && Math.abs(pts[0][1] / pts[1][1] - 4 / 3) < 2e-3 && Math.abs(pts[2][1] / pts[1][1] - (4 - (pts[2][0] / qr) ** 2) / 3) < 2e-3), sure = single ? qr : end;
   const head = (q: number, w: number) => {
     if (w < 1e-6) return -rest * q * Math.abs(q);
-    const x = q / w, h = x > end ? hEnd + fall * (x - end) : !one && !three && x < pts[0][0] ? pts[0][1] + start * (x - pts[0][0]) : full(x), over = q - w * end;
-    return w * w * h - (over > 0 && w < 1 ? rest * (1 - w) * over * over : 0);
+    const x = q / w, h = x > end ? hEnd + fall * (x - end) : !one && !three && x < pts[0][0] ? pts[0][1] + start * (x - pts[0][0]) : full(x);
+    if (x <= sure || w >= runs) return w * w * h; const part = Math.min(1, (5 * (runs - w)) / runs), v = q / qr, s = sure / qr;
+    return (1 - part) * w * w * h + part * (Math.max(rated, 1e-3) * (round(RADIAL_WH, q, w) * (v * v + w * w) - round(RADIAL_WH, sure, 1) * (s * s + 1) * w * w) + full(sure) * w * w);
   };
   // back through the impeller: the head of the turning wheel and the loss of the wheel at rest both stand against the water
   const back = !p.checkValve, top = Math.max(full(0), 0);
-  // the published characteristic where water or wheel run backwards: from the angle of (speed, flow), read by parabolas through three neighbours
-  const round = (tab: number[], q: number, w: number) => { let deg = (Math.atan2(-q / qr, -w) * 180) / Math.PI; if (deg < 0) deg += 360; const at = (deg / 360) * (tab.length - 1), m = Math.max(1, Math.min(tab.length - 2, Math.round(at))), u = at - m; return tab[m] + (u * (tab[m + 1] - tab[m - 1])) / 2 + (u * u * (tab[m + 1] - 2 * tab[m] + tab[m - 1])) / 2; };
   const wild = (q: number, w: number) => { const x = q / qr; return Math.max(rated, 1e-3) * round(RADIAL_WH, q, w) * (x * x + w * w * (w > 0 ? top / Math.max(rated, 1e-3) / RADIAL_WH[44] : 1)); };
   const flow = (dh: number, w: number) => {
     if (back && (w < 0 || w * w * top < dh)) { // more head, more water the wrong way
@@ -115,7 +119,7 @@ function rotor(p: Pump): Rotor {
   const Om = (2 * Math.PI * p.speed) / 60, Tr = (RHO * G * qr * Math.max(rated, 0)) / (Math.max(p.efficiency, 0.05) * Om);
   let a = 0, b = 0; for (let k = 1; k <= 24; k++) { const x = k / 20, eta = Math.max(0.05, p.efficiency * x * (2 - x)), t = (RHO * G * x * qr * Math.max(full(x * qr) , 0)) / (eta * Om * Math.max(Tr, 1e-9)); a += (1 - x) * (t - 1.372 * x + 0.372 * x * x); b += (1 - x) ** 2; }
   const T0 = Math.min(1.4, Math.max(0.1, a / b));
-  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; if (back && (q < 0 || w < 0)) return Tr * round(RADIAL_WB, q, w) * (x * x + w * w * (w > 0 ? T0 / RADIAL_WB[44] : 1)); return Tr * (T0 * w * Math.abs(w) + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
+  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; if (back && (q < 0 || w < 0)) return Tr * round(RADIAL_WB, q, w) * (x * x + w * w * (w > 0 ? T0 / RADIAL_WB[44] : 1)); if (w >= 0 && x > w) return Tr * round(RADIAL_WB, q, w) * (x * x + w * w); return Tr * (T0 * w * Math.abs(w) + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
 }
 
 /** Air through an orifice, kg/s, from absolute pressure a to b, Pa. */
@@ -331,7 +335,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
   const watch = (a: { e: TransientEvent; t0: number }) => { const w = a.e.when; if (!w || a.t0 < Infinity || now < a.e.start) return; const i = at.get(w.node); if (i === undefined) return; const p = headNow[i] - nodes[i].elev; if ((w.above !== undefined && p >= w.above) || (w.below !== undefined && p <= w.below)) a.t0 = now - dt + (w.delay ?? 0); };
   const before: (() => void)[] = [];
   for (const p of net0.pumps) {
-    const R = rotor(p), A = acts('pump', p.id), i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0; const w0 = st.speeds?.get(p.id) ?? 1; let w = q > 1e-9 ? w0 : 0, on = q > 1e-9, cur: (typeof A)[number] | null = null, wAt = w; const l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
+    const R = rotor(p, st.speeds?.get(p.id) ?? 1), A = acts('pump', p.id), i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0; const w0 = st.speeds?.get(p.id) ?? 1; let w = q > 1e-9 ? w0 : 0, on = q > 1e-9, cur: (typeof A)[number] | null = null, wAt = w; const l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
     if (on) gapAt(p.id, R.head(q, w) - (H0[j] - H0[i]));
     if (!on && !A.some((a) => a.e.pumpMode === 'start')) continue;
     l.flow = (dh) => (on ? R.flow(-dh, w) : 0);

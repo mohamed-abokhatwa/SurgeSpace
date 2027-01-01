@@ -1,9 +1,9 @@
 // Engine jobs, shared by the background worker and the main-thread fallback.
 import { runNet } from './engine/active';
-import { designChecks, sizeVessel, suggestAirValves, uncertainty } from './engine/analysis';
+import { designChecks, sizeVessel, suggestAirValves, uncertaintyFacts, uncertaintyRun, uncertaintyVariants, type UncertaintyFacts } from './engine/analysis';
 import { solveSteady } from './engine/steady';
 import { runSettled } from './engine/transient';
-import { runChecked } from './engine/accuracy';
+import { atLevel, levelOf, runChecked } from './engine/accuracy';
 import type { Network, ValveLaw } from './engine/types';
 import type { TransientResult } from './engine/transient';
 import { verify } from './verify/trust';
@@ -20,7 +20,8 @@ import { planAirValves, testAirValvePlan, type AirValvePlanItem, type AirValvePl
 
 export type JobRequest =
   | { id: number; type: 'run'; net: Network }
-  | { id: number; type: 'uncertainty'; net: Network }
+  | { id: number; type: 'uncertaintyBase'; net: Network }
+  | { id: number; type: 'uncertaintyRun'; net: Network; facts: UncertaintyFacts; k: number }
   | { id: number; type: 'airMoves'; net: Network; base: { duration: number; dt: number }; restart?: number }
   | { id: number; type: 'verify'; net: Network; result: TransientResult }
   | { id: number; type: 'sizeVessel'; net: Network; node: string }
@@ -52,10 +53,12 @@ export function handleJob(req: JobRequest, post: (msg: Record<string, unknown>) 
       post({ id: req.id, type: 'done', trust: verify(req.net, req.result) });
     } else if (req.type === 'airMoves') {
       post({ id: req.id, type: 'done', air: airWhatIf(req.net, req.base, { restart: req.restart }, (d, t) => post({ id: req.id, type: 'progress', message: `Air run ${Math.min(d + 1, t)} of ${t}…` })) });
-    } else if (req.type === 'uncertainty') {
-      const base = runSettled(req.net, { frames: 600 });
-      const u = uncertainty(req.net, base, (d, t) => post({ id: req.id, type: 'progress', message: `Uncertainty run ${d + 1} of ${t}…` }));
-      post({ id: req.id, type: 'done', uncertainty: { ...u, runs: u.runs.map((r) => ({ label: r.label, maxHead: r.maxHead, minPressure: r.minPressure })) }, checks: designChecks(req.net, base, u.envelopes) });
+    } else if (req.type === 'uncertaintyBase') {
+      // the same run as the one on the screen, and all others as fine as it: another time step would look like another input
+      const level = levelOf(req.net.settings), n = atLevel(req.net, level).net, base = runChecked(req.net, { envelopeOnly: true }), facts: UncertaintyFacts = { ...uncertaintyFacts(n, base), duration: Math.round(base.steps * base.dt), fine: { dtMax: base.dt, ...(level === 'exact' ? { exact: true } : {}) } };
+      post({ id: req.id, type: 'done', base, facts, count: uncertaintyVariants(n, facts, true).length });
+    } else if (req.type === 'uncertaintyRun') {
+      post({ id: req.id, type: 'done', run: uncertaintyRun(atLevel(req.net, levelOf(req.net.settings)).net, req.facts, uncertaintyVariants(req.net, req.facts, true)[req.k]) });
     } else if (req.type === 'sizeVessel') {
       post({ id: req.id, type: 'done', sizing: sizeVessel(req.net, req.node, (m) => post({ id: req.id, type: 'progress', message: m })) });
     } else if (req.type === 'sizeDip') {

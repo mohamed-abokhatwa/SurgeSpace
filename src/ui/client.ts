@@ -4,6 +4,7 @@ import type { ClosingResult } from '../app/closing';
 import type { Branch, ProtectionOption, ProtectionStudy, Rates } from '../app/autopilot/protect';
 import type { Scenario, ScenarioResult } from '../app/autopilot/scenarios';
 import type { TransientResult } from '../engine/transient';
+import type { Check, Uncertainty, UncertaintyFacts, UncertaintyRun } from '../engine/analysis';
 import { slim, type Trust } from '../verify/trust';
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (m: string, data?: any) => void; req: JobRequest };
@@ -129,6 +130,16 @@ export async function callParallel<T = any>(reqs: Req[], onDone?: (done: number,
   await Promise.all(Array.from({ length: n }, lane));
   if (stopped) throw new Error('Cancelled');
   return out;
+}
+
+/** The run again with every uncertain input at its limits, side by side; the worst of them at every point, and the design checks of that. */
+export async function runUncertainty(net: Network, onMessage?: (m: string) => void): Promise<Uncertainty & { checks: Check[] }> {
+  const b = await call<{ base: TransientResult; facts: UncertaintyFacts; count: number }>({ type: 'uncertaintyBase', net });
+  const parts = await callParallel<{ run: UncertaintyRun }>(Array.from({ length: b.count }, (_, k) => ({ type: 'uncertaintyRun' as const, net, facts: b.facts, k })), (d, t) => onMessage?.(`Uncertainty run ${d} of ${t}…`));
+  const bad = parts.find((p): p is Error => p instanceof Error); if (bad) throw bad; // a range with a run missing would look smaller than it is
+  const { designChecks, gatherUncertainty } = await import('../engine/analysis'), { runNet } = await import('../engine/active');
+  const u = gatherUncertainty(b.base, parts.map((p) => (p as { run: UncertaintyRun }).run));
+  return { ...u, checks: designChecks(runNet(net), b.base, u.envelopes) };
 }
 
 /** The protection study with its kinds of protection tested side by side; each design is reported as it finishes. */

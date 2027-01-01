@@ -7,8 +7,9 @@ import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis'
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network, type Backdrop } from './engine/types';
-import { call, replaceRun, callParallel, cancelAll, runStudy, verifyRun } from './ui/client';
+import { call, replaceRun, callParallel, cancelAll, runStudy, runUncertainty, verifyRun } from './ui/client';
 import { TrustCard, TrustChip } from './ui/Trust';
+import { UncertaintyView, type UncertaintyOut } from './ui/UncertaintyView';
 import { Logo } from './ui/Logo';
 import { fileName, isDesktop, openedFiles, openProjectFile, saveFile } from './app/desktop';
 import { keyText } from './app/keys';
@@ -88,7 +89,6 @@ const DOCK_TABS: Record<Stage, BottomTab[]> = {
   report: ['report', 'checks', 'profile', 'tables'],
 };
 const LEFT_OF: Partial<Record<Stage, LeftTab>> = { build: 'explorer', operate: 'operations', results: 'explorer' };
-interface UncertaintyOut { runs: { label: string; maxHead: number; minPressure: number }[]; envelopes: PipeEnvelope[]; spread: { maxHead: [number, number]; minPressure: [number, number] } }
 
 // panels and dialogs load when first opened, so the app starts quickly
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -234,7 +234,7 @@ export default function App() {
   const allowed = (ok: boolean, reason: string) => { if (!ok) setLicReason(reason); return ok; };
 
   const [checks, setChecks] = useState<Check[]>([]);
-  const [unc, setUnc] = useState<(UncertaintyOut & { checks?: Check[] }) | null>(null);
+  const [unc, setUnc] = useState<UncertaintyOut | null>(null);
   const [airRun, setAirRun] = useState<AirRunState | null>(null);
   const [sizing, setSizing] = useState<VesselSizing | null>(null);
   const [airSugg, setAirSugg] = useState<AirValveSuggestion[] | null>(null);
@@ -511,8 +511,7 @@ export default function App() {
     if (!allowed(lic.features.uncertainty, 'Uncertainty (worst-case) analysis is part of SurgeSpace Pro.')) return;
     setBusy('Uncertainty runs…');
     try {
-      const out = await call<{ uncertainty: UncertaintyOut; checks: Check[] }>({ type: 'uncertainty', net }, (m) => setBusy(m));
-      setUnc({ ...out.uncertainty, checks: out.checks }); openTab('uncertainty'); // the checks of the run itself stay as they are
+      setUnc(await runUncertainty(net, (m) => setBusy(m))); openTab('uncertainty'); // the checks of the run itself stay as they are
     } catch (e) { setToast([(e as Error).message]); } finally { setBusy(null); }
   };
   /** The same operation with the air that came in moving along the pipes. */
@@ -1507,27 +1506,7 @@ export default function App() {
                     </div><div>
                     {!stale && <TrustCard trust={trust} busy={verifying} net={act} result={result} onReference={(o) => annotate((n) => ({ ...n, reference: o }))} onReceipt={net.receipt ? () => setDialog('receipt') : undefined} />}
                     </div></div>}
-                    {bottom === 'uncertainty' && (
-                      <div className={unc ? '' : 'pv-start'}><div>
-                        <h3 style={{ marginTop: 0 }}>{tr('How sure are the results?')}</h3>
-                        <p>{tr('Inputs are never exact. SurgeSpace runs the case again with each uncertain input at its limits and reports the worst case and the range. The long section and the drawing then show the worst case.')}</p>
-                        <ul className="pv-kinds"><li>{tr('Wave speed ±10 %')}</li><li>{tr('Valve stroke ±20 %')}</li><li>{tr('Pump inertia ±15 %')}</li><li>{tr('Half the time step, friction and free gas, where vapour forms')}</li></ul>
-                        <button className="btn primary" disabled={!!busy} onClick={doUncertainty}>{tr(unc ? 'Run it again' : 'Run uncertainty analysis')}</button></div>
-                        {unc && (
-                          <>
-                            <div className="stats" style={{ marginTop: 10 }}>
-                              <div className="stat"><b>{fmtQ(unc.spread.maxHead[0], 'head', 1, units)} – {fmtQ(unc.spread.maxHead[1], 'head', 1, units)}</b><span>{tr('Highest head, from the best to the worst')}</span></div>
-                              <div className="stat"><b>{[...new Set(unc.spread.minPressure.map((x) => fmtQ(x, 'pressureHead', 1, units)))].join(' – ')}</b><span>{tr('Lowest pressure, from the worst to the best')}</span></div>
-                            </div>
-                            {(() => { const w = (unc.checks ?? []).filter((c) => c.level === 'fail'), more = w.filter((c) => !checks.some((q) => q.level === 'fail' && q.title === c.title)); return <p className={`wi-say ${w.length ? 'bad' : 'good'}`} style={{ margin: '12px 0' }}>{!w.length ? tr('Every check passes in the worst of these runs too.') : more.length ? <>{tr('Fails only in the worst of these runs')}: {more.map((c) => c.title).join('; ')}.</> : tr('The worst of these runs fails the same checks as the run itself, no more.')}</p>; })()}
-                            <table className="grid" style={{ marginTop: 10 }}>
-                              <thead><tr><th>{tr('Run')}</th><th>{tr('Highest head')} ({uLabel('head', units)})</th><th>{tr('Lowest pressure')} ({uLabel('pressureHead', units)})</th></tr></thead>
-                              <tbody>{unc.runs.map((r) => <tr key={r.label}><td>{r.label}</td><td className="mono">{toShow(r.maxHead, 'head', units).toFixed(2)}</td><td className="mono">{toShow(r.minPressure, 'pressureHead', units).toFixed(2)}</td></tr>)}</tbody>
-                            </table>
-                          </>
-                        )}
-                      </div>
-                    )}
+                    {bottom === 'uncertainty' && <UncertaintyView net={act} unc={unc} checks={checks} busy={!!busy} onRun={() => void doUncertainty()} />}
                     {bottom === 'log' && (
                       <div>
                         <div className="stats">

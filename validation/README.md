@@ -134,7 +134,8 @@ vessels) were written as EPANET files and run in TSNet and here. Forty-eight agr
 as a test. The others were judged by the second calculation (`src/verify/second.ts`): they go below vapour pressure, which TSNet does
 not describe; the pump runs past zero head, where its bypass sets a head that does not fit the flow it keeps; or the closed vessel,
 which it solves in another way. With cavities on in both, the two calculations of this program agree on them within about a metre,
-but for one violent collapse (390 / 354 m).
+but for one violent collapse (390 / 354 m). Pumps known by one duty point only are up to 3 % of the swing apart: that program keeps to
+the curve drawn through the point, while here a pump that slows down follows the published characteristic beyond it.
 
 The same is done with R-THYM (`rthym_moc`, open source, MIT licence, `validation/data/rthym-models.json`): random mains with branches and loops
 and one of ten devices: air vessel, surge tank, anticipation valve, relief valve with its strokes, double and anti-slam air valve,

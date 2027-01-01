@@ -94,7 +94,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   // only what the pipes in use touch
   const topo = [...T.IdahoPipe_Physical_Data.keys()].filter(live).map((id) => ({ id, a: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStartNodeID), b: N(T.BaseLink_HMIDataSetTopology_Data.get(id)?.HMITopologyStopNodeID) })).filter((p) => p.a && p.b);
   const touched = new Set(topo.flatMap((p) => [p.a, p.b]));
-  const surge: string[] = [], levelled: { id: string; set: number }[] = [], offSize: string[] = [], freeEnds: string[] = [], chambers: string[] = [], odd: string[] = []; let vented = 0, airs = 0, curved = 0;
+  const surge: string[] = [], levelled: { id: string; set: number }[] = [], offSize: string[] = [], freeEnds: string[] = [], bare: string[] = [], chambers: string[] = [], odd: string[] = []; let vented = 0, airs = 0, curved = 0;
   const fills: { n: NetNode; pipe: number; top?: number; start?: number; closed?: number; cv?: number; law?: 'butterfly' | 'needle' | 'gate' | 'globe' | 'ball' }[] = [], tankSays: string[] = [];
   for (const id of touched) {
     const kind = kinds.get(id) ?? 'IdahoJunction', z = elev.get(id) ?? 0, [x, y] = xy.get(id) ?? [0, 0], lb = label.get(id) || `N${id}`;
@@ -105,7 +105,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
     const nid = uid(lb, `${id}`); idOf.set(id, nid);
     const n: NetNode = { id: nid, kind: 'junction', x, y, elev: z }; nodes.push(n);
     if (demand.get(id)) n.demand = r(demand.get(id)!, 6);
-    if (kind === 'IdahoReservoir') { n.kind = 'reservoir'; n.head = z; const inv = T.IdahoReservoir_Hammer_Data.get(id); n.elev = Math.min(z, inv ? r(N(inv.Hammer_InvertElevation) * FT) : z - 1); if (n.elev >= z) n.elev = r(z - 1); }
+    if (kind === 'IdahoReservoir') { n.kind = 'reservoir'; n.head = z; const inv = T.IdahoReservoir_Hammer_Data.get(id); const low = inv ? r(N(inv.Hammer_InvertElevation) * FT) : z - 1, none = low === 0 && z > 30; n.elev = none ? r(z - 1) : Math.min(z, low); if (n.elev >= z) n.elev = r(z - 1); if (none) bare.push(lb); } // zero is what stands there when nobody entered a bottom: it would read as a pressure of the whole height
     else if (kind === 'DischargeToAtmosphere') {
       // an orifice that is always open, a valve that opens or closes, or a table of pressures and flows; its size follows from a typical flow and pressure drop
       const h = T.DischargeToAtmosphere_Hammer_Data.get(id), b = T.BaseOrifice_Hammer_Data.get(id), what = N(h?.DischargeElementType), drop = N(b?.Hammer_OrificePressureDrop) * PSI, q = N(b?.Hammer_OrificeFlow) * CFS, tab = (ways.get(id) ?? []).map((w): [number, number] => [r(N(w.PressureHeadVsFlowCurve_PressureHead) * FT, 3), r(N(w.PressureHeadVsFlowCurve_Flow) * CFS, 6)]).sort((p1, p2) => p1[0] - p2[0]);
@@ -240,7 +240,8 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       let curve = (byPoints || !(N(d?.DesignDischarge) > 0) ? pts.get(did) ?? [] : []).map((q): [number, number] => [r(N(q.PumpCurve_Discharge) * CFS, 6), r(N(q.PumpCurve_Head) * FT, 3)]).sort((a, b) => a[0] - b[0]);
       const qd = N(d?.DesignDischarge) * CFS, hd = N(d?.DesignHead) * FT;
       if (curve.length < 3 && qd > 0 && hd > 0) curve = N(d?.ShutoffHead) > 0 && N(d?.MaxOperatingDischarge) > 0 && N(d?.PumpDefinitionType ?? 2) !== 1 ? [[0, r(N(d!.ShutoffHead) * FT, 3)], [r(qd, 6), r(hd, 3)], [r(N(d!.MaxOperatingDischarge) * CFS, 6), r(N(d!.MaxOperatingHead) * FT, 3)]] : dutyCurve(qd, hd);
-      if (curve.length < 3) { curve = dutyCurve(0.05, 50); notes.push(`Pump ${lid} has no head curve that can be read: 50 L/s at 50 m was put in. Enter its curve.`); }
+      const kW = N(d?.PumpDefinitionType ?? 1) === 0 ? r(N((db.has('IdahoPumpDefinition_PumpDefinitionType_ConstantPowerType') ? db.rows('IdahoPumpDefinition_PumpDefinitionType_ConstantPowerType') : []).find((x) => N(x.SupportElementID) === did)?.ConstantPowerType_PumpPower) * 0.7457, 3) : 0; if (kW > 0) { curve = [[0.1, r((kW * 1000) / (998.2 * 9.80665 * 0.1), 3)]]; notes.push(`Pump ${lid} gives a constant power to the water in the file, ${r(kW, 1)} kW: its head falls as its flow rises. Its run-down after a trip needs the maker's curve.`); }
+      else if (curve.length < 3) { curve = dutyCurve(0.05, 50); notes.push(`Pump ${lid} has no head curve that can be read: 50 L/s at 50 m was put in. Enter its curve.`); }
       // the speed it runs at before the event, by the affinity laws
       const sf = N(i?.InitialSettings_RelativeSpeedFactor) || 1; if (Math.abs(sf - 1) > 1e-6) { curve = curve.map(([q, hh]): [number, number] => [r(q * sf, 6), r(hh * sf * sf, 3)]); notes.push(`Pump ${lid} runs at ${r(sf * 100, 1)} % of its full speed: its curve was brought to that speed.`); }
       const seen = new Set<number>(); curve = curve.filter(([q]) => !seen.has(q) && !!seen.add(q));
@@ -248,7 +249,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
       const eta = (effs.get(did) ?? []).map((x): [number, number] => [N(x.DischargeEfficiencyCurve_Discharge) * CFS, N(x.DischargeEfficiencyCurve_Efficiency)]).sort((p, q) => q[1] - p[1])[0], best = d && d.PumpEfficiencyType !== undefined && d.PumpEfficiencyType !== null && N(d.PumpEfficiencyType) === 0 ? always.get(did) ?? 0 : eta && eta[1] > 20 ? eta[1] : bep.get(did) ?? 0, known = best > 20 && best < 99;
       if (!known) notes.push(`Pump ${lid} has no efficiency in the file: 75 % was put in. It sets how fast the pump runs down.`);
       const J = N(d?.IdahoPumpDefinition_PumpAndMotorInertia) * LBFT2;
-      pumps.push({ id: lid, from: s.s, to: s.d, curve, efficiency: r((known ? best : 75) / 100, 4), ...(eta && known && eta[0] > 0 && curve.length > 3 ? { bepFlow: r(eta[0] * sf, 6) } : {}), speed: r((N(d?.IdahoPumpDefinition_FullSpeed) || 1480) * sf, 1), inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
+      pumps.push({ id: lid, from: s.s, to: s.d, curve, ...(kW > 0 ? { power: r(kW * sf ** 3, 3) } : {}), efficiency: r((known ? best : 75) / 100, 4), ...(eta && known && eta[0] > 0 && curve.length > 3 ? { bepFlow: r(eta[0] * sf, 6) } : {}), speed: r((N(d?.IdahoPumpDefinition_FullSpeed) || 1480) * sf, 1), inertia: r(J || 1, 4), checkValve: true, on: N(i?.PumpStatus) === 0 });
       { const p = pumps[pumps.length - 1], points = (effs.get(did) ?? []).map((x): [number, number] => [r(N(x.DischargeEfficiencyCurve_Discharge) * CFS * sf, 6), r(N(x.DischargeEfficiencyCurve_Efficiency) / 100, 4)]).filter(([, e]) => e > 0 && e < 1).sort((p1, p2) => p1[0] - p2[0]), motor = N(d?.IdahoPumpDefinition_MotorEfficiency), e = energy.get(id); // what the energy of a day needs
         if (known && points.length > 2) p.efficiencyCurve = points; if (motor > 40 && motor < 100) p.motorEfficiency = r(motor / 100, 4); if (e && e.EnergyCost_InlcudeInEnergyCalculation !== 0 && N(e.EnergyCost_EnergyPricingID)) prices.push({ pump: lid, id: N(e.EnergyCost_EnergyPricingID) }); }
       if (!(J > 0)) notes.push(`Pump ${lid} has no inertia in the file: 1 kg·m² was put in. Enter the value of pump and motor.`);
@@ -364,6 +365,7 @@ export function importModelDb(data: Uint8Array, name: string, o: { scenario?: nu
   if (late.length) notes.push(`Operating laws that begin after the end of the run in the file were left out: ${late.join(', ')}.`);
   if (surge.length) notes.push(`${surge.join('. ')}.`); if (locked.length) notes.push(`${locked.join('. ')}.`); if (atPump.length) notes.push(`Pumps: ${atPump.join('. ')}.`);
   if (plainOut.length) notes.push(`Discharges to the open air: ${plainOut.join('. ')}. Air comes in there when the pressure falls below zero.`);
+  if (bare.length) notes.push(`No bottom level in the file for ${bare.slice(0, 6).join(', ')}${bare.length > 6 ? ` and ${bare.length - 6} more` : ''}: it was put 1 m below the water.`);
   if (freeEnds.length) notes.push(`${freeEnds.length === 1 ? 'Outlet' : 'Outlets'} to the open air: ${freeEnds.slice(0, 6).join(', ')}. When the flow turns, air follows the water into the pipe; no water comes back. If the end is under water, take away its top inlet.`);
   if (chambers.length) notes.push(`The air space above the dipping tube has the volume of the file, and the diameter was made to agree with it: ${chambers.join(', ')}.`);
   if (offSize.length) notes.push(`Surge vessels whose volume does not agree with their table of levels and diameters: ${offSize.join(', ')}. The volume of the file was taken, with the widest diameter of the table.`);

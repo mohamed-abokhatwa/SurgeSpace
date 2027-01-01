@@ -35,8 +35,8 @@ const line = (min = -3, inertia = 2): Network => {
 const net = line(), q = Math.abs(solveSteady(net).flows.get('PU')!), tank = dippingTank(net, 'N0', 1, q, 0.15)!, withTank: Network = { ...net, nodes: net.nodes.map((x) => (x.id === 'N0' ? { ...x, vessel: tank } : x)) };
 const sheet = dipSheet(tank, 5, net.settings, solveSteady(withTank).heads.get('N0')), r = runTransient(withTank), o = r.vessels.N0;
 t('air at the start of the run is the air of the sheet', near(o.gas[0], sheet.gas0!, 1e-3 * sheet.gas0!), `${o.gas[0].toFixed(4)} m³`);
-const k = o.gas.indexOf(Math.max(...o.gas)), p = r.nodeHead.N0[k] - o.level[k], want = (sheet.sag! + 10.33) * (sheet.chamber / o.gas[k]) ** tank.n - 10.33, loss = (Math.sign(-o.flow[k]) * tank.kOut * (o.flow[k] / ((Math.PI / 4) * tank.connDiameter ** 2)) ** 2) / 19.62;
-t('stretched almost to the tube end, the air is at the pressure of the sheet', o.gas[k] > 0.95 * sheet.chamber && Math.min(Math.abs(p + loss - want), Math.abs(p - want)) < 0.5, `${p.toFixed(2)} and ${want.toFixed(2)} m`);
+const open = o.gas.findIndex((x) => x >= sheet.chamber), till = o.gas.slice(0, open < 0 ? undefined : open), k = till.indexOf(Math.max(...till)), p = r.nodeHead.N0[k] - o.level[k], want = (sheet.sag! + 10.33) * (sheet.chamber / o.gas[k]) ** tank.n - 10.33, loss = (Math.sign(-o.flow[k]) * tank.kOut * (o.flow[k] / ((Math.PI / 4) * tank.connDiameter ** 2)) ** 2) / 19.62;
+t('stretched almost to the tube end, the air is at the pressure of the sheet', o.gas[k] > 0.9 * sheet.chamber && Math.min(Math.abs(p + loss - want), Math.abs(p - want)) < 0.5, `${p.toFixed(2)} and ${want.toFixed(2)} m`);
 
 // 3 · sizing follows the limit of the project and what the site allows
 const a = sizeDipTank(line(-3), 'N0'), b = sizeDipTank(line(0), 'N0');

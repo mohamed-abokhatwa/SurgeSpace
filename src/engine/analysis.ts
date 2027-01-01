@@ -3,28 +3,35 @@ import { solveSteady } from './steady';
 import { runSettled, runTransient, withDuration, type PipeEnvelope, type RunOptions, type TransientResult } from './transient';
 import { allEvents, type Network } from './types';
 import { classHead, cavityThreshold } from './results';
+import { CD_AIR } from './devices';
 export * from './results';
 
 export interface UncertaintyRun {
   label: string;
+  /** The input that was changed, and which way (0: the run as it is, or a choice of the calculation). */
+  input: string; side: -1 | 0 | 1;
   maxHead: number;
-  minPressure: number;
-  result: TransientResult;
+  /** Highest and lowest pressure head anywhere, and where. */
+  maxPressure: number; maxAt: string;
+  minPressure: number; minAt: string;
+  result: Pick<TransientResult, 'envelopes'>;
 }
 export interface Uncertainty {
   runs: UncertaintyRun[];
   envelopes: PipeEnvelope[]; // worst case over all runs, on the base run's grid
-  spread: { maxHead: [number, number]; minPressure: [number, number] };
+  spread: { maxHead: [number, number]; maxPressure: [number, number]; minPressure: [number, number] };
 }
 
-const summary = (r: TransientResult) => {
-  let maxH = -Infinity, minP = Infinity, minAt = '';
+const summary = (r: Pick<TransientResult, 'envelopes'>) => {
+  let maxH = -Infinity, maxP = -Infinity, maxAt = '', minP = Infinity, minAt = '';
   for (const e of r.envelopes)
     for (let i = 0; i < e.s.length; i++) {
+      const at = () => `${e.id} at ${e.s[i].toFixed(0)} m`;
       maxH = Math.max(maxH, e.hMax[i]);
-      if (e.hMin[i] - e.z[i] < minP) { minP = e.hMin[i] - e.z[i]; minAt = `${e.id} at ${e.s[i].toFixed(0)} m`; }
+      if (e.hMax[i] - e.z[i] > maxP) { maxP = e.hMax[i] - e.z[i]; maxAt = at(); }
+      if (e.hMin[i] - e.z[i] < minP) { minP = e.hMin[i] - e.z[i]; minAt = at(); }
     }
-  return { maxH, minP, minAt };
+  return { maxH, maxP, maxAt, minP, minAt };
 };
 
 const interp = (xs: Float64Array, ys: Float64Array, x: number) => {
@@ -33,44 +40,61 @@ const interp = (xs: Float64Array, ys: Float64Array, x: number) => {
   return ys[ys.length - 1];
 };
 
-/** Re-run with the uncertain inputs varied and return the worst-case envelope. */
-export function uncertainty(net: Network, base: TransientResult, onProgress?: (done: number, total: number) => void): Uncertainty {
-  const variants: { label: string; opt: RunOptions; net?: (n: Network) => Network }[] = [
-    { label: 'Wave speed −10 %', opt: { waveFactor: 0.9 } },
-    { label: 'Wave speed +10 %', opt: { waveFactor: 1.1 } },
-  ];
+/** What the choice of the runs needs to know of the run itself. */
+export interface UncertaintyFacts { dt: number; duration?: number; cavity: boolean; airSlam: boolean; /** As fine as the run itself: its time step, or every pipe exactly as drawn. */ fine?: RunOptions }
+export const uncertaintyFacts = (net: Network, base: TransientResult): UncertaintyFacts => ({
+  dt: base.dt, duration: base.settle?.duration,
+  cavity: base.envelopes.some((e) => { const th = cavityThreshold(net.pipes.find((p) => p.id === e.id), e); return e.cavMax.some((v) => v > th); }),
+  airSlam: base.slams.some((s) => s.kind === 'airValve' && s.joukowsky > 5),
+});
+export interface UncertaintyVariant { label: string; input: string; side: -1 | 0 | 1; opt: RunOptions; net?: (n: Network) => Network }
+
+/** The runs: every uncertain input at its limits. With `devices` also the friction of the pipes and the settings of the protection. */
+export function uncertaintyVariants(net: Network, facts: UncertaintyFacts, devices = false): UncertaintyVariant[] {
+  const out: UncertaintyVariant[] = [];
+  const two = (input: string, pc: number, f: (k: number) => { opt?: RunOptions; net?: (n: Network) => Network }) => { for (const side of [-1, 1] as const) { const v = f(1 + (side * pc) / 100); out.push({ label: `${input} ${side < 0 ? '−' : '+'}${pc} %`, input, side, opt: v.opt ?? {}, net: v.net }); } };
+  const nodes = (f: (n: Network['nodes'][number]) => Network['nodes'][number]) => (m: Network): Network => ({ ...m, nodes: m.nodes.map(f) });
+  two('Wave speed', 10, (k) => ({ opt: { waveFactor: k } }));
   const kinds = new Set(allEvents(net).map((e) => e.kind));
-  if (kinds.has('valveClose') || kinds.has('valveOpen')) {
-    variants.push({ label: 'Valve stroke −20 %', opt: { strokeFactor: 0.8 } }, { label: 'Valve stroke +20 %', opt: { strokeFactor: 1.2 } });
+  if (kinds.has('valveClose') || kinds.has('valveOpen')) two('Valve stroke', 20, (k) => ({ opt: { strokeFactor: k } }));
+  if (kinds.has('pumpTrip')) two('Pump inertia', 15, (k) => ({ opt: { inertiaFactor: k } }));
+  if (devices) {
+    // rougher pipes: a smaller C, a larger n, a larger ε (friction follows ε weakly, so it is changed more)
+    two('Pipe friction', 20, (k) => ({ net: (m) => ({ ...m, pipes: m.pipes.map((p) => ({ ...p, roughness: m.settings.friction === 'HW' ? p.roughness / k ** (1 / 1.852) : m.settings.friction === 'MN' ? p.roughness * Math.sqrt(k) : p.roughness * k ** 5 })) }) }));
+    const live = net.nodes;
+    if (live.some((n) => n.sav)) two('Opening pressure of surge valves', 10, (k) => ({ net: nodes((n) => (n.sav ? { ...n, sav: { ...n.sav, lowSet: n.sav.lowSet * k, ...(n.sav.highSet ? { highSet: n.sav.highSet * k } : {}) } } : n)) }));
+    if (live.some((n) => n.relief)) two('Opening pressure of relief valves', 5, (k) => ({ net: nodes((n) => (n.relief ? { ...n, relief: { ...n.relief, setHead: n.relief.setHead * k } } : n)) }));
+    if (live.some((n) => n.vessel && (n.vessel.gasInput === 'precharge' ? (n.vessel.prechargeHead ?? 0) > 0 : !n.vessel.dipTube || n.vessel.gasInput === 'volume'))) two('Gas in the surge vessels', 10, (k) => ({ net: nodes((n) => (!n.vessel ? n : n.vessel.gasInput === 'precharge' ? { ...n, vessel: { ...n.vessel, prechargeHead: (n.vessel.prechargeHead ?? 0) * k } } : { ...n, vessel: { ...n.vessel, gasVolume: Math.min(n.vessel.gasVolume * k, 0.98 * n.vessel.volume) } })) }));
+    if (live.some((n) => n.airValve && !n.airValve.treatAsJunction)) two('Air flow of the air valves', 20, (k) => ({ net: nodes((n) => { const a = n.airValve; if (!a) return n; const c = (t?: [number, number][]) => t?.map(([p, q]): [number, number] => [p, q * k]); return { ...n, airValve: { ...a, cdIn: (a.cdIn ?? CD_AIR) * k, cdOut: (a.cdOut ?? CD_AIR) * k, inCurve: c(a.inCurve), outCurve: c(a.outCurve), slamCurve: c(a.slamCurve) } }; }) }));
   }
-  if (kinds.has('pumpTrip')) {
-    variants.push({ label: 'Pump inertia −15 %', opt: { inertiaFactor: 0.85 } }, { label: 'Pump inertia +15 %', opt: { inertiaFactor: 1.15 } });
-  }
-  const hasCavity = base.envelopes.some((e) => { const th = cavityThreshold(net.pipes.find((p) => p.id === e.id), e); return e.cavMax.some((v) => v > th); });
-  if (hasCavity) {
+  const one = (label: string, opt: RunOptions, f?: (n: Network) => Network) => out.push({ label, input: 'Method of calculation', side: 0, opt, net: f });
+  const quasi = (n: Network): Network => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } });
+  if (facts.cavity) {
     // the peak when a vapour cavity collapses depends on the model as much as on the inputs: the grid, the wall-shear
     // (unsteady friction damps the spikes; most series codes use quasi-steady friction) and the free gas assumed
-    variants.push({ label: 'Half time step (cavity collapse sensitivity)', opt: { dtMax: base.dt / 2 } });
-    if (net.settings.unsteadyFriction) variants.push({ label: 'Quasi-steady friction (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } }) });
-    variants.push({ label: 'Free gas ÷10 (cavity collapse sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, gasFraction: n.settings.gasFraction / 10 } }) });
-  } else if (net.settings.unsteadyFriction && base.slams.some((s) => s.kind === 'airValve' && s.joukowsky > 5)) {
+    one('Half time step (cavity collapse sensitivity)', { dtMax: facts.dt / 2 });
+    if (net.settings.unsteadyFriction) one('Quasi-steady friction (cavity collapse sensitivity)', {}, quasi);
+    one('Free gas ÷10 (cavity collapse sensitivity)', {}, (n) => ({ ...n, settings: { ...n.settings, gasFraction: n.settings.gasFraction / 10 } }));
     // an air valve that slams shut: its spike too is damped by the unsteady friction term
-    variants.push({ label: 'Quasi-steady friction (air valve slam sensitivity)', opt: {}, net: (n) => ({ ...n, settings: { ...n.settings, unsteadyFriction: false } }) });
-  }
-  const steady = solveSteady(net);
-  const runs: UncertaintyRun[] = [{ label: 'Base case', ...(() => { const s = summary(base); return { maxHead: s.maxH, minPressure: s.minP }; })(), result: base }];
-  variants.forEach((v, k) => {
-    onProgress?.(k, variants.length);
-    const r = runSettled(withDuration(v.net ? v.net(net) : net, base.settle?.duration), { ...v.opt, steady, envelopeOnly: true }); // each at least as long as the base case
-    const s = summary(r);
-    runs.push({ label: v.label, maxHead: s.maxH, minPressure: s.minP, result: r });
-  });
-  onProgress?.(variants.length, variants.length);
+  } else if (net.settings.unsteadyFriction && facts.airSlam) one('Quasi-steady friction (air valve slam sensitivity)', {}, quasi);
+  return out;
+}
+
+const asRun = (v: Pick<UncertaintyVariant, 'label' | 'input' | 'side'>, r: Pick<TransientResult, 'envelopes'>): UncertaintyRun => { const s = summary(r); return { label: v.label, input: v.input, side: v.side, maxHead: s.maxH, maxPressure: s.maxP, maxAt: s.maxAt, minPressure: s.minP, minAt: s.minAt, result: { envelopes: r.envelopes } }; };
+/** One of the runs; it lasts at least as long as the run itself. */
+export function uncertaintyRun(net: Network, facts: UncertaintyFacts, v: UncertaintyVariant, steady?: ReturnType<typeof solveSteady>): UncertaintyRun {
+  const n = withDuration(v.net ? v.net(net) : net, facts.duration);
+  return asRun(v, runSettled(n, { ...facts.fine, ...v.opt, steady: steady && v.input !== 'Pipe friction' ? steady : solveSteady(n), envelopeOnly: true }));
+}
+
+/** The worst case of all runs at every point, and the range. */
+export function gatherUncertainty(base: Pick<TransientResult, 'envelopes'>, others: UncertaintyRun[]): Uncertainty {
+  const runs = [asRun({ label: 'Base case', input: 'Base case', side: 0 }, base), ...others];
   const envelopes = base.envelopes.map((e) => {
     const hMax = e.hMax.slice();
     const hMin = e.hMin.slice();
     const cavMax = e.cavMax.slice();
-    for (const run of runs.slice(1)) {
+    for (const run of others) {
       const o = run.result.envelopes.find((x) => x.id === e.id);
       if (!o) continue;
       for (let i = 0; i < e.s.length; i++) {
@@ -81,8 +105,28 @@ export function uncertainty(net: Network, base: TransientResult, onProgress?: (d
     }
     return { ...e, hMax, hMin, cavMax };
   });
-  const mh = runs.map((r) => r.maxHead), mp = runs.map((r) => r.minPressure);
-  return { runs, envelopes, spread: { maxHead: [Math.min(...mh), Math.max(...mh)], minPressure: [Math.min(...mp), Math.max(...mp)] } };
+  const range = (f: (r: UncertaintyRun) => number): [number, number] => { const v = runs.map(f); return [Math.min(...v), Math.max(...v)]; };
+  return { runs, envelopes, spread: { maxHead: range((r) => r.maxHead), maxPressure: range((r) => r.maxPressure), minPressure: range((r) => r.minPressure) } };
+}
+
+/** Re-run with the uncertain inputs varied and return the worst-case envelope. */
+export function uncertainty(net: Network, base: TransientResult, onProgress?: (done: number, total: number) => void, devices = false): Uncertainty {
+  const facts = uncertaintyFacts(net, base), variants = uncertaintyVariants(net, facts, devices), steady = solveSteady(net);
+  const others = variants.map((v, k) => { onProgress?.(k, variants.length); return uncertaintyRun(net, facts, v, steady); });
+  onProgress?.(variants.length, variants.length);
+  return gatherUncertainty(base, others);
+}
+
+/** What each input does to the highest and the lowest pressure, the strongest first; `steep` when a small change moves the answer a lot. */
+export interface Influence { input: string; high: [number, number]; low: [number, number]; swing: number; steep: boolean }
+export function influences(runs: Pick<UncertaintyRun, 'input' | 'maxPressure' | 'minPressure'>[]): Influence[] {
+  const b = runs[0]; if (!b) return [];
+  const names = [...new Set(runs.slice(1).map((r) => r.input))];
+  return names.map((input) => {
+    const own = [b, ...runs.filter((r) => r.input === input)], span = (f: (r: (typeof own)[number]) => number): [number, number] => [Math.min(...own.map(f)), Math.max(...own.map(f))];
+    const high = span((r) => r.maxPressure), low = span((r) => r.minPressure), swing = Math.max(high[1] - high[0], low[1] - low[0]);
+    return { input, high, low, swing, steep: input !== 'Method of calculation' && swing > Math.max(5, 0.1 * Math.abs(b.maxPressure)) };
+  }).sort((x, y) => y.swing - x.swing);
 }
 
 export interface VesselSizing {

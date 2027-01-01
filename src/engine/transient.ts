@@ -13,7 +13,7 @@
 //    tank with overflow; one-way (feed) tank; surge anticipation valve; pressure relief valve;
 //    pressure-dependent demands.
 import { runRigid } from './rigid';
-import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve } from './hydraulics';
+import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueAt, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve, type PumpTorque } from './hydraulics';
 import { solveSteady, type SteadyResult } from './steady';
 import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
 import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, reliefLift, savStep, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
@@ -335,7 +335,7 @@ interface CvState {
 }
 
 type Element =
-  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number; /** Flow to hold instead of the pressure, m³/s. */ flow?: number } }
+  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; /** The speed it runs at when nothing happens. */ from: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; tq: PumpTorque; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number; /** Flow to hold instead of the pressure, m³/s. */ flow?: number } }
   | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; need?: number; cv?: CvState; kq: number }
   | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; need?: undefined; inert: number; pipe: number };
 
@@ -700,8 +700,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   // ── elements (pumps, valves) and clusters ──────────────────────────────
   const elements: Element[] = [];
   /** Pump head per unit (m) and hydraulic torque per unit (N·m) for the element flow Q (all units) and speed ratio. */
-  const pHead = (e: Extract<Element, { kind: 'pump' }>, Q: number, alpha: number) => (e.fq ? e.fq.head(Q / e.m, alpha) : pumpHeadAt(e.curve, Q / e.m, alpha));
-  const pTorque = (e: Extract<Element, { kind: 'pump' }>, alpha: number, Q: number) => (e.fq ? e.fq.torque(Q / e.m, alpha) : e.ta * alpha * alpha + e.tb * alpha * Q + e.tc * Q * Math.abs(Q));
+  const pHead = (e: Extract<Element, { kind: 'pump' }>, Q: number, alpha: number) => (e.fq ? e.fq.head(Q / e.m, alpha, e.from) : pumpHeadAt(e.curve, Q / e.m, alpha, e.from));
+  const pTorque = (e: Extract<Element, { kind: 'pump' }>, alpha: number, Q: number) => (e.fq ? e.fq.torque(Q / e.m, alpha) : pumpTorqueAt(e.tq, Q / e.m, alpha));
   /** Net retarding torque on the rotor: pump torque less the motor torque while a motor start is under way. */
   let tNow = 0;
   const dTorque = (e: Extract<Element, { kind: 'pump' }>, alpha: number, Q: number) => pTorque(e, alpha, Q) - (e.motor?.on ? e.m * motorTorque(net.pumps[e.idx].motor!, e.motor.Tr, alpha, tNow - e.motor.t0) : e.law ? e.m * interpTable(e.law.table, tNow - e.law.t0) : 0);
@@ -712,7 +712,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const trip = pumpEv.has(p.id);
     const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, p.vsd ?? null, p.fourQuadrant ?? null, p.suter ?? null, p.noReverse ?? null, p.motor ?? null, steady.speeds?.get(p.id) ?? 1, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
     pumpGroups.set(key, [...(pumpGroups.get(key) ?? []), k]);
-    if (trip && !p.on) warnings.push(`Pump ${p.id} is set to trip but is not running.`);
+    if (trip && !p.on && pumpEv.get(p.id)!.pumpMode !== 'start') warnings.push(`Pump ${p.id} is set to trip but is not running.`);
   });
   for (const ks of pumpGroups.values()) {
     const p = net.pumps[ks[0]];
@@ -722,10 +722,10 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const tq = pumpTorqueQuadratic(p);
     const q = ks.reduce((sum, k) => sum + (steady.flows.get(net.pumps[k].id) ?? 0), 0);
     const e: Extract<Element, { kind: 'pump' }> = {
-      kind: 'pump', idx: ks[0], ids: ks.map((k) => net.pumps[k].id), m, curve: pumpCurve(p), i: nIdx.get(p.from)!, j: nIdx.get(p.to)!, Q: q, alpha: p.on ? s0 : 0, alphaSet: s0, tripped: false, on: p.on,
+      kind: 'pump', idx: ks[0], ids: ks.map((k) => net.pumps[k].id), m, curve: pumpCurve(p), i: nIdx.get(p.from)!, j: nIdx.get(p.to)!, Q: q, alpha: p.on ? s0 : 0, alphaSet: s0, from: s0, tripped: false, on: p.on,
       closed: !p.on || q <= 0, check: p.checkValve && shutsAtOnce(p.checkSpec), need: p.checkSpec?.openHead,
       cv: p.checkValve ? makeCv(p.checkSpec, area(p.checkSpec?.diameter ?? net.pipes.find((x) => x.from === p.to || x.to === p.to)?.diameter ?? 0.3)) : undefined, T: 0, I: p.inertia * (opt.inertiaFactor ?? 1), w: omegaRated(p),
-      a, b: b / m, c: c / (m * m), ta: tq.ta, tb: tq.tb / m, tc: tq.tc / (m * m),
+      a, b: b / m, c: c / (m * m), ta: tq.ta, tb: tq.tb / m, tc: tq.tc / (m * m), tq,
       ...(p.fourQuadrant ? { fq: fourQuadrant(p) } : {}),
       ...(p.motor ? { motor: { Tr: tq.ta + tq.tb * pumpRatedQ(p) + tq.tc * pumpRatedQ(p) ** 2, t0: 0, on: false, T0: 0 } } : {}),
       ...(p.vsd && p.vsd.active !== false && nIdx.has(p.vsd.node) ? { vsd: { node: nIdx.get(p.vsd.node)!, z: nodes[nIdx.get(p.vsd.node)!].elev, set: p.vsd.setFlow ? Math.max(pumpCurve(p).h(pumpRatedQ(p)), 1) : p.vsd.setPressure, ...(p.vsd.setFlow ? { flow: p.vsd.setFlow } : {}), kp: p.vsd.kp ?? 0.02, ti: Math.max(p.vsd.ti ?? 5, 1e-3), min: p.vsd.minSpeed ?? 0.3, max: p.vsd.maxSpeed ?? 1.05, rate: 1 / Math.max(p.vsd.rampTime ?? 10, 1e-3), I: 0, s0 } } : {}),
@@ -1133,7 +1133,10 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       if (e.kind !== 'pump') return 0;
       if (!e.tripped) return e.on ? e.alphaSet : 0;
       const k = dt / (2 * e.I * e.w);
-      if (e.fq || e.motor?.on || e.law) {
+      const A = k * e.ta, B = 1 + k * e.tb * Q, C = k * e.tc * Q * Math.abs(Q) - e.alpha + k * e.T;
+      let al = Math.abs(A) < 1e-14 ? -C / B : (-B + Math.sqrt(Math.max(B * B - 4 * A * C, 0))) / (2 * A);
+      if (!Number.isFinite(al) || al < 0) al = 0;
+      if (e.fq || e.motor?.on || e.law || Q / e.m > e.tq.QR * al) { // (the closed form holds up to the rated flow for the speed)
         // speed from the implicit torque balance α − α₀ + k (T(α) + T₀) = 0, by Newton with bisection safeguard
         const f = (a: number) => a - e.alpha + k * (dTorque(e, a, Q) + e.T);
         let lo = minAlpha(e), hi = Math.max(1.5, e.alpha + 0.5), a = e.alpha;
@@ -1148,9 +1151,6 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         }
         return a;
       }
-      const A = k * e.ta, B = 1 + k * e.tb * Q, C = k * e.tc * Q * Math.abs(Q) - e.alpha + k * e.T;
-      let al = Math.abs(A) < 1e-14 ? -C / B : (-B + Math.sqrt(Math.max(B * B - 4 * A * C, 0))) / (2 * A);
-      if (!Number.isFinite(al) || al < 0) al = 0;
       return al;
   };
 
@@ -1589,7 +1589,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         const target = Math.min(Math.max(v.s0 + v.kp * (err + v.I / v.ti), v.min), v.max);
         const step = Math.max(-v.rate * dt, Math.min(v.rate * dt, target - e.alphaSet));
         e.alphaSet += step;
-        e.alpha = e.alphaSet;
+        e.alpha = e.from = e.alphaSet;
         if (target === v.min || target === v.max) v.I -= err * dt; // anti-windup
       } else if (e.kind === 'pump' && ev && t >= ev.start && e.on) {
         if (ev.pumpMode === 'ramp') {

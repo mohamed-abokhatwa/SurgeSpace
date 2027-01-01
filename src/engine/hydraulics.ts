@@ -74,6 +74,8 @@ export interface PumpCurve {
   kind: 'power' | 'linear';
   /** End of the curve, m³/s, and the resistance of the impeller at rest, H = −locked·Q|Q|. */
   qHi?: number; locked?: number;
+  /** Rated flow and head, the flow up to which the curve is known, and what it says there above the published characteristic there (shares of the rated head). */
+  QR?: number; HR?: number; lift?: number; known?: number;
 }
 
 /**
@@ -123,16 +125,21 @@ export function pumpCurve(pump: Pump): PumpCurve {
   // through an impeller at rest the head lost at the rated flow is 0.556 of the rated head (published complete characteristic of a
   // radial pump), and it scales with the pump
   const qr = pumpRatedQ(pump);
-  return { h, dh, kind, qHi, locked: (REST_HEAD * Math.max(h(qr), 1e-3)) / Math.max(qr, 1e-9) ** 2 };
+  const HR = Math.max(h(qr), 1e-3), known = fromOnePoint(pts) ?? qHi;
+  return { h, dh, kind, qHi, known, QR: qr, HR, lift: h(known) / HR - radial(RADIAL_WH, known / qr, 1), locked: (REST_HEAD * Math.max(h(qr), 1e-3)) / Math.max(qr, 1e-9) ** 2 };
 }
 
-/** Homologous head at speed ratio α: H = α² h(Q/α). Beyond the end of its curve a slowing pump turns into a resistance, up to
- *  that of the impeller at rest; at rated speed the curve is the one of the steady state. */
-export function pumpHeadAt(c: PumpCurve, Q: number, alpha: number): number {
-  const k = c.locked ?? 50;
-  if (alpha < 1e-6) return -k * Q * Math.abs(Q);
-  const past = Q - alpha * (c.qHi ?? Infinity);
-  return alpha * alpha * c.h(Q / alpha) - (past > 0 && alpha < 1 ? k * (1 - alpha) * past * past : 0);
+/** Published head or torque of a radial pump, as a share of the rated one, for flow and speed as shares of the rated ones. */
+const radial = (tab: number[], v: number, a: number): number => { const x = ((Math.PI + Math.atan2(v, a)) / (2 * Math.PI)) * 88, k = Math.min(Math.floor(x), 87); return (a * a + v * v) * (tab[k] + (tab[k + 1] - tab[k]) * (x - k)); };
+
+/** Homologous head at speed ratio α: H = α² h(Q/α). Beyond the end of its curve a slowing pump follows the published
+ *  characteristic, joined to the end of its own curve, down to the resistance of the impeller at rest; at the speed it ran at
+ *  before (`from`) the curve is the one of the steady state, so the change is made over the first fifth of the run-down. */
+export function pumpHeadAt(c: PumpCurve, Q: number, alpha: number, from = 1): number {
+  if (alpha < 1e-6) return -(c.locked ?? 50) * Q * Math.abs(Q);
+  if (Q < 0 && c.locked) return alpha * alpha * c.h(0) + c.locked * Q * Q; // back through the impeller: its own head and its resistance stand against the water
+  const own = alpha * alpha * c.h(Q / alpha); if (!(Q > alpha * (c.known ?? Infinity)) || alpha >= from || !c.QR) return own;
+  const w = Math.min(1, (from - alpha) / (0.2 * from)); return (1 - w) * own + w * c.HR! * (radial(RADIAL_WH, Q / c.QR, alpha) + c.lift! * alpha * alpha);
 }
 
 /** Rated (best-efficiency) flow: the middle curve point, or the single design point. */
@@ -160,7 +167,14 @@ export const REST_TORQUE = 0.372, REST_HEAD = 0.556;
  * curve below it. Beyond it the water starts to drive the impeller: the torque falls, and turns round at about 2.8 times the rated
  * flow for the speed, so a pump that has lost its motor is kept turning by the water that still runs through it.
  */
-export function pumpTorqueQuadratic(pump: Pump): { ta: number; tb: number; tc: number } {
+/** The flow of the only point a curve was drawn from, when it is the usual one through a single duty point (4/3 of its head at no flow):
+ *  what such a curve says beyond that point is not known from the pump. */
+export function fromOnePoint(pts: [number, number][]): number | undefined {
+  if (pts.length === 1) return pts[0][0]; if (pts.length !== 3 || pts[0][0] !== 0) return undefined;
+  const [[, h0], [q, h], [q2, h2]] = pts; return Math.abs(h0 / h - 4 / 3) < 2e-3 && Math.abs(h2 / h - (4 - (q2 / q) ** 2) / 3) < 2e-3 ? q : undefined;
+}
+export interface PumpTorque { ta: number; tb: number; tc: number; /** Rated flow and torque of one pump. */ QR: number; TR: number }
+export function pumpTorqueQuadratic(pump: Pump): PumpTorque {
   const curve = pumpCurve(pump), qr = pumpRatedQ(pump), w = omegaRated(pump);
   const T = (q: number) => (RHO * G * q * Math.max(curve.h(q), 0)) / (pumpEff(pump, q) * w);
   const Tr = Math.max(T(qr), 1e-9), S = REST_TORQUE;
@@ -168,7 +182,13 @@ export function pumpTorqueQuadratic(pump: Pump): { ta: number; tb: number; tc: n
   let num = 0, den = 0;
   for (let i = 1; i <= 24; i++) { const x = (1.2 * i) / 24; num += (1 - x) * (T(x * qr) / Tr - (1 + S) * x + S * x * x); den += (1 - x) ** 2; }
   const P = Math.min(Math.max(num / den, 0.1), 1.4);
-  return { ta: Tr * P, tb: (Tr * (1 + S - P)) / qr, tc: (-Tr * S) / (qr * qr) };
+  return { ta: Tr * P, tb: (Tr * (1 + S - P)) / qr, tc: (-Tr * S) / (qr * qr), QR: qr, TR: Tr };
+}
+/** Torque of one pump at any flow and a speed that is not backwards: the relation above up to the rated flow for the speed, which knows the
+ *  pump's own power, and the published characteristic beyond it, where the water begins to drive the wheel. Both give the rated torque there. */
+export function pumpTorqueAt(t: PumpTorque, q: number, a: number): number {
+  if (!(q > t.QR * a) || a < 0) return t.ta * a * a + t.tb * a * q + t.tc * q * Math.abs(q);
+  return t.TR * radial(RADIAL_WB, q / t.QR, a);
 }
 
 /** Thorley's correlations for pump and motor inertia (P in kW at rated duty, N in rpm), kg·m². */
@@ -222,7 +242,7 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
  *  With Suter data: H = HR (α² + v²) WH(θ), T = TR (α² + v²) WB(θ), θ = atan2(α, v), v = Q/QR.
  *  Generic (no data): the pump's own curve in the normal zone, and the published complete characteristic of a radial pump in the
  *  others (RADIAL_WH, RADIAL_WB). Another wheel behaves differently there: use the manufacturer's Suter data for final design. */
-export interface FourQ { head: (q: number, alpha: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number; /** What the engineer has to know about the data. */ note?: string }
+export interface FourQ { head: (q: number, alpha: number, from?: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number; /** What the engineer has to know about the data. */ note?: string }
 
 /** Tables of four-quadrant data measure the angle in different ways, all with WH = 0.5 at the duty: θ = atan(α/v) here, atan(v/α)
  *  elsewhere, each with or without 180° added. Read the wrong way, a pump at its duty jumps to another head as soon as its speed
@@ -266,7 +286,7 @@ export function fourQuadrant(pump: Pump): FourQ {
   const zone = (arr: number[], own: number, q: number, a: number) => { const v = q / QR, r2 = a * a + v * v; if (r2 < 1e-12) return 0; const x = ((Math.PI + Math.atan2(v, a)) / (2 * Math.PI)) * 88, k = Math.min(Math.floor(x), 87); return (a * a * (a > 0 ? own : 1) + v * v) * (arr[k] + (arr[k + 1] - arr[k]) * (x - k)); };
   return {
     HR, QR, TR,
-    head: (q, a) => (q >= 0 && a >= 0 ? pumpHeadAt(curve, q, a) : HR * zone(RADIAL_WH, h0, q, a)),
-    torque: (q, a) => (q >= 0 && a >= 0 ? tq.ta * a * a + tq.tb * a * q + tq.tc * q * q : TR * zone(RADIAL_WB, t0, q, a)),
+    head: (q, a, from) => (q >= 0 && a >= 0 ? pumpHeadAt(curve, q, a, from) : HR * zone(RADIAL_WH, h0, q, a)),
+    torque: (q, a) => (q >= 0 && a >= 0 ? pumpTorqueAt(tq, q, a) : TR * zone(RADIAL_WB, t0, q, a)),
   };
 }
