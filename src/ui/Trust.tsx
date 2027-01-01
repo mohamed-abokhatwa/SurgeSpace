@@ -2,7 +2,7 @@
 // or outside what the program was tested with.
 import { useState } from 'react';
 import { tr } from '../app/i18n';
-import { against, readExtremes } from '../app/otherResults';
+import { against, readExtremes, sameResults, whyApart } from '../app/otherResults';
 import type { TransientResult } from '../engine/transient';
 import type { Network } from '../engine/types';
 import type { Trust, Verdict } from '../verify/trust';
@@ -38,6 +38,7 @@ export function TrustCard({ trust, busy, net, result, onReference, onReceipt }: 
         <tr><td>{tr('Largest difference anywhere')}</td><td /><td className="num" title={trust.second.where}>{P(trust.second.anywhere)}</td>{cmp && <td className="num" title={`${cmp.high.at} / ${cmp.low.at}`}>{P(Math.max(Math.abs(cmp.high.worst), Math.abs(cmp.low.worst)))}</td>}</tr>
       </tbody></table>}
       {cmp && <p className="small muted">{tr('Compared with')} <bdi dir="ltr">{net.reference!.file}</bdi>: {cmp.pipes} {tr('pipes')}{cmp.missing ? `, ${cmp.missing} ${tr('not in this model')}` : ''}. <button className="linkish small" onClick={() => onReference(undefined)}>{tr('Remove')}</button></p>}
+      {cmp && !sameResults(cmp) && whyApart(net, cmp).map((w) => <p className="small muted" key={w.text}>{tr(w.text)}.{w.detail && <> <bdi dir="ltr">{w.detail}</bdi></>}</p>)}
       {!!good.length && <><button className="ck-more" onClick={() => setAll((x) => !x)} aria-expanded={all}>{all ? '▾' : '▸'} {good.length} {tr(good.length === 1 ? 'check that holds' : 'checks that hold')}</button>{all && <ul className="trust-l">{good.map((l, k) => <li key={k} className="ok"><span>{tr(l.text)}</span>{l.detail && <bdi dir="ltr">{l.detail}</bdi>}</li>)}</ul>}</>}
       {!cmp && <p className="small muted">{tr('Do you have results of another program for this model?')} <button className="linkish small" onClick={pick}>{tr('Compare with its report file (.rpt)')}</button>{err && <span className="bad"> {err}</span>}</p>}
     </section>

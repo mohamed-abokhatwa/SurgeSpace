@@ -1,8 +1,9 @@
 // The second calculation. The surge run follows the waves along their characteristics; this one divides every pipe into short
 // volumes and keeps account of the water and the momentum in each, with what passes from one to the next (a finite-volume scheme
 // of the Godunov type). Nodes, pumps, valves and devices are written again here from their equations, and nothing is taken from
-// the engine but the physical constants and the steady state, which is checked before it is used. An error in one of the two
+// the engine but the physical constants, a table of published pump data and the steady state, which is checked before it is used. An error in one of the two
 // programs therefore shows as a difference between them.
+import { RADIAL_WB, RADIAL_WH } from '../engine/radial';
 import { G, HB, HV, NU, RHO, applyFluid, type Friction, type Network, type NetNode, type Pipe, type CheckValveSpec, type Pump, type TransientEvent, type Valve } from '../engine/types';
 import { groupsAsOne, partPumps } from '../engine/prepare';
 import { shutsAtOnce } from '../engine/devices';
@@ -98,8 +99,14 @@ function rotor(p: Pump): Rotor {
   };
   // back through the impeller: the head of the turning wheel and the loss of the wheel at rest both stand against the water
   const back = !p.checkValve, top = Math.max(full(0), 0);
+  // the published characteristic where water or wheel run backwards: from the angle of (speed, flow), read by parabolas through three neighbours
+  const round = (tab: number[], q: number, w: number) => { let deg = (Math.atan2(-q / qr, -w) * 180) / Math.PI; if (deg < 0) deg += 360; const at = (deg / 360) * (tab.length - 1), m = Math.max(1, Math.min(tab.length - 2, Math.round(at))), u = at - m; return tab[m] + (u * (tab[m + 1] - tab[m - 1])) / 2 + (u * u * (tab[m + 1] - 2 * tab[m] + tab[m - 1])) / 2; };
+  const wild = (q: number, w: number) => { const x = q / qr; return Math.max(rated, 1e-3) * round(RADIAL_WH, q, w) * (x * x + w * w * (w > 0 ? top / Math.max(rated, 1e-3) / RADIAL_WH[44] : 1)); };
   const flow = (dh: number, w: number) => {
-    if (back && w * w * top < dh) return -Math.sqrt((dh - w * w * top) / rest);
+    if (back && (w < 0 || w * w * top < dh)) { // more head, more water the wrong way
+      let a = -qr * 0.01, b = w < 0 ? qr * 0.01 : 0; while (wild(a, w) < dh && a > -1e3 * qr) a *= 1.6; while (w < 0 && wild(b, w) > dh && b < 1e3 * qr) b *= 1.6;
+      for (let k = 0; k < 60 && b - a > 1e-12 * end; k++) { const m = (a + b) / 2; if (wild(m, w) < dh) b = m; else a = m; } return (a + b) / 2;
+    }
     if (head(0, Math.max(w, 0)) <= dh && head(end * w * 0.2, w) <= dh) return 0;
     let lo = 0, hi = Math.max(end * w, qr * 0.01); while (head(hi, w) > dh && hi < 100 * end) hi *= 1.6;
     for (let k = 0; k < 60 && hi - lo > 1e-12 * end; k++) { const m = (lo + hi) / 2; if (head(m, w) > dh) lo = m; else hi = m; } return (lo + hi) / 2;
@@ -108,7 +115,7 @@ function rotor(p: Pump): Rotor {
   const Om = (2 * Math.PI * p.speed) / 60, Tr = (RHO * G * qr * Math.max(rated, 0)) / (Math.max(p.efficiency, 0.05) * Om);
   let a = 0, b = 0; for (let k = 1; k <= 24; k++) { const x = k / 20, eta = Math.max(0.05, p.efficiency * x * (2 - x)), t = (RHO * G * x * qr * Math.max(full(x * qr) , 0)) / (eta * Om * Math.max(Tr, 1e-9)); a += (1 - x) * (t - 1.372 * x + 0.372 * x * x); b += (1 - x) ** 2; }
   const T0 = Math.min(1.4, Math.max(0.1, a / b));
-  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; return Tr * (T0 * w * Math.abs(w) + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
+  return { head, flow, Jw: p.inertia * Om, torque: (q, w) => { const x = q / qr; if (back && (q < 0 || w < 0)) return Tr * round(RADIAL_WB, q, w) * (x * x + w * w * (w > 0 ? T0 / RADIAL_WB[44] : 1)); return Tr * (T0 * w * Math.abs(w) + (1.372 - T0) * w * x - 0.372 * x * Math.abs(x)); } };
 }
 
 /** Air through an orifice, kg/s, from absolute pressure a to b, Pa. */
@@ -258,7 +265,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     }
     if (n.sav) {
       const v = n.sav; let until = -1, ready = true, now = 0, open = 0; outs.push((H) => (v.cd ?? 0.6) * PI4 * v.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)));
-      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (open <= 1e-9 && now >= until && v.again !== 'never' && !(v.again === 'recovered' && p < v.lowSet)) ready = true; if (ready && now >= until && p < v.lowSet) { ready = false; until = v.closeOn === 'pressure' ? Infinity : now + v.openTime + v.holdTime; } if (until === Infinity && open >= 1 - 1e-9 && p >= v.lowSet) until = now; const rise = (v.highSet ?? 0) > 0 && p > v.highSet! ? dt : Math.min(dt, Math.max(0, until - now)); open = Math.min(1, open + rise / Math.max(v.openTime, 1e-6)); open = Math.max(0, open - (dt - rise) / Math.max(v.closeTime, 1e-6)); };
+      const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (open <= 1e-9 && now >= until && v.again !== 'never' && !(v.again === 'recovered' && p < v.lowSet)) ready = true; if (ready && now >= until && p < v.lowSet) { ready = false; until = v.closeOn === 'pressure' ? Infinity : now + v.openTime + v.holdTime; } if (until === Infinity && p >= v.lowSet) until = now; const rise = (v.highSet ?? 0) > 0 && p > v.highSet! ? dt : Math.min(dt, Math.max(0, until - now)); open = Math.min(1, open + rise / Math.max(v.openTime, 1e-6)); open = Math.max(0, open - (dt - rise) / Math.max(v.closeTime, 1e-6)); };
     }
     if (n.outlet) {
       const o = n.outlet; let now = 0, t0 = o.trigger === 'time' ? o.time ?? (o.closes ? Infinity : 0) : Infinity; const moved = () => { const x = now + dt - t0; return x < 0 ? 0 : (o.openTime ?? 0) > 0 ? Math.min(1, x / o.openTime!) : 1; }; share = () => (o.closes ? 1 - moved() : moved());

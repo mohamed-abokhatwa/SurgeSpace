@@ -19,6 +19,8 @@ const run = (n: Network) => runTransient(n, { steady: solveSteady(n), frames: 40
   t('reverse flow through a stopped impeller needs head (loss)', fq.head(-0.25, 0) > 0 && fq.head(0.25, 0) < 0);
   t('reverse flow turns a stopped impeller backwards', fq.torque(-0.25, 0) > 0);
   t('turbine zone: reverse rotation with reverse flow gives positive head', fq.head(-0.4, -0.5) > 0);
+  // left alone with the rated head against it a radial pump runs backwards a little faster than its rated speed, and passes about two thirds of its flow
+  let w = -0.5; for (let k = 0; k < 400; k++) { let lo = -2 * fq.QR, hi = 0; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (fq.head(m, w) > fq.HR) lo = m; else hi = m; } const T = fq.torque(lo, w) / fq.TR; if (k === 399) t('runaway under the rated head', w < -1.05 && w > -1.3 && lo / fq.QR < -0.55 && lo / fq.QR > -0.8 && Math.abs(T) < 0.01, `speed ${w.toFixed(2)}, flow ${(lo / fq.QR).toFixed(2)}`); w -= 0.05 * T; }
   // Suter data: a table equivalent to the generic model must give the same values
   const th = Array.from({ length: 73 }, (_, i) => i * 5);
   const wh = th.map((d) => { const r = (d * Math.PI) / 180; const a = Math.sin(r), v = Math.cos(r); return fq.head(v * fq.QR, a) / fq.HR; });

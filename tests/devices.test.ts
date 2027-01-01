@@ -324,6 +324,10 @@ function hill(av: NetNode['airValve'] | undefined, dur = 60, tHead = 60): Networ
   const cur = run(hill({ ...base, type: 'curve', inCurve: orificeCurve(m.cdAin, true, dps), outCurve: orificeCurve(m.cdAout, false, dps) }), 3000);
   t('air valve (curve) = orifice model with the same flow capacity', rel(cur.airValves.HP.maxAir, dbl.airValves.HP.maxAir) < 0.01 && Math.abs(cur.nodeMax.HP - dbl.nodeMax.HP) < 0.5 && Math.abs(cur.nodeMin.HP - dbl.nodeMin.HP) < 0.05,
     `air ${(cur.airValves.HP.maxAir * 1000).toFixed(2)} vs ${(dbl.airValves.HP.maxAir * 1000).toFixed(2)} L`);
+  // an outlet that closes slowly begins as the air begins to leave: in a long time it is still open when the air is out and water follows, in a short one it shuts on the air
+  const left = (r: typeof dbl) => r.airValves.HP.mass[r.airValves.HP.mass.length - 1], back = (closeTime?: number) => run(hill({ ...base, closeTime }, 60, 80), 3000), atOnce = back(), late = back(40), soon = back(0.3);
+  t('a slow outlet: still open when the air is out, water follows and the spike is smaller', left(late) === 0 && late.nodeMax.HP < atOnce.nodeMax.HP - 1, `${late.nodeMax.HP.toFixed(1)} m against ${atOnce.nodeMax.HP.toFixed(1)} m`);
+  t('a quick one shuts on the air and keeps it', left(soon) > 5 * left(atOnce), `${(1000 * left(soon)).toFixed(1)} g, ${(1000 * left(atOnce)).toFixed(1)} g`);
   // vacuum breaker: air only enters
   const vb = run(hill({ ...base, type: 'vacuumBreaker' }), 3000);
   const mass = vb.airValves.HP.mass;
@@ -392,6 +396,8 @@ function hill(av: NetNode['airValve'] | undefined, dur = 60, tHead = 60): Networ
 {
   const v = { diameter: 0.1, lowSet: 20, openTime: 1, holdTime: 0, closeTime: 4, closeOn: 'pressure' as const }, s = { open: 0, since: -1, armed: true, high: false, opened: 0 }, o: number[] = []; for (let k = 0; k < 200; k++) { savStep(v, s, k < 100 ? 10 : 30, k * 0.1, 0.1); o.push(s.open); }
   t('it stays open as long as the pressure is low, and closes in its time once it is back', o[50] === 1 && o[99] === 1 && o[120] < 1 && o[120] > 0.3 && o[145] === 0 && s.opened === 1, `${o[50]}, ${o[120].toFixed(2)}, ${o[145]}`);
+  const u = { open: 0, since: -1, armed: true, high: false, opened: 0 }, q: number[] = []; for (let k = 0; k < 100; k++) { savStep(v, u, k >= 5 && k < 6 ? 30 : 10, k * 0.1, 0.1); q.push(u.open); }
+  t('a pressure that comes back while it is still opening closes it, too', q[4] > 0.4 && q[4] < 0.6 && q[9] < q[5] && q[9] > 0, `${q[4].toFixed(2)}, ${q[9].toFixed(2)}`);
 }
 
 // ── determinism: the same model run twice gives identical results ──

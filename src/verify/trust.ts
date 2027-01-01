@@ -8,7 +8,7 @@ import { endAtHighPoint, highEndText, type HighEnd } from '../app/partFull';
 import { solveSteady } from '../engine/steady';
 import { runTooShort, type TransientResult } from '../engine/transient';
 import { fixedHead, HB, type Network } from '../engine/types';
-import { against } from '../app/otherResults';
+import { against, sameResults } from '../app/otherResults';
 import { openReceipt } from '../app/receipt';
 import { curveMassFlow, orificeMassFlow } from '../engine/devices';
 import { notCovered, secondRun } from './second';
@@ -59,7 +59,7 @@ export function dataChecks(whole: Network, r: Pick<TransientResult, 'envelopes'>
   if (beyond.length) out.push({ state: 'check', text: 'The curve of an air valve lets in more air than its opening can pass', detail: `${beyond.slice(0, 3).map((q) => `${q.id}: ${q.x.toFixed(1)} ×`).join(', ')}${beyond.length > 3 ? ` (${beyond.length})` : ''}` });
   { const h = highEnd(net); if (h) out.push({ state: 'check', text: 'The main runs part full beyond an air valve that stands open before the event', detail: highEndText(h) }); }
   if (net.reference && !a) out.push({ state: 'check', text: 'The results kept with the model name none of its pipes', detail: net.reference.file });
-  if (a) { const ok = Math.abs(a.highest[0] - a.highest[1]) < Math.max(2, 0.04 * Math.abs(a.highest[1])) && Math.abs(a.lowest[0] - a.lowest[1]) < 1.5 && a.high.mean < 2 && a.low.mean < 2; out.push({ state: ok ? 'ok' : 'check', text: ok ? 'The results of the other program kept with the model are the same' : 'The results of the other program kept with the model differ', detail: `${m1(a.highest[0])} / ${m1(a.highest[1])}, ${m1(a.lowest[0])} / ${m1(a.lowest[1])}` }); }
+  if (a) { const ok = sameResults(a); out.push({ state: ok ? 'ok' : 'check', text: ok ? 'The results of the other program kept with the model are the same' : 'The results of the other program kept with the model differ', detail: `${m1(a.highest[0])} / ${m1(a.highest[1])}, ${m1(a.lowest[0])} / ${m1(a.lowest[1])}` }); }
   return out;
 }
 export const verdictOf = (lines: TrustLine[]): Verdict => (lines.some((l) => l.state === 'check') ? 'check' : lines.some((l) => l.state === 'outside') ? 'outside' : 'verified');

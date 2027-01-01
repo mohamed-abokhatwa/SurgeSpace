@@ -9,7 +9,7 @@ import { confirmReceipt, giveClass, openReceipt, receiptFromNotes } from '../src
 import { classHead, classUnknown } from '../src/engine/results';
 import { standardScenarios } from '../src/app/autopilot/scenarios';
 import { classesFirst } from '../src/app/autopilot/protect';
-import { against, readExtremes } from '../src/app/otherResults';
+import { against, readExtremes, whyApart } from '../src/app/otherResults';
 import { healthCheck as health } from '../src/app/health';
 import { classesFirst, designProtection } from '../src/app/autopilot/protect';
 import { standardScenarios } from '../src/app/autopilot/scenarios';
@@ -58,6 +58,8 @@ const gapOf = (n: Network) => { const st = solveSteady(n), a = runTransient(n, {
 { const r = parseInp('[JUNCTIONS]\nJ1 10 0\n[RESERVOIRS]\nR1 50\n[PIPES]\nP1 R1 J1 100 200 130 0 Open\n[WIDGETS]\nx 1\n[OPTIONS]\nUnits LPS\n[END]\n'); t('sections of a file nobody reads are told', r.notes.some((x) => /WIDGETS \(1\)/.test(x))); }
 { const n = main(), r = runTransient(n), rows = r.envelopes.flatMap((e) => Array.from(e.s).map((s, i) => `${i ? ' ' : '+'}  ${e.id}:${i ? `${((100 * i) / (e.s.length - 1)).toFixed(2)}%` : 'AV-1T 0+500'}   ${s.toFixed(3)}   ${e.z[i].toFixed(3)}   ${e.hSteady[i].toFixed(3)}   ${(e.hMax[i] + 0.5).toFixed(3)}   ${e.hMin[i].toFixed(3)}     0.000 0     -10.0     21`)), o = readExtremes(`x\n *** Extreme Heads for Pipes ***\n\n   Point (m) (m) (m) (m) (m) (m3) (m)\n${rows.join('\n')}\n   *** Paths ***\n`, 'x.rpt'), a = against(o, r)!;
   t('pipes called by a number are found, too', Object.keys(readExtremes('*** Extreme Heads for Pipes ***\n  (m)\n+  46:20+450            0.000   682.610   739.638   739.638   703.350     0.000 0     -10.0    186\n   46:50.00%           25.000   682.629   739.631   739.631   703.343     0.000 0     -10.0    186\n   46:20+500           50.000   682.648   739.625   739.625   703.337     0.000 0     -10.0    186\n', 'y').pipes).join() === '46');
+  const odd = ['0.000', '93.6', '152.', '0.447E-02', '82.4'].map((v, i) => `   7:${i * 25}%   ${(i * 10).toFixed(3)}   10.000   50.000   ${60 + i}.000   40.000  ${v}     2     -10.0      1`).join('\n'); t('no row is lost where vapour formed, however its volume is written', readExtremes(`*** Extreme Heads for Pipes ***\n  (m)\n${odd}\n`, 'y').pipes['7'].map((x) => x[2]).join() === '60,61,62,63,64');
+  const short = structuredClone(n); short.pipes[0] = { ...short.pipes[0], length: 0.3 }; t('why two programs may differ is said: a pipe shorter than a time step, and water columns that part', whyApart(short, a).some((x) => x.detail?.includes('0.3 m')) && !whyApart(n, { ...a, lowest: [2, 2] }).length && whyApart(n, { ...a, lowest: [-10, -10] }).length === 1);
   t('the report of another program is read and compared', a.pipes === r.envelopes.length && Math.abs(a.high.mean - 0.5) < 0.02 && a.low.mean < 0.02 && a.steady.mean < 0.02, `${a.pipes} pipes, high ${a.high.mean.toFixed(3)}, low ${a.low.mean.toFixed(3)}`); }
 
 // ── pump control valve, submersible pump, wet well, outflow that changes ──

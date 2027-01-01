@@ -1,4 +1,5 @@
 // Shared hydraulic relations: friction, pump curves, valve losses.
+import { RADIAL_WB, RADIAL_WH } from './radial';
 import { G, NU, RHO, area, type Friction, type Pipe, type Pump, type Valve } from './types';
 
 
@@ -219,10 +220,8 @@ export function solveDense(Ain: number[][], bin: number[]): number[] {
 /** Four-quadrant pump model for one unit: head (m) and hydraulic torque (N·m) for any flow and speed ratio,
  *  including reverse flow (energy dissipation), reverse rotation (turbine) and the reverse pump zone.
  *  With Suter data: H = HR (α² + v²) WH(θ), T = TR (α² + v²) WB(θ), θ = atan2(α, v), v = Q/QR.
- *  Generic (no data): the pump curve itself in the normal zone; h = A α² + B α v − C v|v| outside it, joined to the curve, and
- *  β = P α|α| + R α v − S v|v| (normalised on the rated point). The centrifugal head A α² does not depend on the direction of
- *  rotation; reverse flow through a stopped impeller is a head loss and turns it backwards; disc friction always
- *  opposes the rotation. This is an approximation: use the manufacturer's Suter data for final design. */
+ *  Generic (no data): the pump's own curve in the normal zone, and the published complete characteristic of a radial pump in the
+ *  others (RADIAL_WH, RADIAL_WB). Another wheel behaves differently there: use the manufacturer's Suter data for final design. */
 export interface FourQ { head: (q: number, alpha: number) => number; torque: (q: number, alpha: number) => number; HR: number; QR: number; TR: number; /** What the engineer has to know about the data. */ note?: string }
 
 /** Tables of four-quadrant data measure the angle in different ways, all with WH = 0.5 at the duty: θ = atan(α/v) here, atan(v/α)
@@ -261,22 +260,13 @@ export function fourQuadrant(pump: Pump): FourQ {
         : way !== SUTER_WAYS[0] ? { note: `its four-quadrant data was read with ${way.name}, because only that gives the pump's own head curve back` } : {}),
     };
   }
-  // generic: least squares on the normal zone (α = 1, 0 ≤ v ≤ 1.3)
-  const fit = (f: (v: number) => number) => {
-    const rows: number[][] = [], rhs: number[] = [];
-    for (let i = 0; i <= 26; i++) { const v = (1.3 * i) / 26; rows.push([1, v, -v * v]); rhs.push(f(v)); }
-    const M = [0, 1, 2].map((r) => [0, 1, 2].map((c) => rows.reduce((s, x) => s + x[r] * x[c], 0)));
-    const b = [0, 1, 2].map((r) => rows.reduce((s, x, k) => s + x[r] * rhs[k], 0));
-    return solveDense(M, b);
-  };
-  // pumping forward the curve itself holds, so that a pump at its duty stays there; back through the wheel, or with the wheel turning
-  // backwards, its head and the loss of the wheel at rest stand against the water, joined to the curve at no flow and to a wheel at rest
-  const [, slope] = fit((v) => curve.h(v * QR) / HR), B = Math.min(slope, 0), A = Math.max(curve.h(0) / HR, 0), C = REST_HEAD;
-  const tq = pumpTorqueQuadratic(pump);
-  const [P, R, S] = fit((v) => (tq.ta + tq.tb * v * QR + tq.tc * (v * QR) ** 2) / TR);
-    return {
+  // generic: pumping forward the pump's own curve and torque hold, so that a pump at its duty stays there; with the water or the wheel
+  // running backwards the published characteristic holds, drawn to the pump's own head and torque at no flow
+  const tq = pumpTorqueQuadratic(pump), h0 = Math.max(curve.h(0) / HR, 0) / RADIAL_WH[44], t0 = tq.ta / TR / RADIAL_WB[44];
+  const zone = (arr: number[], own: number, q: number, a: number) => { const v = q / QR, r2 = a * a + v * v; if (r2 < 1e-12) return 0; const x = ((Math.PI + Math.atan2(v, a)) / (2 * Math.PI)) * 88, k = Math.min(Math.floor(x), 87); return (a * a * (a > 0 ? own : 1) + v * v) * (arr[k] + (arr[k + 1] - arr[k]) * (x - k)); };
+  return {
     HR, QR, TR,
-    head: (q, a) => { if (q >= 0 && a >= 0) return pumpHeadAt(curve, q, a); const v = q / QR; return HR * (A * a * a + (a > 0 ? B * a * v : 0) - C * v * Math.abs(v)); },
-    torque: (q, a) => { const v = q / QR; return TR * (P * a * Math.abs(a) + R * a * v - S * v * Math.abs(v)); },
+    head: (q, a) => (q >= 0 && a >= 0 ? pumpHeadAt(curve, q, a) : HR * zone(RADIAL_WH, h0, q, a)),
+    torque: (q, a) => (q >= 0 && a >= 0 ? tq.ta * a * a + tq.tb * a * q + tq.tc * q * q : TR * zone(RADIAL_WB, t0, q, a)),
   };
 }

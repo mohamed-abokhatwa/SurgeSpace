@@ -778,6 +778,8 @@ export const AR_PANELS: Record<string, string> = {
   'not in this model': 'غير موجودة في هذا النموذج',
   'Do you have results of another program for this model?': 'هل لديك نتائج برنامج آخر لهذا النموذج؟',
   'Compare with its report file (.rpt)': 'قارن بملف تقريره (‎.rpt)',
+  'Very short pipes: a program that works with a longer time step gives them another wave speed, and they then swallow the waves like a vessel. Look for a warning about adjusted wave speeds in its report': 'مواسير قصيرة جدًا: البرنامج الذي يعمل بخطوة زمنية أطول يعطيها سرعة موجة مختلفة، فتمتص الموجات كأنها خزان ضغط. ابحث في تقريره عن تحذير من تعديل سرعات الموجة',
+  'Water columns part here. The spikes when they meet again depend on the method and the time step: two sound programs can differ by tens of metres': 'تنفصل أعمدة المياه هنا. وتعتمد قمم الضغط عند التقائها على الطريقة والخطوة الزمنية: فقد يختلف برنامجان سليمان بعشرات الأمتار',
   'check that holds': 'فحص ناجح',
   'checks that hold': 'فحوص ناجحة',
   'Import receipt': 'إيصال الاستيراد',

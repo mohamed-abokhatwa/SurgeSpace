@@ -1,6 +1,7 @@
 // The highest and lowest heads another program found for the same model, read from the text report it keeps next to the model
 // (the table of extreme heads for pipes), and the comparison with a run of this one.
 import type { TransientResult } from '../engine/transient';
+import type { Network } from '../engine/types';
 
 /** Per pipe: [share of the length, steady, highest, lowest head, m]. */
 export interface OtherResults { file: string; pipes: Record<string, [number, number, number, number][]> }
@@ -9,9 +10,9 @@ export function readExtremes(text: string, file: string): OtherResults {
   const a = text.search(/Extreme Heads for Pipes/i); if (a < 0) throw new Error('This report has no table of extreme heads for pipes.');
   let b = text.indexOf('***', a + 40); if (b < 0) b = text.length;
   const part = text.slice(a, b), ft = /\(ft\)/i.test(part.slice(0, 600)) ? 0.3048 : 1, raw = new Map<string, number[][]>();
-  // the points of a pipe stand at equal distances, so their order gives their place: long point names run into the distance column
+  // the points of a pipe stand at equal distances, so their order gives their place: long point names run into the distance column, and no row may be lost: the volume stands there as 0.000, 93.6, 152. or 0.447E-02
   for (const l of part.split(/\r?\n/)) {
-    const m = l.match(/^\+?\s*([^:]+?):.*?(-?\d+\.\d+)\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+\d+\.\d+\s+\d+\s+-?\d+\.\d+/); if (!m) continue;
+    const m = l.match(/^\+?\s*([^:]+?):.*?(-?\d+\.\d+)\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+(-?\d+\.\d+)\*?\s+[\d.]+(?:E[-+]?\d+)?\s+\d+\s+-?\d+\.\d+/i); if (!m) continue;
     const id = m[1].trim(), [, h0, hi, lo] = m.slice(2, 6).map((x) => parseFloat(x) * ft); raw.set(id, [...(raw.get(id) ?? []), [h0, hi, lo]]);
   }
   if (!raw.size) throw new Error('The table of extreme heads could not be read.');
@@ -38,4 +39,13 @@ export function against(o: OtherResults, r: Pick<TransientResult, 'envelopes'>):
   }
   if (!n) return null; const f = (x: ReturnType<typeof G>): Gap => ({ mean: x.sum / n, worst: x.worst, at: x.at });
   return { pipes, missing, points: n, steady: f(g[0]), high: f(g[1]), low: f(g[2]), highest: hi, lowest: lo };
+}
+
+export const sameResults = (a: Against): boolean => Math.abs(a.highest[0] - a.highest[1]) < Math.max(2, 0.04 * Math.abs(a.highest[1])) && Math.abs(a.lowest[0] - a.lowest[1]) < 1.5 && a.high.mean < 2 && a.low.mean < 2;
+/** What usually sets two programs apart on a model like this one, when their results differ. */
+export function whyApart(net: Pick<Network, 'pipes'>, a: Against): { text: string; detail?: string }[] {
+  const out: { text: string; detail?: string }[] = [], short = net.pipes.filter((p) => !p.closed && p.length / Math.max(p.wavespeed, 1) < 0.004).sort((p, q) => p.length - q.length);
+  if (short.length) out.push({ text: 'Very short pipes: a program that works with a longer time step gives them another wave speed, and they then swallow the waves like a vessel. Look for a warning about adjusted wave speeds in its report', detail: `${short.slice(0, 3).map((p) => `${p.id} (${+p.length.toFixed(2)} m)`).join(', ')}${short.length > 3 ? ` (${short.length})` : ''}` });
+  if (Math.min(...a.lowest) < -9.3) out.push({ text: 'Water columns part here. The spikes when they meet again depend on the method and the time step: two sound programs can differ by tens of metres' });
+  return out;
 }

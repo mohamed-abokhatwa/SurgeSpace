@@ -120,7 +120,7 @@ export interface AirValve {
   switchVolume?: number;
   /** Air already in the pipe at the valve before the event, m³ (at the pressure there). */
   initialAir?: number;
-  /** The outlet closes slowly once the air is out, s: some water follows it and softens the slam. */
+  /** The outlet closes slowly from the moment air begins to leave, s: what is still open when the air is out lets water follow, which softens the slam. */
   closeTime?: number;
   /** Manufacturer curves: [pressure difference kPa, free air flow Nm³/h], inflow and outflow. */
   inCurve?: [number, number][];
@@ -211,7 +211,7 @@ export interface SurgeAnticipationValve {
   openTime: number;
   /** Time held fully open, s. */
   holdTime: number;
-  /** What makes it close: the end of `holdTime` (default), or the pressure back above the low set point once it is fully open. */
+  /** What makes it close: the end of `holdTime` (default), or the pressure back above the low set point, also while it is still opening. */
   closeOn?: 'time' | 'pressure';
   /** Closing time, s. */
   closeTime: number;

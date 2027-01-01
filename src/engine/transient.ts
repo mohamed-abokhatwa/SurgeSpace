@@ -589,13 +589,13 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   // surge anticipation valves
   const savs = nodes.map((n, i) => (n.sav && n.kind !== 'reservoir' ? { node: i, cfg: n.sav, A: area(n.sav.diameter), cd: n.sav.cd ?? 0.6, since: -1, armed: true, high: false, open: 0, openUsed: 0, opened: 0, maxQ: 0, Q: 0 } : null));
   const reliefs = nodes.map((n, i) => (n.relief && n.kind !== 'reservoir' ? { node: i, cfg: n.relief, lift: 0, Q: 0, maxQ: 0, vol: 0 } : null));
-  const airv: ({ m: number; V: number; model: ReturnType<typeof airValveModel>; maxAir: number; hist: number[]; z: number; gate: null | (() => boolean); isOpen: boolean; closeT: number; leak: number; /** Vapour beside the air, Pa: at an outlet that has shut on its air the pocket goes on growing at the vapour limit. */ pv?: number } | null)[] = nodes.map((n) => (n.airValve && !n.airValve.treatAsJunction && n.kind !== 'reservoir' ? { m: 0, V: 0, model: airValveModel(n.airValve), maxAir: 0, hist: [0, 0, 0, 0], z: n.elev, gate: null as null | (() => boolean), isOpen: false, closeT: n.airValve.closeTime ?? 0, leak: 0 } : null));
+  const airv: ({ m: number; V: number; model: ReturnType<typeof airValveModel>; maxAir: number; hist: number[]; z: number; gate: null | (() => boolean); isOpen: boolean; closeT: number; /** A slow outlet: how far it is still open. */ gap: number; leak: number; /** Vapour beside the air, Pa: at an outlet that has shut on its air the pocket goes on growing at the vapour limit. */ pv?: number } | null)[] = nodes.map((n) => (n.airValve && !n.airValve.treatAsJunction && n.kind !== 'reservoir' ? { m: 0, V: 0, model: airValveModel(n.airValve), maxAir: 0, hist: [0, 0, 0, 0], z: n.elev, gate: null as null | (() => boolean), isOpen: false, closeT: n.airValve.closeTime ?? 0, gap: 1, leak: 0 } : null));
   // a valve that is set inside normal running discharges all the time
   for (const s of savs) if (s) { const p = Hprev[s.node] - nodes[s.node].elev; if (p < s.cfg.lowSet || ((s.cfg.highSet ?? 0) > 0 && p > s.cfg.highSet!)) warnings.push(`Anticipator valve ${nodes[s.node].id} opens in normal running: the pressure there is ${p.toFixed(1)} m before the event, ${p < s.cfg.lowSet ? `below its low set point (${s.cfg.lowSet.toFixed(1)} m)` : `above its high set point (${s.cfg.highSet!.toFixed(1)} m)`}.`); }
   for (const r of reliefs) if (r) { const p = Hprev[r.node] - nodes[r.node].elev; if (p > r.cfg.setHead) warnings.push(`Relief valve ${nodes[r.node].id} opens in normal running: the pressure there is ${p.toFixed(1)} m before the event, above its set pressure (${r.cfg.setHead.toFixed(1)} m).`); }
   airv.forEach((a, i) => { const v0 = nodes[i].airValve?.initialAir; if (a && v0 && v0 > 0) { const p = RHO * G * Math.max(Hprev[i] - a.z + HB, 0.1); a.m = (p * v0) / (RAIR * TAIR); a.V = a.maxAir = v0; a.hist.fill(v0); } });
   // an empty dipping-tube tank lets air into the pipe, and out again when the water returns
-  vessels.forEach((v, i) => { if (v?.vent && !airv[i]) airv[i] = { m: 0, V: 0, model: v.vent.model, maxAir: 0, hist: [0, 0, 0, 0], z: v.bottom, gate: () => v.Vg >= v.VgMax - 1e-3 * v.cfg.volume, isOpen: false, closeT: 0, leak: 0 }; });
+  vessels.forEach((v, i) => { if (v?.vent && !airv[i]) airv[i] = { m: 0, V: 0, model: v.vent.model, maxAir: 0, hist: [0, 0, 0, 0], z: v.bottom, gate: () => v.Vg >= v.VgMax - 1e-3 * v.cfg.volume, isOpen: false, closeT: 0, gap: 1, leak: 0 }; });
   // discharges to atmosphere / rupture disks (closed in the steady state)
   const outlets = nodes.map((n, i) => {
     if (!n.outlet || n.kind === 'reservoir') return null;
@@ -606,7 +606,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   // an outlet that is open to the air lets it in when the pressure falls below it (a node with an air valve has its own way in)
   const outletAir = (ou: NonNullable<(typeof outlets)[number]>) => {
     const i = ou.node, a = airv[i]; if (nodes[i].airValve && !nodes[i].airValve!.treatAsJunction) return;
-    if (ou.open > 0 && !a) { const cda = ou.cd * ou.A, pv = RHO * G * HV, m = nodeV[i] > 1e-5 ? (Math.max(RHO * G * (Hprev[i] - nodes[i].elev + HB) - pv, 1) * nodeV[i]) / (RAIR * TAIR) : 0; airv[i] = { m, V: m > 0 ? nodeV[i] : 0, model: airValveModel({ inDiameter: 0, outDiameter: 0, type: 'double' }), maxAir: ou.maxAir, hist: [0, 0, 0, 0], z: nodes[i].elev, gate: null, isOpen: true, closeT: 0, leak: 0, pv }; ou.cda = cda; }
+    if (ou.open > 0 && !a) { const cda = ou.cd * ou.A, pv = RHO * G * HV, m = nodeV[i] > 1e-5 ? (Math.max(RHO * G * (Hprev[i] - nodes[i].elev + HB) - pv, 1) * nodeV[i]) / (RAIR * TAIR) : 0; airv[i] = { m, V: m > 0 ? nodeV[i] : 0, model: airValveModel({ inDiameter: 0, outDiameter: 0, type: 'double' }), maxAir: ou.maxAir, hist: [0, 0, 0, 0], z: nodes[i].elev, gate: null, isOpen: true, closeT: 0, gap: 1, leak: 0, pv }; ou.cda = cda; }
     else if (a && ou.open <= 0 && a.m <= 0) { ou.maxAir = a.maxAir; airv[i] = null; nodeV[i] = nodeC3[i] / Math.max(Hprev[i] - nodes[i].elev + (opt.noCavitation ? HB + 1e5 : HB) - HV, 1e-9); return; }
     const b = airv[i]; if (b) { b.model.cdAin = b.model.cdAout = ou.cda * ou.open; b.model.cdAsmall = 0; }
   };
@@ -1069,7 +1069,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     if (av.gate && av.m <= 0 && !av.isOpen) return { m: 0, V: 0 };
     void n;
     const p = Math.max(RHO * G * (H - av.z + HB), 500);
-    const m = Math.max(av.m + dt * airValveMassRate(av.model, p, av.m), 0);
+    const rate = airValveMassRate(av.model, p, av.m), m = Math.max(av.m + dt * (rate < 0 ? av.gap * rate : rate), 0);
     const V = m > 0 ? (m * RAIR * TAIR) / Math.max(p - (av.pv ?? 0), 1e-9) : 0;
     return { m, V };
   }
@@ -1819,8 +1819,9 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       if (av) {
         const s2 = airState(av, H, nodes[i]);
         const hadAir = av.m > 0;
-        if (av.leak > 0) { left += av.leak * av.model.cdAout * Math.sqrt(2 * G * Math.max(H - nodes[i].elev, 0)) * dt; av.leak = s2.m > 0 ? 0 : Math.max(0, av.leak - dt / av.closeT); }
-        else if (av.closeT > 0 && hadAir && s2.m <= 0) av.leak = 1;
+        if (av.leak > 0) { left += av.leak * av.model.cdAout * Math.sqrt(2 * G * Math.max(H - nodes[i].elev, 0)) * dt; }
+        // a slow outlet begins to close when air begins to leave, and opens fully again when air comes in; what is still open when the air is out lets water through
+        if (av.closeT > 0) { if (s2.m > av.m) av.gap = 1; else if (hadAir || av.leak > 0) av.gap = Math.max(0, av.gap - dt / av.closeT); av.leak = s2.m <= 0 && (hadAir || av.leak > 0) ? av.gap : 0; }
         av.m = s2.m;
         av.V = s2.V;
         av.maxAir = Math.max(av.maxAir, av.V);
