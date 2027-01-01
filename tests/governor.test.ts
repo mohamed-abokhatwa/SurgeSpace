@@ -31,5 +31,8 @@ t('characteristic with governor: gates close and the overspeed stays bounded', f
 // the rigid-column engine follows the same runner speed (slow mass oscillation; no pressure waves)
 const rg = run({ ...withChar('francisLow', true), settings: { ...base.settings, engine: 'rigid' } });
 t('rigid-column engine: runner speed in the loop, close to the wave engine', !!rg.r.valves[tv.id].speed && Math.abs(rg.ts.maxSpeed - fg.ts.maxSpeed) < 0.05, `${(rg.ts.maxSpeed * 100).toFixed(1)} % vs ${(fg.ts.maxSpeed * 100).toFixed(1)} %`);
+// the load is lost and the gates stay open: the unit runs up to its runaway speed and stays there, with a steady flow (it once ran away from its own answer there)
+const open = (engine?: 'rigid') => { const n = withChar('francisLow'), z = { ...n, event: { ...ev, turbineOp: 'rejection' as const, kind: 'valveClose' as const, curve: [[0, 1], [900, 1]] as [number, number][] }, extraEvents: [], settings: { ...n.settings, duration: 400, ...(engine ? { engine } : {}) } }; return run(z); };
+for (const e of [undefined, 'rigid'] as const) { const w = open(e), q = Array.from(w.r.valves[tv.id].flow), h = Array.from(w.r.nodeHead[tv.from]), end = q.slice(-60); t(`runaway with open gates is steady${e ? ' (rigid columns)' : ''}`, w.ts.maxSpeed > 1.4 && end[59] > 0.65 * q[0] && Math.max(...end) - Math.min(...end) < 0.01 * q[0] && Math.max(...h) < 1.25 * h[0], `speed ${(w.ts.maxSpeed * 100).toFixed(0)} %, flow ${q[0].toFixed(2)} → ${end[59].toFixed(2)} m³/s, highest head ${Math.max(...h).toFixed(0)} m from ${h[0].toFixed(0)} m`); }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

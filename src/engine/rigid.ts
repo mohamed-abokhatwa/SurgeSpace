@@ -205,7 +205,11 @@ export function runRigid(netIn: Network, opt: RunOptions = {}): TransientResult 
           gateOpen[k] = valveArea(v, u.stroke);
         }
       }
-      valveOpen[k] = Math.max(0, (gateOpen[k] * fac.flow) / u.f0);
+      // (the head that goes with the flow at the new opening, not the head of the step before: a runner that chokes as it speeds up would run away from it)
+      const at = (h: number) => Math.max(0, (gateOpen[k] * turbineFactors(tb.characteristic!, u.w / u.w0 / Math.sqrt(h / tb.ratedHead)).flow) / u.f0), loss = dH * valveOpen[k] ** 2;
+      if (!tb.characteristic || !(loss > 0) || !(l.Q > 0) || !(gateOpen[k] > 0)) { valveOpen[k] = Math.max(0, (gateOpen[k] * fac.flow) / u.f0); return; }
+      let lo = Math.log(1e-3), hi = Math.log(1e6); for (let i = 0; i < 60; i++) { const y = (lo + hi) / 2, h = Math.exp(y); if (h * at(h) ** 2 > loss) hi = y; else lo = y; }
+      valveOpen[k] = at(Math.exp((lo + hi) / 2));
     });
     nodes.forEach((_, i) => { if (isRes[i]) H[i] = resHead(i, t); });
     const tp = tripped();

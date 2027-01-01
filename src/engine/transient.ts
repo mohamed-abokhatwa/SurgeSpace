@@ -712,7 +712,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     const trip = pumpEv.has(p.id);
     const key = JSON.stringify([p.from, p.to, p.curve, p.efficiency, p.speed, p.inertia, p.checkValve, p.checkValve ? p.checkSpec ?? null : null, p.on, p.vsd ?? null, p.fourQuadrant ?? null, p.suter ?? null, p.noReverse ?? null, p.motor ?? null, steady.speeds?.get(p.id) ?? 1, trip, evs.filter((x) => x.kind === 'pumpTrip' && x.targets.includes(p.id)).map((x) => evs.indexOf(x))]);
     pumpGroups.set(key, [...(pumpGroups.get(key) ?? []), k]);
-    if (trip && !p.on && pumpEv.get(p.id)!.pumpMode !== 'start') warnings.push(`Pump ${p.id} is set to trip but is not running.`);
+    if (trip && !p.on && !['start', 'torque'].includes(pumpEv.get(p.id)!.pumpMode ?? '')) warnings.push(`Pump ${p.id} is set to trip but is not running.`);
   });
   for (const ks of pumpGroups.values()) {
     const p = net.pumps[ks[0]];
@@ -937,7 +937,13 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       u.stroke += Math.max(-u.gov.rate * dt, Math.min(u.gov.rate * dt, target - u.stroke));
       gate = valveArea(net.valves[e.idx], u.stroke);
     } else gate = isValveTarget(e) ? valveOpening(e, t) : e.base;
-    return Math.max(0, (gate * fac.flow) / u.f0);
+    // the flow of the runner depends on its head through the unit speed, and its head on its flow through the two pipes. Taken
+    // from the head of the step before, a runner that chokes as it speeds up runs away from its own answer near runaway: the
+    // head and the flow are found together, with the waves that are on their way to it
+    const z = (k: number) => (nodes[k].kind === 'reservoir' || !(Sb[k] > 0) ? 0 : 1 / Sb[k]), Z = z(e.i) + z(e.j), head = dH + Z * e.Q, at = (h: number) => Math.max(0, (gate * turbineFactors(tb.characteristic!, u.w / u.w0 / Math.sqrt(h / u.Hr)).flow) / u.f0);
+    if (!(Z > 0) || !(gate > 0) || e.Q < 0 || !(head > 1e-3)) return Math.max(0, (gate * fac.flow) / u.f0);
+    let lo = 0, hi = head; for (let k = 0; k < 50 && hi - lo > 1e-9 * head; k++) { const h = (lo + hi) / 2; if (h + Z * at(Math.max(h, 1e-3)) * Math.sqrt(h / e.kq) > head) hi = h; else lo = h; }
+    return at(Math.max((lo + hi) / 2, 1e-3));
   };
   /** Active control valve: the opening moves toward the one that meets the set point, with its response time
    *  and stroke-speed limit. The target is the opening that would meet the set point at the present flow (feed-
@@ -1591,7 +1597,8 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         e.alphaSet += step;
         e.alpha = e.from = e.alphaSet;
         if (target === v.min || target === v.max) v.I -= err * dt; // anti-windup
-      } else if (e.kind === 'pump' && ev && t >= ev.start && e.on) {
+      } else if (e.kind === 'pump' && ev && t >= ev.start && (e.on || (ev.pumpMode === 'torque' && ev.torque?.length))) {
+        if (!e.on) { e.on = true; if (!e.check && !e.cv) e.closed = false; } // a drive that gives its torque to a pump at rest
         if (ev.pumpMode === 'ramp') {
           // controlled stop: speed forced linearly to zero over the ramp time
           const T = Math.max((ev.duration ?? 0) * (opt.strokeFactor ?? 1), 1e-9);
