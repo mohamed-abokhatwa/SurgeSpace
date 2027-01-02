@@ -33,7 +33,7 @@ export function notCovered(net: Network): string[] {
   const real = (s?: CheckValveSpec) => !!s && !shutsAtOnce(s);
   for (const n of net.nodes) {
     if (n.airValve?.closeTime && !n.airValve.treatAsJunction) out.add('an air valve that closes slowly');
-    if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir');
+    if (n.relief?.cycle) out.add('a relief valve that opens and shuts by the clock'); if (n.tank?.differential) out.add('a differential surge tank'); if (n.tank?.weir) out.add('an overflow weir');
   }
   for (const p of net.pipes) { if (p.viscoelastic?.J.length) out.add('a viscoelastic pipe wall'); }
   for (const p of net.pumps) {
@@ -48,6 +48,7 @@ export function notCovered(net: Network): string[] {
 
 // ── the small relations, written again ─────────────────────────────────
 const line = (tab: [number, number][], x: number) => { let i = 1; if (x <= tab[0][0]) return tab[0][1]; while (i < tab.length && tab[i][0] < x) i++; if (i >= tab.length) return tab[tab.length - 1][1]; const [a, b] = tab[i - 1], [c, d] = tab[i]; return c > a ? b + ((d - b) * (x - a)) / (c - a) : d; };
+const part_ = (c: [number, number][] | undefined, x: number) => (c && c.length > 1 ? Math.min(1, Math.max(0, line(byX(c), x))) : x);
 const byX = (t: [number, number][]) => [...t].sort((p, q) => p[0] - q[0]) as [number, number][];
 
 /** Darcy factor: laminar, Colebrook–White, and a straight join between them; or the factor that gives the Hazen–Williams or Manning loss. */
@@ -258,17 +259,17 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     let share: (() => number) | null = null, airAt = (_h: number) => 1; // an outlet: how far it is open, and the part of a step left for water once the air in front of it is out
     // what leaves the system here
     const outs: ((H: number) => number)[] = [], D = Math.max(want[i] - (st.emitterFlow?.get(n.id) ?? 0), want[i] < 0 ? want[i] : 0), p0 = H0[i] - n.elev;
-    if (D) { if (set.pressureDependentDemand && D > 0 && p0 > 0.5) outs.push((H) => D * Math.sqrt(Math.max(H - n.elev, 0) / p0)); else outs.push(() => D); }
+    if (D) { if (set.pressureDependentDemand && !n.flowSchedule && D > 0 && p0 > 0.5) outs.push((H) => D * Math.sqrt(Math.max(H - n.elev, 0) / p0)); else outs.push(() => D); }
     if (n.flowSchedule) { const f = { ...n, headSchedule: n.flowSchedule } as NetNode; let now = 0; outs.push(() => sched(f, now + dt)); const prev = s.after; s.after = (H) => { prev?.(H); now += dt; }; }
     if ((n.emitter ?? 0) > 0) { const g = Math.max(set.emitterExp ?? 0.5, 0.05); outs.push((H) => n.emitter! * Math.max(H - n.elev, 0) ** g); }
     if (n.relief) { // a disc that wants to stand where the pressure puts it, and gets there as fast as its strokes allow
       const r = n.relief, full = (r.accumulation ?? 0) > 0 ? r.accumulation! : Math.max(0.1 * r.setHead, 0.5), up = r.openTime ? dt / r.openTime : 1, down = r.closeTime ? dt / r.closeTime : 1; let x = 0;
       const next = (p: number) => { let w = r.diameter ? Math.min(1, Math.max(0, (p - r.setHead) / full)) : p > r.setHead ? 1 : 0; const c = r.closeHead; if (r.diameter && c !== undefined && c < r.setHead) { const b = Math.min(0.5, 0.1 * full); if (p > c - b) w = Math.max(w, x * Math.min(1, (p - c + b) / b)); } return w > x ? Math.min(w, x + up) : Math.max(w, x - down); };
-      outs.push((H) => { const p = H - n.elev, y = next(p); return r.diameter ? (r.cd ?? 0.7) * PI4 * r.diameter ** 2 * y * Math.sqrt(2 * G * Math.max(0, p - (r.backHead ?? 0))) : y * r.capacity * Math.sqrt(Math.max(0, p - r.setHead) / 10); });
+      outs.push((H) => { const p = H - n.elev, y = next(p); return r.diameter ? (r.cd ?? 0.7) * PI4 * r.diameter ** 2 * part_(r.lawCurve, y) * Math.sqrt(2 * G * Math.max(0, p - (r.backHead ?? 0))) : y * r.capacity * Math.sqrt(Math.max(0, p - r.setHead) / 10); });
       const prev = s.after; s.after = (H) => { prev?.(H); x = next(H - n.elev); };
     }
     if (n.sav) {
-      const v = n.sav; let until = -1, ready = true, now = 0, open = 0; outs.push((H) => (v.cd ?? 0.6) * PI4 * v.diameter ** 2 * open * Math.sqrt(2 * G * Math.max(H - n.elev, 0)));
+      const v = n.sav; let until = -1, ready = true, now = 0, open = 0; outs.push((H) => (v.cd ?? 0.6) * PI4 * v.diameter ** 2 * part_(v.lawCurve, open) * Math.sqrt(2 * G * Math.max(H - n.elev, 0)));
       const prev = s.after; s.after = (H) => { prev?.(H); now += dt; const p = H - n.elev; if (open <= 1e-9 && now >= until && v.again !== 'never' && !(v.again === 'recovered' && p < v.lowSet)) ready = true; if (ready && now >= until && p < v.lowSet) { ready = false; until = v.closeOn === 'pressure' ? Infinity : now + v.openTime + v.holdTime; } if (until === Infinity && p >= v.lowSet) until = now; const rise = (v.highSet ?? 0) > 0 && p > v.highSet! ? dt : Math.min(dt, Math.max(0, until - now)); open = Math.min(1, open + rise / Math.max(v.openTime, 1e-6)); open = Math.max(0, open - (dt - rise) / Math.max(v.closeTime, 1e-6)); };
     }
     if (n.outlet) {
@@ -278,7 +279,7 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     }
     // the ends of the pipes: what passes follows from the volume next to the node and the head here
     if (ends[i].length) { const E = ends[i]; outs.push((H) => { let x = 0; for (const { w, first } of E) x += share_(w, first, H); return x; }); }
-    if (ends[i].length && outs.length === (D && !(set.pressureDependentDemand && D > 0 && p0 > 0.5) ? 2 : 1) && !n.outlet && !(n.airValve && !n.airValve.treatAsJunction)) s.simple = { e, C, D };
+    if (ends[i].length && outs.length === (D && !(set.pressureDependentDemand && !n.flowSchedule && D > 0 && p0 > 0.5) ? 2 : 1) && !n.outlet && !(n.airValve && !n.airValve.treatAsJunction)) s.simple = { e, C, D };
     if (outs.length) s.out = outs.length === 1 ? outs[0] : (H) => outs.reduce((x, f) => x + f(H), 0);
     // air valve: the air inside lies on top of the water of the node, S = C (H − limit) − volume of the air
     const own = n.airValve && !n.airValve.treatAsJunction ? n.airValve : null, av = own ?? (n.outlet ? { inDiameter: n.outlet.diameter, outDiameter: n.outlet.diameter, cdIn: n.outlet.cd ?? 0.6, cdOut: n.outlet.cd ?? 0.6, type: 'double' as const, initialAir: n.outlet.closes ? n.outlet.initialAir : undefined } as NonNullable<NetNode['airValve']> : null);

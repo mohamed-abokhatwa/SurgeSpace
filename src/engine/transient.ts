@@ -16,7 +16,7 @@ import { runRigid } from './rigid';
 import { fourQuadrant, frictionF, omegaRated, pipeR, pumpCurve, pumpHeadAt, pumpQuadratic, pumpRatedQ, pumpTorqueAt, pumpTorqueQuadratic, solveDense, type FourQ, type PumpCurve, type PumpTorque } from './hydraulics';
 import { solveSteady, type SteadyResult } from './steady';
 import { G, HB, HV, NU, RHO, allEvents, applyFluid, area, fixedHead, type CheckValveSpec, type Network, type NetNode, type TransientEvent, type Pipe } from './types';
-import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, reliefLift, savStep, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
+import { RAIR, TAIR, airValveMassRate, airValveModel, controlArea, dynamicReverseVelocity, shutsAtOnce, interpTable, motorTorque, outletFlow, outletShare, turbineFactors, prechargeGas, dipChamber, dippingTubeGas, reliefFlow, reliefLift, savOpening, savStep, shareOf, solveDecreasing, valveArea, vesselGeometry, waterDepthOf, waterVolumeAt } from './devices';
 import { groupsAsOne, prepareNetwork } from './prepare';
 import { floatStroke, settleTank, tankNet, tankState } from './tanks';
 import { startNet } from './typed';
@@ -521,7 +521,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     // the demand delivered in the steady state (less than the set demand where pressure-driven demand cuts it)
     const d = n.kind === 'reservoir' ? 0 : steady.outflow?.has(n.id) ? Math.max(steady.outflow.get(n.id)! - (steady.emitterFlow?.get(n.id) ?? 0), 0) : n.demand ?? 0;
     const p0 = Hprev[i] - n.elev;
-    if (st.pressureDependentDemand && d > 0 && p0 > 0.5) demK[i] = d / Math.sqrt(p0);
+    if (st.pressureDependentDemand && !n.flowSchedule && d > 0 && p0 > 0.5) demK[i] = d / Math.sqrt(p0);
     else demConst[i] = d;
   });
   const demBase = demConst.slice();
@@ -588,7 +588,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   });
   // surge anticipation valves
   const savs = nodes.map((n, i) => (n.sav && n.kind !== 'reservoir' ? { node: i, cfg: n.sav, A: area(n.sav.diameter), cd: n.sav.cd ?? 0.6, since: -1, armed: true, high: false, open: 0, openUsed: 0, opened: 0, maxQ: 0, Q: 0 } : null));
-  const reliefs = nodes.map((n, i) => (n.relief && n.kind !== 'reservoir' ? { node: i, cfg: n.relief, lift: 0, Q: 0, maxQ: 0, vol: 0 } : null));
+  const reliefs = nodes.map((n, i) => (n.relief && n.kind !== 'reservoir' ? { node: i, cfg: n.relief, lift: 0, since: -1, Q: 0, maxQ: 0, vol: 0 } : null));
   const airv: ({ m: number; V: number; model: ReturnType<typeof airValveModel>; maxAir: number; hist: number[]; z: number; gate: null | (() => boolean); isOpen: boolean; closeT: number; /** A slow outlet: how far it is still open. */ gap: number; leak: number; /** Vapour beside the air, Pa: at an outlet that has shut on its air the pocket goes on growing at the vapour limit. */ pv?: number } | null)[] = nodes.map((n) => (n.airValve && !n.airValve.treatAsJunction && n.kind !== 'reservoir' ? { m: 0, V: 0, model: airValveModel(n.airValve), maxAir: 0, hist: [0, 0, 0, 0], z: n.elev, gate: null as null | (() => boolean), isOpen: false, closeT: n.airValve.closeTime ?? 0, gap: 1, leak: 0 } : null));
   // a valve that is set inside normal running discharges all the time
   for (const s of savs) if (s) { const p = Hprev[s.node] - nodes[s.node].elev; if (p < s.cfg.lowSet || ((s.cfg.highSet ?? 0) > 0 && p > s.cfg.highSet!)) warnings.push(`Anticipator valve ${nodes[s.node].id} opens in normal running: the pressure there is ${p.toFixed(1)} m before the event, ${p < s.cfg.lowSet ? `below its low set point (${s.cfg.lowSet.toFixed(1)} m)` : `above its high set point (${s.cfg.highSet!.toFixed(1)} m)`}.`); }
@@ -1012,9 +1012,9 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     q -= demConst[i] + (demK[i] > 0 ? demK[i] * Math.sqrt(Math.max(p, 0)) : 0);
     if (emC[i] > 0) q -= emC[i] * Math.max(p, 0) ** emG;
     const rf = reliefs[i];
-    if (rf) q -= reliefFlow(rf.cfg, p, reliefLift(rf.cfg, p, rf.lift, dt));
+    if (rf) q -= reliefFlow(rf.cfg, p, rf.cfg.cycle ? rf.lift : reliefLift(rf.cfg, p, rf.lift, dt));
     const sv = savs[i];
-    if (sv && sv.open > 0) q -= sv.cd * sv.A * sv.open * Math.sqrt(2 * G * Math.max(p, 0));
+    if (sv && sv.open > 0) q -= sv.cd * sv.A * shareOf(sv.cfg.lawCurve, sv.open) * Math.sqrt(2 * G * Math.max(p, 0));
     const vs = vessels[i];
     if (vs) q -= vesselFlow(vs, H);
     const tk = tanks[i];
@@ -1733,6 +1733,10 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
         Hn[i] = r.H;
       } else Hn[i] = solveNode(i);
     }
+    // a disc that bursts at once does so within this step: one step later, the whole blow that burst it would already have passed
+    for (const ou of outlets) if (ou && ou.tOpen < 0 && ou.cfg.trigger === 'pressure' && !(ou.cfg.openTime ?? 0) && ou.cfg.burstHead !== undefined && Hn[ou.node] - nodes[ou.node].elev >= ou.cfg.burstHead) {
+      ou.tOpen = t; ou.open = 1; outletAir(ou); if (inCluster[ou.node] >= 0) solveCluster(clusters[inCluster[ou.node]]); else Hn[ou.node] = solveNode(ou.node);
+    }
     // commit device states at the solved heads
     elIn.fill(0);
     elements.forEach((e) => { if (e.Q !== 0) { elIn[e.i] -= e.Q; elIn[e.j] += e.Q; } });
@@ -1799,15 +1803,16 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
       }
       const rv = reliefs[i];
       if (rv) {
-        rv.lift = reliefLift(rv.cfg, H - nodes[i].elev, rv.lift, dt);
+        if (!rv.cfg.cycle) rv.lift = reliefLift(rv.cfg, H - nodes[i].elev, rv.lift, dt);
         rv.Q = reliefFlow(rv.cfg, H - nodes[i].elev, rv.lift);
+        if (rv.cfg.cycle) { const c = { openTime: rv.cfg.openTime ?? 0, holdTime: 0, closeTime: rv.cfg.closeTime ?? 0 }; if (rv.since >= 0 && t - rv.since >= c.openTime + c.closeTime) rv.since = -1; if (rv.since < 0 && H - nodes[i].elev > rv.cfg.setHead) rv.since = t; rv.lift = rv.since < 0 ? 0 : savOpening(c, t + dt - rv.since); }
         rv.maxQ = Math.max(rv.maxQ, rv.Q);
         rv.vol += rv.Q * dt;
       }
       const sv = savs[i];
       if (sv) {
         const p = H - nodes[i].elev;
-        sv.Q = sv.cd * sv.A * sv.open * Math.sqrt(2 * G * Math.max(p, 0));
+        sv.Q = sv.cd * sv.A * shareOf(sv.cfg.lawCurve, sv.open) * Math.sqrt(2 * G * Math.max(p, 0));
         sv.openUsed = sv.open;
         sv.maxQ = Math.max(sv.maxQ, sv.Q);
         // low pressure opens it for its set time, high pressure for as long as it lasts: the opening for the next step

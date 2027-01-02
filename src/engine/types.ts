@@ -152,6 +152,11 @@ export interface ReliefValve {
   closeHead?: number;
   /** Pressure head behind the valve, m (default 0: into the open air). With a valve diameter. */
   backHead?: number;
+  /** Opened by a pilot and a clock instead of a spring: above the set head it opens fully in `openTime` and then shuts in `closeTime`,
+   *  whatever the pressure does meanwhile; shut, it can open again. With a valve diameter. */
+  cycle?: boolean;
+  /** Flow area against the lift, by the maker's curve: [lift 0–1, relative flow area 0–1]. Default: in proportion. */
+  lawCurve?: [number, number][];
 }
 
 /** Open surge tank (standpipe) or one-way (feed) tank, open to the atmosphere. */
@@ -211,6 +216,8 @@ export interface SurgeAnticipationValve {
   openTime: number;
   /** Time held fully open, s. */
   holdTime: number;
+  /** Flow area against the stroke, by the maker's curve: [stroke 0–1, relative flow area 0–1]. Default: in proportion. */
+  lawCurve?: [number, number][];
   /** What makes it close: the end of `holdTime` (default), or the pressure back above the low set point, also while it is still opening. */
   closeOn?: 'time' | 'pressure';
   /** Closing time, s. */

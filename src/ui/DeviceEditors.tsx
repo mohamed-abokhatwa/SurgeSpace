@@ -175,8 +175,14 @@ function ReliefEditor({ n, setNode }: { n: NetNode; setNode: SetNode }) {
         <>
           <Num label="Valve Ø (mm)" value={r.diameter} scale={1000} list="dn-sizes" digits={0} onChange={(x) => set({ diameter: Math.max(x ?? 0.05, 0.005) })} />
           <Num label="Cd" value={r.cd ?? 0.7} step={0.05} onChange={(x) => set({ cd: Math.min(Math.max(x ?? 0.7, 0.1), 1) })} />
-          <Num label="Fully open above it by (m)" value={r.accumulation} optional onChange={(x) => set({ accumulation: x })} />
-          <Num label="Closes at (m)" value={r.closeHead} optional onChange={(x) => set({ closeHead: x })} />
+          <label className="field"><span>Opened by</span>
+            <select value={r.cycle ? 'clock' : 'spring'} onChange={(e) => set(e.target.value === 'clock' ? { cycle: true, openTime: r.openTime ?? 1, closeTime: r.closeTime ?? 20 } : { cycle: undefined })}>
+              <option value="spring">Spring, follows the pressure</option>
+              <option value="clock">Pilot, opens fully then shuts by time</option>
+            </select>
+          </label>
+          {!r.cycle && <Num label="Fully open above it by (m)" value={r.accumulation} optional onChange={(x) => set({ accumulation: x })} />}
+          {!r.cycle && <Num label="Closes at (m)" value={r.closeHead} optional onChange={(x) => set({ closeHead: x })} />}
           <Num label="Back pressure (m)" value={r.backHead} optional onChange={(x) => set({ backHead: x })} />
         </>
       ) : <Num label="Flow at +10 m (L/s)" value={r.capacity} scale={1000} digits={1} onChange={(x) => set({ capacity: Math.max(x ?? 0, 0) })} />}

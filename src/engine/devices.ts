@@ -177,9 +177,11 @@ export function orificeCurve(cdA: number, inflow: boolean, dps = [0, 2, 5, 10, 2
 
 // ── relief valve ───────────────────────────────────────────────────────
 /** Relief valve discharge (m³/s) at pressure head p (m). */
+/** Flow area of a valve to the open air at a share of its stroke: by its curve, or in proportion. */
+export const shareOf = (curve: [number, number][] | undefined, s: number) => (curve && curve.length > 1 ? Math.max(0, Math.min(1, interpTable(curve, s))) : s);
 export function reliefFlow(r: ReliefValve, p: number, lift = reliefLift(r, p)): number {
   if (lift <= 0) return 0;
-  if (r.diameter && r.diameter > 0) return (r.cd ?? 0.7) * area(r.diameter) * lift * Math.sqrt(2 * G * Math.max(p - (r.backHead ?? 0), 0));
+  if (r.diameter && r.diameter > 0) return (r.cd ?? 0.7) * area(r.diameter) * shareOf(r.lawCurve, lift) * Math.sqrt(2 * G * Math.max(p - (r.backHead ?? 0), 0));
   return lift * r.capacity * Math.sqrt(Math.max(p - r.setHead, 0) / 10);
 }
 /** Lift (0-1) of a relief valve at pressure head p. With the lift it had, `was`, and the time gone by since, dt, it moves no faster

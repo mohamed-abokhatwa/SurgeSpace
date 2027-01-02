@@ -181,4 +181,11 @@ t('closing characteristics of that program', near(closingShape('butterfly')[10][
     Turbine_Hammer_Data: [T(5), T(6)], Turbine_Hammer_TubineCurve: [...pts(5, [[0, 0], [30, 0.3], [60, 0.4]]), ...pts(6, [[0, 0], [20, 0.1], [60, 0.2]])] });
   const q = (scenario: number) => solveSteady(importModelDb(last, 'm', { scenario }).network).flows.get('X')!; t('each scenario has its own curve only', q(1) > 0.22 && q(2) < 0.17, [q(1), q(2)]);
 }
+{ // rules checked against the results of 134 runs of test models
+  const { network: n } = make({ SavType: 0, SrvValveType: 2 }, false), v = n.nodes.find((x) => x.id === 'SV-1')!; t('a surge valve closed by the clock opens once; its flow follows the type of valve', v.sav?.again === 'never' && near(v.sav.lawCurve?.[10][1], 0.75, 1e-4) && v.relief?.lawCurve === undefined);
+  const p = make({ SavClosureTrigger: 1, SrvControlType: 1, Hammer_TimeForSrvToOpen: 0.5, Hammer_TimeForSrvToClose: 15 }, false).network.nodes.find((x) => x.id === 'SV-1')!; t('one closed by the pressure can open again; a timed relief valve runs by its clock', p.sav?.again === 'recovered' && p.relief?.cycle === true && p.relief.openTime === 0.5 && p.relief.closeTime === 15);
+  const P = (x: Record<string, number>) => line('PeriodicHeadFlow', { PeriodicHeadFlow_Hammer_Data: [{ DomainElementID: 11, ...D, Hammer_Sinusoidal: 1, Hammer_MeanValue: 0, Hammer_Amplitude: 0, Hammer_Phase: 0, Hammer_Period: 10, Hammer_FlowMeanValue: 0.02 / ft ** 3, Hammer_FlowAmplitude: 0.01 / ft ** 3, TransientBehavior: 1, ...x }] }).network.nodes.find((q) => q.id === 'X')!;
+  t('the phase in the file is in radians', near(P({ Hammer_Phase: Math.PI / 2 }).flowSchedule?.phase, 90, 1e-3));
+  const V = line('ValveWithLinearAreaChange', { BaseValve_Physical_Data: [{ DomainElementID: 11, ...D, Physical_ValveDiameter: 0.3 / ft }], ValveWithLinearAreaChange_Hammer_Data: [{ DomainElementID: 11, ...D, Hammer_TimeToClose: 4 }], ValveWithLinearAreaChange_Physical_Data: [{ DomainElementID: 11, ...D, Physical_VLADischargeCoefficient: 0.4 }] }).network.valves[0]; t('a linear area: at half the stroke a valve with a large loss lets half the flow through at the same head', near(V.lawCurve!.find((q) => q[0] === 0.5)![1], 0.5, 0.01), V.lawCurve!.find((q) => q[0] === 0.5));
+}
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

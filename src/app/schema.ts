@@ -154,6 +154,7 @@ export const DEVICE_FIELDS: Record<string, { key: string; unit?: string; help: s
     { key: 'close_s', unit: 's', help: 'Time of a full closing stroke.', get: (x) => x.relief?.closeTime, set: (x, v) => ({ ...x, relief: { ...x.relief!, closeTime: +v || undefined } }) },
     { key: 'close_head_m', unit: 'm', help: 'Closing pressure head, below the opening one (0 = same way back).', get: (x) => x.relief?.closeHead, set: (x, v) => ({ ...x, relief: { ...x.relief!, closeHead: +v || undefined } }) },
     { key: 'back_head_m', unit: 'm', help: 'Pressure head behind the valve (0 = open air).', get: (x) => x.relief?.backHead, set: (x, v) => ({ ...x, relief: { ...x.relief!, backHead: +v || undefined } }) },
+    { key: 'opened_by', help: 'spring | clock: follows the pressure, or opens fully in its opening time and then shuts in its closing time whatever the pressure does.', get: (x) => (x.relief?.cycle ? 'clock' : 'spring'), set: (x, v) => ({ ...x, relief: { ...x.relief!, cycle: v === 'clock' || undefined } }) },
     { key: 'full_open_at_m', unit: 'm', help: 'Pressure above the opening pressure at which it is fully open (default 10 %).', get: (x) => x.relief?.accumulation, set: (x, v) => ({ ...x, relief: { ...x.relief!, accumulation: +v || undefined } }) },
   ],
   sav: [
