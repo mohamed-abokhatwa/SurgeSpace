@@ -3,6 +3,7 @@
 //   npm run build && node tests/ui-smoke.mjs
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { hurry } from './ui-hurry.mjs';
 
 const port = 4391;
 const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], { stdio: 'ignore', shell: process.platform === 'win32' });
@@ -12,11 +13,12 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1500, height: 950 } });
+  await hurry(p);
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
   await p.goto(`http://localhost:${port}/`);
   await p.waitForSelector('.statusbar', { timeout: 20000 });
-  await p.waitForFunction(() => document.querySelector('.statusbar')?.textContent?.includes('Run OK'), null, { timeout: 30000 });
+  await p.waitForFunction(() => document.querySelector('.statusbar')?.textContent?.includes('Run OK'), null, { timeout: 90000 });
   t('example runs on start', true);
   // start page: start cards and examples, then into the workspace
   t('start page opens with the examples', (await p.locator('.start .thumb-card').count()) >= 8 && (await p.locator('.start-card').count()) === 6);

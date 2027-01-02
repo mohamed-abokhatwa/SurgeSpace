@@ -5,6 +5,7 @@
 // models of your own.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { hurry } from './ui-hurry.mjs';
 
 const n = Number(process.argv[2] ?? 40);
 const nodes = [{ id: 'R', kind: 'reservoir', x: -100, y: 0, elev: 0, head: 80 }], pipes = [];
@@ -28,6 +29,7 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch({ args: ['--enable-precise-memory-info', '--js-flags=--expose-gc'] });
   const p = await b.newPage({ viewport: { width: 1500, height: 950 } });
+  await hurry(p);
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
   await p.addInitScript((s) => { if (!localStorage.getItem('large-test')) { localStorage.setItem('surgespace.autosave', s); localStorage.setItem('large-test', '1'); } }, JSON.stringify(net));

@@ -1,3 +1,4 @@
+import { TIME } from './engine/accuracy';
 import { activeNet, mergeActive, runNet } from './engine/active';
 import type { AirRunState } from './ui/AirView';
 import type { AirWhatIf } from './engine/airMove';
@@ -7,7 +8,7 @@ import type { AirValveSuggestion, Check, VesselSizing } from './engine/analysis'
 import { EXAMPLES } from './engine/cases';
 import type { PipeEnvelope, TransientResult } from './engine/transient';
 import { allEvents, defaultSettings, type Network, type Backdrop } from './engine/types';
-import { call, replaceRun, callParallel, cancelAll, runStudy, runUncertainty, verifyRun } from './ui/client';
+import { call, replaceRun, callParallel, cancelAll, takeSofar, runStudy, runUncertainty, verifyRun } from './ui/client';
 import { TrustCard, TrustChip } from './ui/Trust';
 import { UncertaintyView, type UncertaintyOut } from './ui/UncertaintyView';
 import { Logo } from './ui/Logo';
@@ -361,12 +362,13 @@ export default function App() {
       replaceRun();
       const out = await call<{ result: TransientResult; checks: Check[] }>({ type: 'run', net: n }, (m, d) => {
         if (gone()) return;
-        setBusy(m);
+        if (m) setBusy(m);
         if (!d) return;
         const tNowP = performance.now();
         if (d.stage === 'surge' && d.frac > 0 && d.frac < 1 && tNowP - lastP < 60) return; // at most ~16 updates a second
         lastP = tNowP;
         setRunProg((p) => ({ ...(p ?? { t0 }), ...d }));
+        if (d.sofar && !play && isExample.current && tNowP - t0 > 8000) takeSofar(); // a built-in example that runs by itself at the start: nobody asked for its last decimal
       });
       if (gone()) return;
       setRunProg((p) => (p ? { ...p, stage: 'done', elapsed: (performance.now() - t0) / 1000 } : p));
@@ -1139,7 +1141,7 @@ export default function App() {
   const proveIt = () => {
     const n = netRef.current, a = result?.accuracy, last = a?.rows[a.rows.length - 1], st = { ...n.settings };
     if (result?.settle?.watch?.pending.length) st.maxDuration = 2 * (st.maxDuration ?? 3600);
-    if (a?.level === 'quick') st.accuracy = 'auto'; else st.accuracyTime = Math.min(1800, Math.max(2 * (st.accuracyTime ?? 30), last ? (last.ms * 6) / 1000 : 0));
+    if (a?.level === 'quick') st.accuracy = 'auto'; else st.accuracyTime = Math.min(1800, Math.max(2 * (st.accuracyTime ?? TIME), last ? (last.ms * 6) / 1000 : 0));
     const m = { ...n, settings: st }; setNet(() => m); void run(m, false, true);
   };
   const overview = stage === 'build' && net.nodes.length > 0 ? (
@@ -1441,7 +1443,7 @@ export default function App() {
           </div>
 
           {/* over the whole middle: seen whether the drawing or the charts have the room */}
-            {runProg && <RunScreen net={act} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} />}
+            {runProg && <RunScreen net={act} route={route} prog={runProg} onCancel={() => { cancelAll(); setBusy(null); setRunProg(null); }} onTake={takeSofar} />}
             {busy && !runProg && <div className="progress"><div className="card"><span className="spinner" />{busy}{(busy.includes('Sizing') || busy.includes('case') || busy.includes('Uncertainty')) && <button className="btn small" style={{ marginLeft: 10 }} onClick={() => { cancelAll(); setBusy(null); }}>Cancel</button>}</div></div>}
           <div className="splitter" role="separator" aria-orientation="horizontal" aria-label={tr('Drag to resize the drawing and the charts')} title={tr('Drag to resize · double-click to reset')} tabIndex={0}
             onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}

@@ -507,7 +507,8 @@ table.grid td.num { text-align: right; font-family: var(--mono); }
 .run-legend { display: flex; gap: 14px; }
 .run-legend i { display: inline-block; width: 14px; height: 2px; margin-right: 5px; vertical-align: middle; }
 .lg-steady { background: var(--good); } .lg-max { background: #e11d48; } .lg-min { background: #2563eb; }
-.run-foot { display: flex; justify-content: flex-end; }
+.run-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.run-sofar { margin: 6px 0 2px; }
 @media (prefers-reduced-motion: reduce) { .run-screen, .run-card, .run-bar i::after, .run-stages li.on .dot { animation: none !important; } }
 
 /* ── command palette ── */

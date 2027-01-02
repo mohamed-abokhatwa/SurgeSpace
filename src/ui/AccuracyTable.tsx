@@ -1,14 +1,14 @@
 // Accuracy of the surge run, chosen from what each level means for this model: time step, change of the wave speeds,
 // calculation points and computing time. The automatic level proves its answer with half the time step.
 import { useMemo, useState } from 'react';
-import { levelOf, previewLevels, type AccuracyLevel } from '../engine/accuracy';
+import { levelOf, previewLevels, TARGET, TIME, type AccuracyLevel } from '../engine/accuracy';
 import type { TransientResult } from '../engine/transient';
 import type { Network, Settings } from '../engine/types';
 import { tr } from '../app/i18n';
 
-const NAME: Record<AccuracyLevel, string> = { auto: 'Automatic (recommended)', quick: 'Quick', standard: 'Standard', high: 'High', exact: 'Exact geometry', custom: 'Custom' };
+const NAME: Record<AccuracyLevel, string> = { auto: 'Best accuracy (recommended)', quick: 'Quick', standard: 'Standard', high: 'High', exact: 'Exact geometry', custom: 'Custom' };
 const WHAT: Record<AccuracyLevel, string> = {
-  auto: 'Starts at Standard, then halves the time step until the highest and lowest pressures stop moving. Says how far they can still be out.',
+  auto: 'Halves the time step until the pressures stop moving all along the pipes, and says how far they can still be out. Where water boils it shows the worst of the three finest runs. Takes the longest.',
   quick: 'Wave speeds may change by up to 2 %. For first ideas.',
   standard: 'Wave speeds within 0.5 %. Survey points are joined and very short pipes simplified.',
   high: 'Half the time step, wave speeds within 0.1 %.',
@@ -38,15 +38,15 @@ export function AccuracyTable({ net, result, set }: { net: Network; result: Tran
             <td className="num">{r ? (l === 'auto' ? `${r.grid.dt.toPrecision(2)} → ${(r.grid.dt / 2).toPrecision(2)} …` : r.grid.dt.toPrecision(3)) : '–'}</td>
             <td className="num">{r ? r.grid.points.toLocaleString() : '–'}{r && r.grid.rigid + r.grid.rounded > 0 && l !== 'auto' ? <small>{r.grid.rigid + r.grid.rounded} {tr(r.grid.rigid + r.grid.rounded === 1 ? 'short pipe simplified' : 'short pipes simplified')}</small> : null}</td>
             <td className="num">{r ? `${pc(r.grid.adjust.max)} / ${pc(r.grid.adjust.mean)} / ${pc(r.grid.adjust.rms)}` : '–'}</td>
-            <td className="num">{r ? (l === 'auto' ? `${secs(r.seconds * 2)} – ${secs(Math.max(r.seconds * 4, Math.min((s.accuracyTime ?? 30) + r.seconds, r.seconds * 40)))}` : secs(r.seconds)) : '–'}</td>
+            <td className="num">{r ? (l === 'auto' ? `${secs(r.seconds * 2)} – ${secs(Math.max(r.seconds * 4, Math.min((s.accuracyTime ?? TIME) + r.seconds, r.seconds * 1400)))}` : secs(r.seconds)) : '–'}</td>
           </tr>); })}</tbody></table>
       {result?.accuracy && result.accuracy.rows.length > 1 && (
         <div className="acc-last"><b>{tr('Last run')}</b>
           <table className="grid"><thead><tr><th className="num">{tr('Time step')} (s)</th><th className="num">{tr('Highest')} (m)</th><th className="num">{tr('Lowest')} (m)</th><th className="num">{tr('Computing time')}</th></tr></thead><tbody>{result.accuracy.rows.map((q) => <tr key={q.dt}><td className="num">{q.dt.toPrecision(3)}</td><td className="num">{q.high.toFixed(1)}</td><td className="num">{q.low.toFixed(1)}</td><td className="num">{secs(q.ms / 1000)}</td></tr>)}</tbody></table>
         </div>)}
       {level === 'auto' && <div className="grid2" style={{ marginTop: 10 }}>
-        <label className="field"><span>{tr('Stop when half the time step changes the extremes by less than')} <em className="unit">m</em></span><input type="number" step="0.1" min={0.1} value={s.accuracyTarget ?? 1} onChange={(e) => set({ accuracyTarget: Math.max(0.05, Number(e.target.value) || 1) })} /></label>
-        <label className="field"><span>{tr('Computing time it may use')} <em className="unit">s</em></span><input type="number" step="10" min={1} value={s.accuracyTime ?? 30} onChange={(e) => set({ accuracyTime: Math.max(1, Number(e.target.value) || 30) })} /></label>
+        <label className="field"><span>{tr('Stop when half the time step changes the extremes by less than')} <em className="unit">m</em></span><input type="number" step="0.1" min={0.1} value={s.accuracyTarget ?? TARGET} onChange={(e) => set({ accuracyTarget: Math.max(0.05, Number(e.target.value) || TARGET) })} /></label>
+        <label className="field"><span>{tr('Computing time it may use')} <em className="unit">s</em></span><input type="number" step="10" min={1} value={s.accuracyTime ?? TIME} onChange={(e) => set({ accuracyTime: Math.max(1, Number(e.target.value) || TIME) })} /></label>
       </div>}
       <details className="acc-more" open={more} onToggle={(e) => setMore((e.target as HTMLDetailsElement).open)}><summary className="small">{tr('Own limits and cavity model')}</summary>
         <div className="grid2">

@@ -59,5 +59,13 @@ function main(o: { L?: number; av?: number; vessel?: NetNode['vessel']; end?: nu
   const n = risingMain(true), r = runChecked({ ...n, settings: { ...n.settings, accuracyTime: 3 } }, { frames: 20 });
   t('a pass that a finer step could still turn into a fail stays open', r.accuracy!.ok === true || verdictOpen(n, r) !== null || designChecks(n, r).some((c) => c.level === 'fail'), `${verdictOpen(n, r)}; ${r.accuracy!.rows.map((x) => f(x.low)).join(' → ')}`);
 }
+{ // water that boils: two halvings have to agree, and the envelopes hold the worst of the three finest runs
+  const n0 = main(), n = { ...n0, nodes: n0.nodes.map((x) => x), settings: { ...n0.settings, accuracyTime: 60 } }, r = runChecked(n, { frames: 50 }), a = r.accuracy!, finest = runTransient({ ...n, settings: { ...n.settings, duration: Math.round(r.steps * r.dt) } }, { envelopeOnly: true, dtMax: r.dt });
+  t('where water boils the worst of the finest runs is shown', a.rows.length >= 3 && a.worstOf === 3 && r.envelopes.every((e, i) => e.hMax.every((h, k) => h >= finest.envelopes[i].hMax[k] - 1e-6)) && designChecks(n, r).some((c) => /worst of the 3 finest runs/.test(c.detail ?? '')), `${a.rows.length} runs, mean change ${a.typical?.toFixed(2)} m`);
+}
+{ // the answers on the way are whole, are marked as not proven, and do not change the last one
+  const n = risingMain(true), m = { ...n, settings: { ...n.settings, accuracyTime: 6 } }, got: ReturnType<typeof runChecked>[] = [], r = runChecked(m, { frames: 50 }, undefined, (x) => got.push(x));
+  t('an answer can be taken before the finest step is done, and says so', got.length >= 1 && got.every((x) => x.accuracy!.ok !== true && /stopped it here/.test(x.accuracy!.note!) && x.times.length > 10 && x.accuracy!.rows.length <= r.accuracy!.rows.length) && verdictOpen(n, got[0]) !== null, `${got.length} on the way, ${r.accuracy!.rows.length} runs`);
+}
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hurry } from './ui-hurry.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.env.SHOTS ?? join(here, '..', 'visual-shots');
@@ -26,6 +27,7 @@ try {
     const ctx = await b.newContext({ viewport: { width: w, height: h } });
     await ctx.addInitScript(([th, lg]) => { localStorage.setItem('surgespace.theme', th); localStorage.setItem('surgespace.lang', lg); localStorage.setItem('surgespace.tour', 'seen'); }, [theme, lang]);
     const p = await ctx.newPage();
+    await hurry(p);
     const errs = [];
     p.on('pageerror', (e) => errs.push(String(e)));
     await p.goto(`http://localhost:${port}/`);

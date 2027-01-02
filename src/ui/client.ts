@@ -7,7 +7,7 @@ import type { TransientResult } from '../engine/transient';
 import type { Check, Uncertainty, UncertaintyFacts, UncertaintyRun } from '../engine/analysis';
 import { slim, type Trust } from '../verify/trust';
 
-type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (m: string, data?: any) => void; req: JobRequest };
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (m: string, data?: any) => void; req: JobRequest; /** A whole answer that came before the finer steps were done. */ sofar?: unknown };
 let worker: Worker | null = null;
 let workerOk = false; // set once the worker has answered at least once
 let useMainThread = false;
@@ -18,6 +18,7 @@ function deliver(m: any) {
   const p = pending.get(m.id);
   if (!p) return;
   if (m.type === 'progress') p.onProgress?.(m.message, m.data);
+  else if (m.type === 'sofar') { p.sofar = m; const a = m.result?.accuracy?.rows, q = a?.[a.length - 1]; p.onProgress?.('', { stage: 'surge', sofar: q ? { dt: q.dt, high: q.high, low: q.low } : undefined }); }
   else if (m.type === 'error') { pending.delete(m.id); p.reject(new Error(m.message)); }
   else { pending.delete(m.id); p.resolve(m); }
 }
@@ -67,6 +68,14 @@ export function call<T = any>(req: Req, onProgress?: (m: string, data?: any) => 
     if (w) w.postMessage(full);
     else runOnMain(full);
   });
+}
+
+/** Stops refining and takes the answer there is. */
+export function takeSofar() {
+  for (const [id, p] of [...pending]) if (p.req.type === 'run' && p.sofar) {
+    worker?.terminate(); worker = null; pending.delete(id); p.resolve(p.sofar);
+    for (const q of pending.values()) getWorker()?.postMessage(q.req);
+  }
 }
 
 /** A new run replaces the one still calculating: nobody waits for an answer to the model of before. */

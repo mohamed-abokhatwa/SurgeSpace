@@ -188,4 +188,8 @@ t('closing characteristics of that program', near(closingShape('butterfly')[10][
   t('the phase in the file is in radians', near(P({ Hammer_Phase: Math.PI / 2 }).flowSchedule?.phase, 90, 1e-3));
   const V = line('ValveWithLinearAreaChange', { BaseValve_Physical_Data: [{ DomainElementID: 11, ...D, Physical_ValveDiameter: 0.3 / ft }], ValveWithLinearAreaChange_Hammer_Data: [{ DomainElementID: 11, ...D, Hammer_TimeToClose: 4 }], ValveWithLinearAreaChange_Physical_Data: [{ DomainElementID: 11, ...D, Physical_VLADischargeCoefficient: 0.4 }] }).network.valves[0]; t('a linear area: at half the stroke a valve with a large loss lets half the flow through at the same head', near(V.lawCurve!.find((q) => q[0] === 0.5)![1], 0.5, 0.01), V.lawCurve!.find((q) => q[0] === 0.5));
 }
+{ // the spherical valve before a turbine shuts by its own clock
+  const q = line('Turbine', { Turbine_Hammer_Data: [{ DomainElementID: 11, ...D, Hammer_TurbineEfficiency: 90, Hammer_MomentOfInertia: 1000, Hammer_RotationalSpeed: 500, OperatingCase: 1, Hammer_TurbineInitialFlow: 0.2 / ft ** 3, Hammer_TurbineInitialHead: 30 / ft, Hammer_SphericalValveDiameter: 0.35 / ft, Hammer_TimeDelayUntilValveOperates: 3, Hammer_TimeForValveToOperate: 12 }] }).network, w = q.valves.find((v) => !v.turbine)!, u = q.valves.find((v) => v.turbine)!;
+  const e = [q.event, ...(q.extraEvents ?? [])].find((x) => x.targets.includes(w.id)); t('the valve before a turbine comes along, and shuts at its time', w.to === u.from && near(w.diameter, 0.35, 1e-4) && w.law === 'ball' && e?.kind === 'valveClose' && e.start === 3 && e.duration === 12 && near(solveSteady(q).flows.get(u.id), solveSteady(q).flows.get(w.id), 1e-6));
+}
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

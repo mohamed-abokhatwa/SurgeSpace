@@ -4,12 +4,14 @@
 //   npm run build:demo && node tests/ui-academic.mjs        (SHOTS=folder keeps pictures)
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { hurry } from './ui-hurry.mjs';
 const port = 4397, srv = spawn('npx', ['vite', 'preview', '--outDir', process.env.OUT ?? 'dist-demo', '--port', String(port), '--strictPort'], { stdio: 'ignore', detached: process.platform !== 'win32', shell: process.platform === 'win32' });
 let pass = 0, fail = 0; const t = (n, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${n}${ok || !info ? '' : ` — ${info}`}`); ok ? pass++ : fail++; };
 const iso = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1440, height: 900 } }), errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.setDefaultTimeout(15000);
+  await hurry(p);
   const shot = async (n) => { if (process.env.SHOTS) { await p.waitForTimeout(300); await p.screenshot({ path: `${process.env.SHOTS}/${n}.png` }); } };
   const srvData = (f) => p.evaluate(`(() => { const s = JSON.parse(localStorage.getItem('surgespace.demoServer')), d = s.data; (${f})(d); localStorage.setItem('surgespace.demoServer', JSON.stringify(s)); return d; })()`);
   const code = async () => { await p.getByRole('button', { name: 'show the code' }).click(); return (await p.locator('.modal').innerText()).match(/The code is (\d{6})/)[1]; };

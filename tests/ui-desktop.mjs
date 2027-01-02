@@ -4,6 +4,7 @@
 //   npm run build:demo && node tests/ui-desktop.mjs
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
+import { hurry } from './ui-hurry.mjs';
 
 const port = 4397, srv = spawn('npx', ['vite', 'preview', '--outDir', 'dist-demo', '--port', String(port), '--strictPort'], { stdio: 'ignore', shell: process.platform === 'win32' });
 let pass = 0, fail = 0;
@@ -11,6 +12,7 @@ const t = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name
 try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1440, height: 900 } }), errs = [];
+  await hurry(p);
   p.on('pageerror', (e) => errs.push(String(e)));
   await p.addInitScript(() => {
     Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });

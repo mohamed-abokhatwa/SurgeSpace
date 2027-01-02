@@ -3,6 +3,7 @@
 import { useMemo, type ReactNode } from 'react';
 import type { Network } from '../engine/types';
 import { findPath } from './util';
+import { tr } from '../app/i18n';
 
 export interface RunProg {
   stage: 'steady' | 'surge' | 'checks' | 'done';
@@ -20,6 +21,8 @@ export interface RunProg {
   waiting?: string;
   /** The check with a finer time step. */
   refining?: string;
+  /** The answer there is already, while finer steps are still to come. */
+  sofar?: { dt: number; high: number; low: number };
 }
 
 const STAGES: { k: RunProg['stage']; label: string }[] = [
@@ -28,7 +31,7 @@ const STAGES: { k: RunProg['stage']; label: string }[] = [
   { k: 'checks', label: 'Design checks' },
 ];
 
-export function RunScreen({ net, route, prog, onCancel }: { net: Network; route: [string, string]; prog: RunProg; onCancel: () => void }) {
+export function RunScreen({ net, route, prog, onCancel, onTake }: { net: Network; route: [string, string]; prog: RunProg; onCancel: () => void; onTake: () => void }) {
   const order = { steady: 0, surge: 1, checks: 2, done: 3 } as const;
   const at = order[prog.stage];
   const now = performance.now();
@@ -91,9 +94,10 @@ export function RunScreen({ net, route, prog, onCancel }: { net: Network; route:
           <span>{left !== null ? `about ${left < 1 ? '1' : left.toFixed(0)} s left` : ''}</span>
         </div>
         {prog.stage === 'surge' && (prog.refining || prog.waiting) && <p className="small muted run-wait">{prog.refining ?? `Waiting: ${prog.waiting}`}</p>}
+        {prog.stage === 'surge' && prog.sofar && <p className="small run-sofar">{tr('So far')}: {tr('highest')} {prog.sofar.high.toFixed(1)} m, {tr('lowest')} {prog.sofar.low.toFixed(1)} m ({tr('Time step')} {prog.sofar.dt.toPrecision(2)} s). {tr('Finer steps are still being checked for the best accuracy.')}</p>}
         {chart}
         {chart && <div className="run-legend small muted"><span><i className="lg-steady" />steady</span><span><i className="lg-max" />highest so far</span><span><i className="lg-min" />lowest so far</span></div>}
-        {prog.stage !== 'done' && <div className="run-foot"><button className="btn small" onClick={onCancel}>Cancel</button></div>}
+        {prog.stage !== 'done' && <div className="run-foot">{prog.stage === 'surge' && prog.sofar && <button className="btn small primary" onClick={onTake}>{tr('Show this result now')}</button>}<button className="btn small" onClick={onCancel}>Cancel</button></div>}
       </div>
     </div>
   );

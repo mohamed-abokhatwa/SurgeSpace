@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hurry } from './ui-hurry.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shots = process.env.SHOTS;
@@ -27,6 +28,7 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1440, height: 920 } });
+  await hurry(p);
   const errs = [];
   p.on('pageerror', (e) => errs.push(String(e)));
   await p.addInitScript(() => { try { localStorage.setItem('surgespace.tour', 'seen'); } catch { /* */ } });
