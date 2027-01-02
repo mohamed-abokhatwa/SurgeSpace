@@ -59,6 +59,13 @@ export function RunSetupDialog({ first, net, setNet, onClose, defaults, setDefau
                   <option value="typed">{tr('Typed heads and flows')}</option>
                 </select>
               </label>
+              <label className="field"><span>{tr('A pump that has stopped')}</span>
+                <select aria-label="A pump that has stopped" value={s.stoppedPump ?? 'both'} onChange={(e) => set({ stoppedPump: e.target.value === 'both' ? undefined : (e.target.value as 'passes' | 'shut') })}>
+                  <option value="both">{tr('Run both ways, show the worse (recommended)')}</option>
+                  <option value="passes">{tr('Lets water through: its check valve opens again')}</option>
+                  <option value="shut">{tr('Lets nothing through: its check valve stays shut')}</option>
+                </select>
+              </label>
               <label className="field"><span>Friction formula</span>
                 <select value={s.friction} onChange={(e) => setNet((n) => changeFriction(n, e.target.value as Friction))}>
                   {(Object.keys(FRICTION) as Friction[]).map((k) => <option key={k} value={k}>{FRICTION[k].name}</option>)}

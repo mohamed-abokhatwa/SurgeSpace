@@ -143,7 +143,7 @@ Put a protection device on a junction: vessel, dippingTubeTank, airValve, standp
 
 ## set_device
 
-Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, tank_diameter_m, bottom_level_m, air_inlet_mm, air_outlet_mm, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm, open_s, close_s, close_head_m, back_head_m, full_open_at_m. anticipator: low_set_m, diameter_mm, open_s, hold_s, close_s, high_set_m, again. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
+Change a device on a junction. vessel: volume_m3, gas_volume_m3, connection_mm, k_in, k_out, polytropic_n, shape, dip_tube_m, tank_diameter_m, bottom_level_m, air_inlet_mm, air_outlet_mm, dip_tube_mm, bladder. airValve: type, inflow_mm, outflow_mm, small_mm. standpipe/feedTank: diameter_m, bottom_m, top_m, connection_mm, riser_diameter_m, port_area_m2, riser_top_m. relief: set_head_m, diameter_mm, open_s, close_s, close_head_m, back_head_m, opened_by, full_open_at_m. anticipator: low_set_m, diameter_mm, open_s, hold_s, closes_on, close_s, high_set_m, again. blowoff/burstDisc: diameter_mm, opens_at_s, burst_head_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -188,12 +188,13 @@ Replace the run's operations (what happens during the surge run). Kinds: pump_tr
 
 ## set_run_settings
 
-Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, pressure_margin_m (kept above min_pressure_m when protection is designed), max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
+Change run settings: run_length (automatic: at least duration_s, until nothing more can change the answer, at most longest_run_s; or fixed), accuracy (automatic halves the time step until the extremes change by less than accuracy_target_m), duration_s, friction (DW or HW), min_pressure_m, pressure_margin_m (kept above min_pressure_m when protection is designed), max_pressure_m, unsteady_friction, surge_pressure_dependent_demand (demands follow pressure during the surge run), gas_fraction (free gas), stopped_pump (what a pump that has stopped does once its check valve has shut: both = run both ways and show the worse, passes = water may be drawn through it, shut = nothing passes), liquid (Water 0 °C, Water 5 °C, Water 10 °C, Water 15 °C, Water 20 °C…), site_elevation_m.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `duration_s` | number |  | Shortest (automatic) or exact (fixed) simulation time, s |
 | `run_length` | string (automatic, fixed) |  | How the length is chosen |
+| `air_front` | string (follow, valve) |  | Air that comes in at an air valve: follow the water surface down the pipe, or take the air to stand at the valve |
 | `longest_run_s` | number |  | Longest run the program may choose, s |
 | `accuracy` | string (auto, quick, standard, high, exact, custom) |  | Accuracy level |
 | `accuracy_target_m` | number |  | Accepted change of the extremes when the time step is halved, m |
@@ -204,6 +205,7 @@ Change run settings: run_length (automatic: at least duration_s, until nothing m
 | `unsteady_friction` | boolean |  | Unsteady friction |
 | `surge_pressure_dependent_demand` | boolean |  | Demands follow pressure (orifice law) during the surge run |
 | `gas_fraction` | number |  | Free gas void fraction at atmospheric pressure (e.g. 1e-7) |
+| `stopped_pump` | string (both, passes, shut) |  | A pump that has stopped |
 | `liquid` | string |  | Liquid name |
 | `site_elevation_m` | number |  | Site elevation above sea level, m |
 | `engine` | string (wave, rigid) |  | Surge engine: wave (all events, default) or rigid (rigid columns: slow events, surge tank mass oscillation) |
@@ -239,7 +241,7 @@ Create or replace time patterns (multipliers per pattern step, repeating), e.g. 
 
 ## set_storage
 
-Make a fixed-level source a storage tank whose level changes in the extended-period run (levels in m above the tank bottom = node elevation), or remove the storage (remove: true).
+Make a source a tank whose level moves with what flows in and out, in the extended-period run and in the surge run (levels in m above the tank bottom), or a reservoir again (remove: true). fills_pipe: the separate pipe that fills it (no water comes back through it); inlet_level_m: that pipe ends above the water at this level; float_start_m and float_shut_m: a float valve on it closes between these levels; overflow: a full tank spills instead of closing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -248,6 +250,11 @@ Make a fixed-level source a storage tank whose level changes in the extended-per
 | `min_level_m` | number |  | Minimum level |
 | `max_level_m` | number |  | Maximum level (overflow) |
 | `diameter_m` | number |  | Tank diameter |
+| `fills_pipe` | string |  | Pipe that fills the tank (empty: none) |
+| `inlet_level_m` | number |  | Level of that pipe's end above the bottom |
+| `float_start_m` | number |  | Float valve starts to close |
+| `float_shut_m` | number |  | Float valve shut |
+| `overflow` | boolean |  | A full tank spills |
 | `initial_quality` | number |  | Initial quality |
 | `remove` | boolean |  | Remove the storage |
 
@@ -337,11 +344,11 @@ Run the steady state and the surge simulation with the current model and operati
 
 ## get_results (read only)
 
-Results of the last run: "summary", "nodes" (pressures at every node), "pipes" (flows and pressure envelopes), "forces" (largest unbalanced axial force per pipe for anchors and thrust blocks, kN), or a list of ids.
+Results of the last run: "summary", "nodes" (pressures at every node), "pipes" (flows and pressure envelopes), "forces" (largest unbalanced axial force per pipe for anchors and thrust blocks, kN), "air" (air let in at each air valve, how far it reached, and whether the design flow carries it off), or a list of ids.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `what` | string (summary, nodes, pipes, forces) | yes | What |
+| `what` | string (summary, nodes, pipes, forces, air) | yes | What |
 | `ids` | array of string |  | Limit to these ids |
 
 ## size_air_vessel (read only)

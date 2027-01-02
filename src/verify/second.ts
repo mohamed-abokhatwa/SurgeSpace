@@ -173,7 +173,7 @@ function partValves(net: Network, st: SecondInput): { net: Network; st: SecondIn
   return { net: { ...net, nodes, valves, pipes }, st: { ...st, heads, flows } };
 }
 
-export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number }): SecondResult | null {
+export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: number; dt: number; budget?: number; /** Stopped pumps let nothing through once their check valves have shut. */ stay?: boolean }): SecondResult | null {
   // beside an air valve pipes that only follow each other are one pipe, so that the water surface can go down past their joints
   const started = startNet(tankNet(netIn)), J = started.settings.airFront === 'valve' ? null : joinSeries(started, 1, (n) => !!n.airValve && !n.airValve.treatAsJunction);
   if (J) stIn = { ...stIn, flows: new Map([...stIn.flows].map(([id, q]) => [id, J.chains.get(id)?.parts[0].reversed ? -q : q])) };
@@ -339,12 +339,14 @@ export function secondRun(netIn: Network, stIn: SecondInput, opt: { duration: nu
     const R = rotor(p, st.speeds?.get(p.id) ?? 1), A = acts('pump', p.id), i = at.get(p.from)!, j = at.get(p.to)!, q = st.flows.get(p.id) ?? 0; const w0 = st.speeds?.get(p.id) ?? 1; let w = q > 1e-9 ? w0 : 0, on = q > 1e-9, cur: (typeof A)[number] | null = null, wAt = w; const l: Link = { i, j, Q: q, th: 1, flow: () => 0 };
     if (on) gapAt(p.id, R.head(q, w) - (H0[j] - H0[i]));
     if (!on && !A.some((a) => a.e.pumpMode === 'start')) continue;
-    l.flow = (dh) => (on ? R.flow(-dh, w) : 0);
+    const held = (opt.stay ?? net0.settings.stoppedPump === 'shut') && !!p.checkValve; let shutNow = false; // the disc has come down since the pump stopped
+    l.flow = (dh) => (on && !(held && shutNow) ? R.flow(-dh, w) : 0);
     before.push(() => {
       for (const a of A) { watch(a); if (now > a.t0 + 1e-12 && a !== cur && (!cur || a.t0 >= cur.t0)) { cur = a; wAt = w; } }
       if (!cur) return; const x = now - cur.t0, m = cur.e.pumpMode ?? 'trip', T = cur.e.duration ?? 0;
       if (m === 'trip') { const f = (v: number) => -R.torque(l.Q, v) / R.Jw, low = p.checkValve || p.noReverse ? 0 : -3, half = Math.max(low, w + (dt / 2) * f(w)); w = Math.max(low, w + Math.min(dt, x) * f(half)); }
       else if (m === 'ramp') w = T > 0 ? Math.max(0, wAt * (1 - x / T)) : 0; else { on = true; w = T > 0 ? Math.min(w0, Math.max(0, (w0 * x) / T)) : w0; }
+      shutNow = (m === 'trip' || (m === 'ramp' && w <= 1e-6)) && (shutNow || l.Q <= 1e-12);
     });
     add(l);
   }

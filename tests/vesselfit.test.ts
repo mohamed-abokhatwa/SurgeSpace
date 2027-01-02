@@ -33,7 +33,7 @@ const opts = studyBranch(net, sc, base, 'vessel');
 t('and the design passes every case', opts.some((o) => o.id === 'vessel' && o.pass), opts.map((o) => [o.name, o.pass]));
 // two designs that pass: the cheaper one fails with a tank 20 % smaller, the dearer one does not
 const good = opts.find((o) => o.id === 'vessel')!, of = (id: string, V: number, cost: number) => ({ ...good, id, name: id, net: f.put(net, [{ ...one![0], V }]), cost, items: [{ what: 'Air vessel at h', qty: `${V} m³`, cost }] });
-const st = studyFinish(net, sc, base, [of('slim', 0.24, 100), of('roomy', 1, 101)]), slim = st.options.find((o) => o.id === 'slim')!;
+const st = studyFinish(net, sc, base, [of('slim', 0.24, 100), of('roomy', 3, 101)]), slim = st.options.find((o) => o.id === 'slim')!;
 t('the recommended design has a reserve; the cheaper one says that it has none', st.best?.id === 'roomy' && !!st.robustness?.pass && st.best.reserve === undefined && slim.pass && slim.reserve! < -0.95 && st.options[0].id === 'roomy', st.options.map((o) => [o.name, o.pass, o.reserve]));
 const alone = studyFinish(net, sc, base, [of('slim', 0.24, 100)]);
 t('alone, it is enlarged until it has one', !!alone.robustness?.pass && alone.best!.net.nodes.find((n) => n.id === 'h')!.vessel!.volume > 0.24, alone.best?.items[0].qty);
@@ -45,7 +45,7 @@ const m15 = studyBranch(withM(1.5), sc, b3, 'vessel').find((o) => o.id === 'vess
 t('the vessel keeps the margin, and is judged against the limit itself', m15.pass && Math.min(...m15.results.map((r) => r.minP)) >= -1.5 && m15.net.settings.minPressure === -3 && m15.net.settings.pressureMargin === 1.5, [m15.items.map((i) => i.qty), m15.margin]);
 const a9 = aimOf(withM(15));
 t('a margin the line itself does not have is held to what it has', !!a9.capped && a9.target < a9.capped.p && a9.target > -3, a9);
-const weak = { ...of('weak', 0.3, 100), pass: false, short: true }, less = { ...of('less', 0.24, 50), pass: false, short: true };
+const weak = { ...of('weak', 3, 100), pass: false, short: true }, less = { ...of('less', 2, 50), pass: false, short: true };
 weak.margin = 2.5; less.margin = 2.1;
 const far = studyFinish(withM(15), sc, b3, [less, weak]);
 t('when no design keeps the margin, the one with the most is proposed', far.best?.id === 'weak' && far.aim!.target === a9.target, [far.best?.id, far.best?.margin, far.aim]);

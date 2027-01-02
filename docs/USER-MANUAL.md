@@ -102,7 +102,7 @@ right as it is" confirms what is left.
      closures, a stronger pipe class, and combinations when nothing passes alone, each tested against every case,
      costed from the unit rates (editable before the start, or afterwards to rank again) and ranked by cost, then
      margin. The choice is checked with uncertain inputs (wave speed, inertia, a tank 20 % smaller) and
-     enlarged until it holds; the water balance and a run at half the time step are reported.
+     enlarged until it holds; the water balance and a run with finer time steps are reported.
   7. *Report*: written in the language of your description (Arabic right to left): summary, the system as
      described, sources, questions and assumptions, the model checks, the cases, the options compared, the
      recommendation with its results and robustness, and the detailed report of the governing case as an appendix.
@@ -225,7 +225,7 @@ the day colours the drawing hour by hour with the tank levels.
 
 1. **Operations** (left pane): pump trip, controlled stop or start, valve closure or opening (linear, by exponent or
    by a stroke curve), turbine load rejection or acceptance. Several operations can run in one case.
-2. **Run Setup** (Analysis): simulation time, friction, surge engine, liquid and site elevation, accuracy, design
+2. **Run Setup** (Analysis): simulation time, friction, what a stopped pump does, surge engine, liquid and site elevation, accuracy, design
    limits, units, element defaults.
    - *Wave engine* (default): method of characteristics with column separation (discrete gas cavity model) and
      unsteady friction. Use it for every fast event.

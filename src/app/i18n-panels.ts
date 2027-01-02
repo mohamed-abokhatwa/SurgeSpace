@@ -688,6 +688,7 @@ export const AR_PANELS: Record<string, string> = {
   'Half the time step gives the same answer': 'نصف الخطوة الزمنية يعطي النتيجة نفسها',
   'The design holds with uncertain inputs': 'التصميم صامد مع عدم يقين المدخلات',
   'To': 'إلى',
+  'A pump that has stopped': 'مضخة توقفت', 'Run both ways, show the worse (recommended)': 'تشغيل الحالتين وعرض الأسوأ (موصى به)', 'Lets water through: its check valve opens again': 'تسمح بمرور الماء: صمام عدم الرجوع يفتح من جديد', 'Lets nothing through: its check valve stays shut': 'لا تسمح بمرور الماء: صمام عدم الرجوع يبقى مغلقًا',
   'So far': 'حتى الآن', 'Finer steps are still being checked for the best accuracy.': 'ما زالت الخطوات الأدق قيد الحساب للحصول على أعلى دقة.', 'Show this result now': 'اعرض هذه النتيجة الآن',
   'Best accuracy (recommended)': 'أعلى دقة (موصى به)',
   'Halves the time step until the pressures stop moving all along the pipes, and says how far they can still be out. Where water boils it shows the worst of the three finest runs. Takes the longest.': 'ينصّف الخطوة الزمنية حتى تستقر الضغوط على امتداد الأنابيب، ويبيّن مقدار الخطأ المتبقي. وحيث يغلي الماء يعرض الأسوأ من أدق ثلاث عمليات حساب. وهو الأطول وقتًا.',

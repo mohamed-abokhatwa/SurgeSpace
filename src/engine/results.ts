@@ -53,6 +53,12 @@ function runChecks(net: Network, r: TransientResult, low: number): Check[] {
     else if (w.beyond.length) out.push({ level: 'warn', title: 'Something still happens after the run', detail: `${w.beyond.join('; ')}. The longest run allowed is ${net.settings.maxDuration ?? 3600} s.` });
     else out.push({ level: 'pass', title: 'The run is long enough', detail: `${Math.round(w.at)} s were simulated${r.times.length && r.times[r.times.length - 1] < w.at - 6 ? `, the first ${Math.round(r.times[r.times.length - 1])} s again with the finer time step` : ''}. The highest and lowest pressures last changed at ${Math.round(w.calm)} s and nothing that is still to come can change them.${why}` });
   } else if (runTooShort(r).length) out.push({ level: 'warn', title: 'The run may be too short', detail: `${runTooShort(r).join('; ')}. Let the program choose the length in Run Setup.` });
+  const sp = r.stopped;
+  if (sp?.passes && sp.shut) {
+    const say = (x: { high: number; low: number }) => `highest ${x.high.toFixed(1)} m, lowest ${x.low.toFixed(1)} m`;
+    out.push({ level: 'info', title: 'Water can be drawn through the stopped pumps', detail: `The suction stood above the delivery after the stop. The run was made both ways. Check valves open again: ${say(sp.passes)}. They stay shut: ${say(sp.shut)}. Every point shows the worse of the two; the graphs show the ${sp.shown === 'shut' ? 'second' : 'first'}. If you know how the station behaves, choose it in Run Setup.` });
+  } else if (sp?.fed) out.push({ level: 'info', title: 'The line is fed by gravity through the stopped pumps', detail: `After the stop water goes on through them because the suction stands above the delivery (${sp.passed.toFixed(1)} m³ in this run). If a valve at the station shuts this off, choose "Lets nothing through" in Run Setup.` });
+  else if ((sp?.passed ?? 0) > 1e-3) out.push({ level: 'info', title: 'Water was drawn through the stopped pumps', detail: `${(sp!.passed * 1000).toFixed(0)} L passed after their check valves had shut once. If they stay shut, the pressures can be worse: Run Setup can run both ways.` });
   if (a?.change) {
     const d = Math.max(a.change.high, a.change.low), last = a.rows[a.rows.length - 1], thin = low - net.settings.minPressure;
     const close = low >= net.settings.minPressure && thin < a.change.low ? ` The lowest pressure is only ${thin.toFixed(1)} m above the limit, less than this uncertainty: allow a margin.` : '';

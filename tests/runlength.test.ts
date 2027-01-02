@@ -28,13 +28,13 @@ function main(o: { L?: number; av?: number; vessel?: NetNode['vessel']; end?: nu
   t('and the run does not go on for nothing', r.settle!.watch!.at < 300 && r.settle!.watch!.settled);
 }
 {
-  const n = main({ av: 0.012 }), r = runSettled(n, { envelopeOnly: true }), w = r.settle!.watch!, long = runTransient(withDuration(n, 3000), { envelopeOnly: true });
+  const n = main({ av: 0.012 }), r = runSettled(n, { envelopeOnly: true, stay: false }), w = r.settle!.watch!, long = runTransient(withDuration(n, 3000), { envelopeOnly: true });
   t('the last air that leaves an air valve late, with a blow, is waited for or named', envelopeGap(long, r) < 0.5 || w.beyond.length + w.pending.length > 0, { at: Math.round(w.at), seen: w.seen.slice(-2), beyond: w.beyond });
   const cut = runSettled({ ...n, settings: { ...n.settings, maxDuration: 40 } }, { envelopeOnly: true });
   t('when the longest run allowed is too short, the result says what is still open', cut.settle!.watch!.pending.length + cut.settle!.watch!.beyond.length > 0 && cut.warnings.some((x) => /too short|Not simulated/.test(x)) && designChecks(n, cut).some((c) => c.level === 'warn' && /too short|after the run/.test(c.title)), cut.warnings[0]);
 }
 {
-  const n = main({ L: 6000, end: 104, vessel: { volume: 12, gasVolume: 1, n: 1.2, connDiameter: 0.12, kIn: 2, kOut: 30, bottomElev: 101 } }), r = runSettled(n, { envelopeOnly: true }), w = r.settle!.watch!, long = runTransient(withDuration(n, 2400), { envelopeOnly: true });
+  const n = main({ L: 6000, end: 104, vessel: { volume: 12, gasVolume: 1, n: 1.2, connDiameter: 0.12, kIn: 2, kOut: 30, bottomElev: 101 } }), r = runSettled(n, { envelopeOnly: true, stay: false }), w = r.settle!.watch!, long = runTransient(withDuration(n, 2400), { envelopeOnly: true });
   t('a vessel that is slowly running dry is followed to the end', envelopeGap(long, r) < 0.5 || w.pending.length + w.beyond.length > 0, { at: Math.round(w.at), dry: r.vessels.N0.emptied, seen: w.seen.slice(-2) });
 }
 {

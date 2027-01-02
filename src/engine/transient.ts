@@ -22,6 +22,7 @@ import { floatStroke, settleTank, tankNet, tankState } from './tanks';
 import { startNet } from './typed';
 import { joinedFor, spreadSeries } from './series';
 import { drainsAfterStop } from './drain';
+import { worseWay } from './envelope';
 import { SettleWatch, type WatchReport, type WatchStore } from './watch';
 
 export interface PipeEnvelope {
@@ -98,6 +99,10 @@ export interface TransientResult {
   /** What pressures made happen during the run: operations started by one, closures paused by one (stroke 1 = open). */
   acted?: { kind: 'started' | 'paused'; targets: string[]; time: number; node: string; pressure: number; stroke?: number }[];
   warnings: string[];
+  /** Water drawn through pumps that had stopped, after their check valves had shut, m³; `fed`: it goes on without a break, so the
+   *  line is fed by gravity through them, which no surge valve would stop; and, when the run was made both ways,
+   *  which of them is shown and the highest and lowest pressure of each, m. */
+  stopped?: { passed: number; fed?: boolean; shown?: 'passes' | 'shut'; passes?: { high: number; low: number }; shut?: { high: number; low: number } };
   runtimeMs: number;
   /** Whether the run was long enough: when the highest or lowest pressure (anywhere) last grew by a meaningful step,
    *  when each vessel and tank last reached a new extreme, and the air still in the pipe at the end. */
@@ -107,6 +112,9 @@ export interface TransientResult {
 }
 
 export interface RunOptions {
+  /** The check valve of a pump that has stopped stays shut once it has shut (true), or may open again (false); missing: as the
+   *  project says, and where it says both, runSettled runs both. */
+  stay?: boolean;
   /** Air that has come in is carried along by the water (see airMove in this file): how readily, 1 = the published criterion. */
   airMoves?: number;
   /** Calculate every pipe as drawn: do not join pipes in series, and keep every travel time within the wave speed limit
@@ -335,7 +343,7 @@ interface CvState {
 }
 
 type Element =
-  | { kind: 'pump'; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; /** The speed it runs at when nothing happens. */ from: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; tq: PumpTorque; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number; /** Flow to hold instead of the pressure, m³/s. */ flow?: number } }
+  | { kind: 'pump'; /** Stopped, and its check valve has shut since. */ rest?: boolean; /** Since when water has been drawn through it without a break, s. */ since?: number; idx: number; ids: string[]; m: number; curve: PumpCurve; i: number; j: number; Q: number; alpha: number; alphaSet: number; /** The speed it runs at when nothing happens. */ from: number; tripped: boolean; law?: { t0: number; table: [number, number][] }; on: boolean; closed: boolean; check: boolean; need?: number; cv?: CvState; T: number; I: number; w: number; a: number; b: number; c: number; ta: number; tb: number; tc: number; tq: PumpTorque; fq?: FourQ; motor?: { Tr: number; t0: number; on: boolean; T0: number }; vsd?: { node: number; z: number; set: number; kp: number; ti: number; min: number; max: number; rate: number; I: number; s0: number; /** Flow to hold instead of the pressure, m³/s. */ flow?: number } }
   | { kind: 'valve'; idx: number; i: number; j: number; Q: number; open: number; base: number; closed: boolean; check: boolean; need?: number; cv?: CvState; kq: number }
   | { kind: 'rigid'; idx: number; i: number; j: number; Q: number; Qold: number; closed: boolean; check: false; need?: undefined; inert: number; pipe: number };
 
@@ -840,6 +848,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     return (lo + hi) / 2;
   };
   const tookOver = new Map<string, number>(); // stroke at which a pressure-started operation found the valve
+  let stoppedPass = 0, firstShut = -1; const stay = opt.stay ?? net.settings.stoppedPump === 'shut';
   const acted: NonNullable<TransientResult['acted']> = [], sources = allEvents(net);
   const guided = evs.map((e, k) => ({ e, src: sources[k], node: e.when ? nIdx.get(e.when.node) ?? -1 : -1, paused: false, said: false })).filter((x) => x.e.when || x.e.hold !== undefined);
   /** An operation takes over an element from the one before it. */
@@ -1164,7 +1173,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   const solveSingle = (e: Element) => {
     const headAt = (i: number, qext: number) => (isRes[i] ? Hn[i] : solveNode(i, qext));
     const alphaOf = (Q: number) => alphaAt(e, Q);
-    const forcedShut = (e.kind === 'valve' ? e.open <= 0 : e.kind === 'pump' ? !e.on : false) || (e.kind !== 'rigid' && e.cv?.state === 'closed');
+    const forcedShut = (e.kind === 'valve' ? e.open <= 0 : e.kind === 'pump' ? !e.on || (stay && !!e.rest) : false) || (e.kind !== 'rigid' && e.cv?.state === 'closed');
     const finish = (Q: number, shut: boolean) => {
       if (!isRes[e.i]) Hn[e.i] = headAt(e.i, -Q);
       if (!isRes[e.j]) Hn[e.j] = headAt(e.j, Q);
@@ -1226,7 +1235,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
   };
 
   /** Water can go forward: a pump that was in service lets it through also when it has stopped (its suction above its discharge). */
-  const canPass = (e: Element) => (e.kind === 'valve' ? e.open > 0 : e.kind === 'pump' ? e.on : true);
+  const canPass = (e: Element) => (e.kind === 'valve' ? e.open > 0 : e.kind === 'pump' ? e.on && !(stay && e.rest) : true);
   const solveCluster = (c: { nodes: number[]; els: number[] }) => {
     if (c.els.length === 1) return solveSingle(elements[c.els[0]]);
     // a shut element parts the cluster: each side is solved by itself, then the shut ones are asked whether they open
@@ -1611,6 +1620,11 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
           e.tripped = true;
           if (ev.pumpMode === 'torque' && ev.torque?.length) { e.law = { t0: ev.start, table: ev.torque }; tNow = t - dt; e.T = dTorque(e, e.alpha, e.Q); tNow = t; }
         }
+      }
+      if (e.kind === 'pump' && (e.check || e.cv)) {
+        // a pump that has stopped: from the moment its check valve has shut, until it is driven again
+        const idle = e.on && !!ev && t >= ev.start && (e.tripped ? !e.motor?.on && !e.law : e.alphaSet <= 1e-6);
+        if (!idle) e.rest = false; else if (e.closed) { e.rest = true; e.since = undefined; if (firstShut < 0) firstShut = t; } else if (e.rest && e.Q > 1e-6) { stoppedPass += e.Q * dt; e.since ??= t; } else e.since = undefined;
       }
       if (e.kind === 'valve') {
         const gv = govern.get(e.idx), tu = turbs.get(e.idx);
@@ -2085,7 +2099,7 @@ function runWave(net: Network, opt: RunOptions = {}): TransientResult {
     valves: valveOut,
     checkValves: cvOut,
     outlets: outletOut, ...(carried ? { carried } : {}),
-    slams, ...(acted.length ? { acted } : {}),
+    slams, ...(acted.length ? { acted } : {}), ...(elements.some((e) => e.kind === 'pump' && e.rest !== undefined) ? { stopped: { passed: stoppedPass, ...(elements.some((e) => e.kind === 'pump' && e.since !== undefined && tNow - e.since > Math.max(10, 0.3 * (tNow - firstShut))) ? { fed: true } : {}) } } : {}),
     steady: { heads: Object.fromEntries(steady.heads), flows: Object.fromEntries([...steady.flows, ...steady0.flows]), ...(steady.running?.size ? { running: Object.fromEntries(steady.running) } : {}) },
     warnings,
     runtimeMs: performance.now() - t0,
@@ -2113,6 +2127,13 @@ export function runTooShort(r: TransientResult): string[] {
  *  pocket expelled through a small orifice, a vessel's return swing, a surge tank's oscillation) can bring the
  *  lowest or highest pressure long after the first waves. The result says by how much the run was lengthened. */
 export function runSettled(net: Network, opt: RunOptions = {}, o: { maxDuration?: number; maxRuntimeMs?: number } = {}): TransientResult {
+  const r = settledOnce(net, opt, o);
+  return bothWays(net, opt, r) ? worseWay(r, settledOnce(net, { ...opt, stay: true }, o)) : r;
+}
+/** Whether this run has to be made again with the stopped pumps kept shut: where water did go through them for a while. Where it
+ *  goes on by gravity, a valve that stayed shut would only cut the supply, which is another question. */
+export const bothWays = (net: Network, opt: RunOptions, r: TransientResult) => opt.stay === undefined && (net.settings.stoppedPump ?? 'both') === 'both' && (r.stopped?.passed ?? 0) > 1e-3 && !r.stopped!.fed;
+function settledOnce(net: Network, opt: RunOptions, o: { maxDuration?: number; maxRuntimeMs?: number }): TransientResult {
   const maxMs = o.maxRuntimeMs ?? 60000, own = net.settings.duration;
   if (net.settings.engine === 'rigid') return runDoubled(net, opt, o);
   if (net.settings.runLength === 'fixed') { // exactly the length asked for; the result still says whether it was enough

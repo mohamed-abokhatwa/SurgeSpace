@@ -81,10 +81,16 @@ export function verify(whole: Network, r: TransientResult, budget = 240000): Tru
     // the line has its own extremes, often long after the highest and lowest pressure of the whole system
     let made = r.settle?.tLastExtreme ?? T; const pipeOf = new Map(net.pipes.map((p) => [p.id, p])); for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { const p = pipeOf.get(e.id), ha = p ? st.heads.get(p.from) : undefined, hb = p ? st.heads.get(p.to) : undefined, rest = ha === undefined || hb === undefined ? NaN : ha + ((hb - ha) * e.s[i]) / Math.max(e.s[e.s.length - 1], 1e-9); if (!(Math.abs(e.hMax[i] - rest) < 0.5)) made = Math.max(made, e.tMax[i]); if (!(Math.abs(e.hMin[i] - rest) < 0.5)) made = Math.max(made, e.tMin[i]); }
     const short = Math.min(T, Math.max(60, 1.2 * (r.settle?.tLastExtreme ?? T))); let D = Math.min(T, Math.max(short, 1.05 * made)); const time = (steps: number) => { const t0 = Date.now(); secondRun(net, st, { duration: steps * r.dt, dt: r.dt }); return Date.now() - t0; }; time(20); const start = time(1), perStep = Math.max(time(100) - start, 1) / 100;
-    let dt = r.dt; while (perStep * (D / dt) > budget * 0.35 && dt < r.dt * 3) dt *= 1.25;
-    if (perStep * (D / dt) > budget * 0.8) D = Math.max(short, Math.min(D, (0.8 * budget * dt) / perStep));
-    const b = secondRun(net, st, { duration: D, dt, budget });
-    if (!b) lines.push({ state: 'check', text: 'The second calculation did not finish' });
+    let dt = r.dt; while (perStep * (D / dt) * (r.stopped?.shown ? 2 : 1) > budget * 0.35 && dt < r.dt * 3) dt *= 1.25;
+    if (perStep * (D / dt) * (r.stopped?.shown ? 2 : 1) > budget * 0.8) D = Math.max(short, Math.min(D, (0.8 * budget * dt) / perStep / (r.stopped?.shown ? 2 : 1)));
+    // where the result holds both ways of a stopped pump, this calculation makes both too and takes the worse at every point
+    const two = !!r.stopped?.shown, b = secondRun(net, st, { duration: D, dt, budget: two ? budget / 2 : budget, ...(two ? { stay: false } : {}) }), c = b && two ? secondRun(net, st, { duration: D, dt, budget: budget / 2, stay: true }) : null;
+    if (b && c) {
+      for (const id of Object.keys(b.pipes)) { const p = b.pipes[id], q = c.pipes[id]; if (q) for (let k = 0; k < p.max.length; k++) { p.max[k] = Math.max(p.max[k], q.max[k]); p.min[k] = Math.min(p.min[k], q.min[k]); } }
+      for (const id of Object.keys(b.nodeMax)) { b.nodeMax[id] = Math.max(b.nodeMax[id], c.nodeMax[id] ?? -Infinity); b.nodeMin[id] = Math.min(b.nodeMin[id], c.nodeMin[id] ?? Infinity); }
+      b.cavity = Math.max(b.cavity, c.cavity); b.ms += c.ms;
+    }
+    if (!b || (two && !c)) lines.push({ state: 'check', text: 'The second calculation did not finish' });
     else {
       const by = new Map(net.nodes.map((n) => [n.id, n])), gaps: number[] = [], places: { d: number; at: string }[] = []; let worst = 0, where = '', hi: [number, number] = [-Infinity, -Infinity], lo: [number, number] = [Infinity, Infinity], swing = 0;
       const see = (p1: number, p2: number, low: boolean, at: string) => { const d = Math.abs(p1 - p2); gaps.push(d); if (!(d < 1)) places.push({ d, at: `${at}: ${m1(p1)} / ${m1(p2)}` }); if (low) lo = [Math.min(lo[0], p1), Math.min(lo[1], p2)]; else hi = [Math.max(hi[0], p1), Math.max(hi[1], p2)]; };

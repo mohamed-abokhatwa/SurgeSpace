@@ -4,7 +4,8 @@
 // Where the water boils the answer never quite stops: voids close a little earlier or later at every step, and their peaks
 // jump up and down. 145 runs beside another program showed the peaks of 31 of 70 such runs still growing below 0.01 s. There
 // two halvings in a row have to agree, and what is shown at every point is the worst of the three finest runs.
-import { gridOf, runSettled, runTransient, type GridInfo, type RunOptions, type TransientResult } from './transient';
+import { at, extremes, keep, widen, withOwnEnvelopes, worseWay, type Kept } from './envelope';
+import { bothWays, gridOf, runSettled, runTransient, type GridInfo, type RunOptions, type TransientResult } from './transient';
 import { HB, HV, type Network, type Settings } from './types';
 
 /** Water at its boiling pressure, m gauge. */
@@ -42,7 +43,7 @@ export function atLevel(net: Network, level: AccuracyLevel): { net: Network; opt
   return { net: set({ maxAdjust: 0.005 }), opt: {} };
 }
 
-export const extremes = (r: Pick<TransientResult, 'envelopes'>) => { let high = -Infinity, low = Infinity; for (const e of r.envelopes) for (let i = 0; i < e.s.length; i++) { high = Math.max(high, e.hMax[i] - e.z[i]); low = Math.min(low, e.hMin[i] - e.z[i]); } return { high, low }; };
+export { extremes } from './envelope';
 /** Largest difference of two envelopes at the points of the coarser one, m. */
 export function envelopeGap(a: TransientResult, b: TransientResult): number {
   let w = 0; const by = new Map(b.envelopes.map((e) => [e.id, e]));
@@ -51,27 +52,31 @@ export function envelopeGap(a: TransientResult, b: TransientResult): number {
   return w;
 }
 
-type Kept = Pick<TransientResult, 'envelopes' | 'nodeMax' | 'nodeMin' | 'dt'>;
-const at = (s: ArrayLike<number>, v: ArrayLike<number>, x: number) => { if (s.length < 2) return v[0]; let i = 1; while (i < s.length - 1 && s[i] < x) i++; const d = s[i] - s[i - 1]; return d > 0 ? v[i - 1] + ((v[i] - v[i - 1]) * Math.min(1, Math.max(0, (x - s[i - 1]) / d))) : v[i]; };
 /** Mean difference of two envelopes along the pipes, m. */
 function envelopeDrift(a: Kept, b: Kept): number {
   const by = new Map(b.envelopes.map((e) => [e.id, e])); let sum = 0, n = 0;
   for (const e of a.envelopes) { const f = by.get(e.id); if (f) for (let i = 0; i < e.s.length; i++) { sum += Math.max(Math.abs(e.hMax[i] - at(f.s, f.hMax, e.s[i])), Math.abs(e.hMin[i] - at(f.s, f.hMin, e.s[i]))); n++; } }
   return n ? sum / n : 0;
 }
-/** Widens the envelopes of a run to hold those of other runs of the same model. */
-function widen(r: TransientResult, others: Kept[]): void {
-  for (const o of others) {
-    const by = new Map(o.envelopes.map((e) => [e.id, e]));
-    for (const e of r.envelopes) { const f = by.get(e.id); if (f) for (let i = 0; i < e.s.length; i++) { const hi = at(f.s, f.hMax, e.s[i]), lo = at(f.s, f.hMin, e.s[i]), k = Math.min(f.s.length - 1, Math.round((i / Math.max(1, e.s.length - 1)) * (f.s.length - 1))); if (hi > e.hMax[i]) { e.hMax[i] = hi; e.tMax[i] = f.tMax[k]; } if (lo < e.hMin[i]) { e.hMin[i] = lo; e.tMin[i] = f.tMin[k]; } } }
-    for (const id of Object.keys(r.nodeMax)) { if (o.nodeMax[id] > r.nodeMax[id]) r.nodeMax[id] = o.nodeMax[id]; if (o.nodeMin[id] < r.nodeMin[id]) r.nodeMin[id] = o.nodeMin[id]; }
-  }
-}
 /** Accepted change, m, and computing time, s, of the automatic level where the project does not set its own. */
 export const TARGET = 0.5, TIME = 300;
 
-/** The run a user asks for: its length chosen by the watch, its fineness by the level. */
+/** The run a user asks for: its length chosen by the watch, its fineness by the level. Where water went through a pump that had
+ *  stopped, it is made a second time with that pump shut, just as finely, and the worse of the two is shown. */
 export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string) => void, /** The answer so far, complete in itself, while finer steps are still to come. */ sofar?: (r: TransientResult) => void): TransientResult {
+  const choice = net0.settings.stoppedPump ?? 'both', once = opt.stay ?? choice === 'shut';
+  const a = refine(net0, { ...opt, stay: once }, say, sofar);
+  if (!bothWays(net0, opt, a)) return a;
+  const join = (b: TransientResult): TransientResult => {
+    const r = worseWay(a, b), x = a.accuracy!, y = b.accuracy!, shown = r.stopped!.shown === 'shut' ? y : x, big = (k: 'high' | 'low' | 'anywhere') => Math.max(x.change?.[k] ?? 0, y.change?.[k] ?? 0);
+    r.accuracy = { ...shown, ...(x.change && y.change ? { change: { high: big('high'), low: big('low'), anywhere: big('anywhere') } } : {}), ok: x.ok === false || y.ok === false ? false : x.ok && y.ok, note: y.note ?? x.note };
+    return r;
+  };
+  say?.('Once more, with the stopped pumps kept shut…');
+  return join(refine(net0, { ...opt, stay: true }, (m) => say?.(`Stopped pumps kept shut. ${m}`), sofar && ((b) => sofar(join(b)))));
+}
+
+function refine(net0: Network, opt: RunOptions, say?: (m: string) => void, sofar?: (r: TransientResult) => void): TransientResult {
   const level = levelOf(net0.settings), target = net0.settings.accuracyTarget ?? TARGET, { net, opt: lo } = atLevel(net0, level), o = { ...opt, ...lo };
   const row = (r: TransientResult): AccuracyRow => ({ dt: r.dt, points: r.grid?.points ?? 0, ...extremes(r), ms: r.runtimeMs });
   if (level !== 'auto' || net.settings.engine === 'rigid') {
@@ -90,7 +95,7 @@ export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string
   const kept: Kept[] = [first];
   const give = (r: TransientResult, others: Kept[]) => {
     if (!sofar) return;
-    const now = { ...r, envelopes: r.envelopes.map((e) => ({ ...e, hMax: e.hMax.slice(), hMin: e.hMin.slice(), tMax: e.tMax.slice(), tMin: e.tMin.slice() })), nodeMax: { ...r.nodeMax }, nodeMin: { ...r.nodeMin }, warnings: [...r.warnings], settle: r.settle && watch ? { ...r.settle, watch } : r.settle } as TransientResult;
+    const now = withOwnEnvelopes(r); if (r.settle && watch) now.settle = { ...r.settle, watch };
     widen(now, others); now.runtimeMs = spent;
     now.accuracy = { level, rows: [...rows], change, target, typical, ...(others.length ? { worstOf: others.length + 1 } : {}), ok: change ? false : undefined, note: 'you stopped it here: finer steps were still to come' }; sofar(now);
   };
@@ -101,7 +106,7 @@ export function runChecked(net0: Network, opt: RunOptions = {}, say?: (m: string
     say?.(`Checking with half the time step (${(last.dt / 2).toPrecision(2)} s)…`);
     const r = runTransient(run, { ...o, dtMax: last.dt / 2, exact: undefined }); spent += r.runtimeMs; rows.push(row(r));
     const a = rows[rows.length - 2], b = rows[rows.length - 1]; change = { high: Math.abs(a.high - b.high), low: Math.abs(a.low - b.low), anywhere: envelopeGap(last, r) }; typical = envelopeDrift(last, r);
-    last = r; kept.push({ envelopes: r.envelopes.map((e) => ({ ...e, hMax: e.hMax.slice(), hMin: e.hMin.slice() })), nodeMax: { ...r.nodeMax }, nodeMin: { ...r.nodeMin }, dt: r.dt }); boils ||= atVapour(b.low);
+    last = r; kept.push(keep(r)); boils ||= atVapour(b.low);
     calmed = Math.max(change.high, change.low, boils ? typical / 2 : Math.max(typical, change.anywhere / 2)) <= target ? calmed + 1 : 0;
     if (calmed >= (boils ? 2 : 1)) break;
     give(r, kept.slice(-3, -1));

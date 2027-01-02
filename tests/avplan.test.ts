@@ -32,7 +32,7 @@ const ap = applyAirValvePlan(net, plan);
 t('applying the plan adds junctions inside pipes at the right levels', ap.net.nodes.filter((n) => n.airValve).length === plan.length && ap.net.pipes.length === net.pipes.length + plan.filter((it) => 'pipe' in it.at).length);
 const totalL = (n: Network) => n.pipes.reduce((s, p) => s + p.length, 0);
 t('total pipe length unchanged', Math.abs(totalL(ap.net) - totalL(net)) < 0.01);
-const test = testAirValvePlan(net, plan);
+const test = testAirValvePlan({ ...net, settings: { ...net.settings, stoppedPump: 'passes' } }, plan); // the same rule without and with the valves
 t('surge test runs with and without the plan and makes slamming valves anti-slam', Number.isFinite(test.after.minPressure) && test.plan.length === plan.length && test.antiSlam.every((n) => test.plan.some((it) => it.type === 'threeStage')), `largest cavity ${(test.before.cavity * 1000).toFixed(0)} → ${(test.after.cavity * 1000).toFixed(0)} L; lowest pressure ${test.before.minPressure.toFixed(1)} → ${test.after.minPressure.toFixed(1)} m; anti-slam at ${test.antiSlam.join(', ') || 'none'}; slams left ${test.after.slams}`);
 t('the plan reduces the largest vapour cavity', test.after.cavity < test.before.cavity, `${(test.before.cavity * 1000).toFixed(0)} → ${(test.after.cavity * 1000).toFixed(0)} L`);
 

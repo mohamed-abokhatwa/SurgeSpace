@@ -167,7 +167,13 @@ against the peak followed at every time step. The spectrum is a Hann-windowed FF
   and air pockets that close send pulses a coarse step rounds off. Town example, lowest pressure with halved steps: −0.6, −3.1,
   −6.4, −8.9 m. Automatic halves the step until the extremes move by less than the target. If they still move when the
   time allowed is used, three times the largest change seen must fit inside the limits, or the result is shown as not proven.
-- **Protection** must hold in every case run to its own end, with half the time step, with uncertain wave speed and inertia and,
+  Where water boils the answer never quite settles: two halvings in a row have to agree, and every point shows the worst of the
+  three finest runs. By default up to five minutes are used; lower levels are the user's choice.
+- **Stopped pumps.** Once the check valve of a pump that has stopped has shut, water may be drawn through the pump again when the
+  suction stands above the delivery, or the valve may stay shut. Programs differ here, and collapse pressures with them. Where
+  water did pass for a while, the run is made both ways, by both calculations, and the worse is shown at every point. Where the
+  passage goes on by gravity it is the supply, and is left open. Run Setup can fix either.
+- **Protection** must hold in every case run to its own end, with finer time steps until the pressures settle, with uncertain wave speed and inertia and,
   for tanks, 20 % smaller. The former tolerance of 0.5 m below the limit is gone.
 
 ## Protection study

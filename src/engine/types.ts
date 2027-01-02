@@ -777,6 +777,10 @@ export interface Settings {
    *  pressures change by less than `accuracyTarget`; 'quick', 'standard', 'high': one run at that fineness; 'exact': every
    *  pipe exactly as drawn; 'custom': `maxAdjust`, `maxReaches` and `timeStep` as set. */
   accuracy?: 'auto' | 'quick' | 'standard' | 'high' | 'exact' | 'custom';
+  /** A pump that has stopped, once its check valve has shut: 'both' (default) runs it both ways where it matters and shows the
+   *  worse; 'passes': the valve opens again when the suction stands above the delivery; 'shut': it lets nothing through until the
+   *  pump runs again. */
+  stoppedPump?: 'both' | 'passes' | 'shut';
   /** Accepted change of the extreme pressures when the time step is halved, m (default 0.5). */
   accuracyTarget?: number;
   /** Air that comes in at an air valve: 'follow' (default): the water surface is followed down the pipe on each side of the valve;
